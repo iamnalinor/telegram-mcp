@@ -129,16 +129,10 @@ def notify(pids, sig):
 for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
     signal.signal(sig, stop)
 
-try:
-    os.fstat(3)
-    descriptors = (3,)
-except OSError:
-    descriptors = ()
-
 if interrupted:
     sys.exit(143)
 
-child = subprocess.Popen(sys.argv[2:], pass_fds=descriptors)
+child = subprocess.Popen(sys.argv[2:])
 deadline = time.monotonic() + int(sys.argv[1])
 while child.poll() is None and not interrupted and time.monotonic() < deadline:
     time.sleep(0.1)
@@ -246,12 +240,11 @@ CODEX_AUTH="${"$"}{CODEX_HOME:-$HOME/.codex}/auth.json"
 BOX_INNER=
 BOX_ERROR=
 BOX_BINDS=()
-BOX_READS=()
 BOX_PATH=/usr/local/bin:/usr/bin:/bin
 BOX_CODEX=
 
-box_runtime_path() { # source, Linux destination, Seatbelt filter
-  local source protected quoted
+box_runtime_path() { # source and sandbox destination
+  local source protected
   source=$(readlink -f -- "$1") && [ -e "$source" ] && [ "$source" != / ] || return 1
   # Check host paths before publishing any alias inside the box.
   for protected in "$HOME" "$DIR" "$HOME/.ssh" "$(dirname "$CODEX_AUTH")" "$CODEX_AUTH"; do
@@ -268,12 +261,7 @@ box_runtime_path() { # source, Linux destination, Seatbelt filter
       return 1 ;;
     esac
   done
-  if [ "$RELAY_OS" = Linux ]; then
-    BOX_BINDS+=(--ro-bind "$source" "$2")
-  else
-    quoted=$(jq -Rn --arg path "$source" '$path') || return 1
-    BOX_READS+=("($3 $quoted)")
-  fi
+  BOX_BINDS+=(--ro-bind "$source" "$2")
 }
 
 box_runtime() {
@@ -290,65 +278,55 @@ box_runtime() {
         return 1
       fi
       BOX_CODEX=/opt/tg-relay-codex/node_modules/@openai/codex/bin/$(basename "$real")
-      box_runtime_path "$package" "$(dirname "$(dirname "$BOX_CODEX")")" subpath || return 1
+      box_runtime_path "$package" "$(dirname "$(dirname "$BOX_CODEX")")" || return 1
       platform=$("$node" -p process.arch) || return 1
       case "$platform" in x64 | arm64) ;; *) printf 'unsupported Codex npm architecture: %s\n' "$platform" >&2; return 1 ;; esac
-      case "$RELAY_OS" in
-        Darwin) platform=darwin-$platform ;;
-        Linux) platform=linux-$platform ;;
-      esac
+      platform=linux-$platform
       # npm can hoist the platform package next to the JS package. A nested dependency
       # or the older vendored binaries are already included in the package mount.
       dep="$scope/codex-$platform"
       if [ -d "$dep" ]; then
-        box_runtime_path "$dep" "/opt/tg-relay-codex/node_modules/@openai/codex-$platform" subpath || return 1
+        box_runtime_path "$dep" "/opt/tg-relay-codex/node_modules/@openai/codex-$platform" || return 1
       fi
-      if [ "$RELAY_OS" = Linux ]; then
-        node_dir=$(dirname "$node")
-        node_prefix=$(dirname "$node_dir")
-        case "$node/" in
-          "$(readlink -m -- "$HOME")/"*)
-            box_runtime_path "$node" /opt/tg-relay-node/node literal || return 1
-            ;;
-          *)
-            box_runtime_path "$node" "$node" literal || return 1
-            # Keep the loader's original path and adjacent libraries for external Node installs.
-            case "$node_prefix/" in
-              // | /usr/*) ;; # system libraries are already mounted
-              *)
-                for dep in "$node_prefix/lib" "$node_prefix/lib64"; do
-                  [ ! -d "$dep" ] || box_runtime_path "$dep" "$dep" subpath || return 1
-                done
-                ;;
-            esac
-            BOX_BINDS+=(--symlink "$node" /opt/tg-relay-node/node)
-            ;;
-        esac
-        BOX_PATH="/opt/tg-relay-node:$BOX_PATH"
-      else
-        node_dir=$(dirname "$command")
-        box_runtime_path "$node" '' literal || return 1
-        BOX_PATH="$node_dir:$BOX_PATH"
-      fi
+      node_dir=$(dirname "$node")
+      node_prefix=$(dirname "$node_dir")
+      case "$node/" in
+        "$(readlink -m -- "$HOME")/"*)
+          box_runtime_path "$node" /opt/tg-relay-node/node || return 1
+          ;;
+        *)
+          box_runtime_path "$node" "$node" || return 1
+          # Keep the loader's original path and adjacent libraries for external Node installs.
+          case "$node_prefix/" in
+            // | /usr/*) ;; # system libraries are already mounted
+            *)
+              for dep in "$node_prefix/lib" "$node_prefix/lib64"; do
+                [ ! -d "$dep" ] || box_runtime_path "$dep" "$dep" || return 1
+              done
+              ;;
+          esac
+          BOX_BINDS+=(--symlink "$node" /opt/tg-relay-node/node)
+          ;;
+      esac
+      BOX_PATH="/opt/tg-relay-node:$BOX_PATH"
       ;;
     */packages/standalone/releases/*/bin/codex)
       BOX_CODEX=/opt/tg-relay-codex/codex
-      box_runtime_path "$bin" /opt/tg-relay-codex subpath || return 1
+      box_runtime_path "$bin" /opt/tg-relay-codex || return 1
       ;;
     *)
       BOX_CODEX=/opt/tg-relay-codex/$(basename "$real")
-      box_runtime_path "$real" "$BOX_CODEX" literal || return 1
+      box_runtime_path "$real" "$BOX_CODEX" || return 1
       for dep in codex-exec-server codex-code-mode-host; do
         if [ -f "$bin/$dep" ]; then
-          box_runtime_path "$bin/$dep" "/opt/tg-relay-codex/$dep" literal || return 1
+          box_runtime_path "$bin/$dep" "/opt/tg-relay-codex/$dep" || return 1
         fi
       done
       ;;
   esac
-  if [ "$RELAY_OS" = Darwin ]; then BOX_CODEX=$real; fi
 }
 
-box_linux() {
+boxed() {
   local box=$1 seconds=$2
   shift 2
   exec timeout --kill-after=5s "$seconds" "$BWRAP" --die-with-parent --new-session --unshare-pid --unshare-ipc --unshare-uts --clearenv \
@@ -366,76 +344,16 @@ box_linux() {
     /bin/sh -c 'TG_MCP_TOKEN=$(cat /run/tg-relay/token) && export TG_MCP_TOKEN && exec "$@"' sh "$@"
 }
 
-# The supervisor stays outside Seatbelt and waits for the job's process session.
+# The macOS supervisor cleans up the original process session for ordinary jobs.
 mac_timed() {
   exec python3 -I -c "$(cat <<'SUPERVISOR'
 ${MAC_SUPERVISOR}SUPERVISOR
 )" "$@"
 }
 
-box_mac() {
-  local box=$1 seconds=$2 profile
-  shift 2
-  # Restrict file contents and writes, host process inspection, Mach services and
-  # Unix sockets. IP connections remain available for Codex, DNS and the bot.
-  profile="(version 1)
-    (deny default)
-    (allow process-fork process-exec)
-    (allow process-info* signal (target same-sandbox))
-    (allow sysctl-read)
-    (allow network-outbound (remote ip))
-    (allow system-socket (socket-domain AF_UNIX))
-    (allow system-socket (require-all (socket-domain AF_SYSTEM) (socket-protocol 2)))
-    (allow network-bind (local unix-socket (subpath (param \"BOX\"))))
-    (allow network-outbound (remote unix-socket (subpath (param \"BOX\"))))
-    (allow mach-lookup
-      (global-name \"com.apple.system.opendirectoryd.libinfo\")
-      (global-name \"com.apple.system.opendirectoryd.membership\")
-      (global-name \"com.apple.mDNSResponder\")
-      (global-name \"com.apple.SystemConfiguration.configd\")
-      (global-name \"com.apple.SystemConfiguration.DNSConfiguration\")
-      (global-name \"com.apple.networkd\")
-      (global-name \"com.apple.ocspd\")
-      (global-name \"com.apple.trustd\")
-      (global-name \"com.apple.trustd.agent\")
-      (global-name \"com.apple.TrustEvaluationAgent\"))
-    (allow file-read-metadata)
-    (allow file-read*
-      (subpath \"/System/Library\") (subpath \"/usr/lib\") (subpath \"/usr/libexec\")
-      (subpath \"/usr/share\") (subpath \"/usr/bin\") (subpath \"/bin\")
-      (subpath \"/Library/Developer/CommandLineTools\")
-      (subpath \"/opt/homebrew/Cellar\") (subpath \"/usr/local/Cellar\")
-      (subpath \"/private/etc/ssl\") (subpath \"/private/var/db/dyld\")
-      (literal \"/private/etc/resolv.conf\") (literal \"/private/etc/hosts\")
-      (literal \"/private/etc/passwd\") (literal \"/private/etc/group\")
-      (literal \"/dev/null\") (literal \"/dev/urandom\") (literal \"/dev/random\")
-      (subpath (param \"BOX\")) ${"$"}{BOX_READS[*]})
-    (allow file-write* (subpath (param \"BOX\")) (literal \"/dev/null\"))
-    (allow file-ioctl (literal \"/dev/null\"))"
-  # Read the token after entering Seatbelt, pass it only in Codex's environment,
-  # and close the descriptor before exec.
-  mac_timed "$seconds" /usr/bin/env -i PATH="$BOX_PATH" HOME="$box" CODEX_HOME="$box/codex" \
-    TMPDIR="$box/tmp" LANG=en_US.UTF-8 /usr/bin/sandbox-exec -D "BOX=$box" -p "$profile" \
-    /bin/bash -c '
-      cd "$HOME/work" || exit 1
-      IFS= read -r TG_MCP_TOKEN <&3 || :
-      export TG_MCP_TOKEN
-      exec 3<&-
-      exec "$@"
-    ' bash "$@"
-}
-
-boxed() {
-  case "$RELAY_OS" in
-    Linux) box_linux "$@" ;;
-    Darwin) box_mac "$@" ;;
-    *) return 1 ;;
-  esac
-}
-
 box_make() { # box directory
-  ! [ -L "$1" ] && ! [ -L "$1/codex" ] && ! [ -L "$1/work" ] && ! [ -L "$1/tmp" ] &&
-    (umask 077 && mkdir -p "$1/codex" "$1/work" "$1/tmp")
+  ! [ -L "$1" ] && ! [ -L "$1/codex" ] && ! [ -L "$1/work" ] &&
+    (umask 077 && mkdir -p "$1/codex" "$1/work")
 }
 
 box_failure() { # stage, optional stderr
@@ -451,19 +369,14 @@ box_probe() { # box, command…
 box_check() {
   local box err detail
   BOX_INNER=
-  case "$RELAY_OS" in
-    Linux)
-      BWRAP=$(command -v bwrap) || { box_failure 'bubblewrap is missing'; return; }
-      printf 'root:x:0:0::/root:/bin/sh\n%s:x:%s:%s::%s:/bin/sh\n' "$(id -un)" "$(id -u)" "$(id -g)" "$HOME" >"$DIR/sandbox/passwd"
-      printf 'root:x:0:\n%s:x:%s:\n' "$(id -gn)" "$(id -g)" >"$DIR/sandbox/group"
-      ;;
-    Darwin)
-      [ -x /usr/bin/sandbox-exec ] || { box_failure 'sandbox-exec is missing'; return; }
-      command -v python3 >/dev/null || { box_failure 'Python 3 is missing'; return; }
-      ;;
-    *) box_failure "unsupported platform $RELAY_OS"; return ;;
-  esac
-  # Runtime discovery builds the mount/profile arrays in this shell.
+  if [ "$RELAY_OS" != Linux ]; then
+    box_failure 'Codex sandboxing requires Linux with bubblewrap'
+    return
+  fi
+  BWRAP=$(command -v bwrap) || { box_failure 'bubblewrap is missing'; return; }
+  printf 'root:x:0:0::/root:/bin/sh\n%s:x:%s:%s::%s:/bin/sh\n' "$(id -un)" "$(id -u)" "$(id -g)" "$HOME" >"$DIR/sandbox/passwd"
+  printf 'root:x:0:\n%s:x:%s:\n' "$(id -gn)" "$(id -g)" >"$DIR/sandbox/group"
+  # Runtime discovery builds the list of mounts in this shell.
   err=$(mktemp "$DIR/.runtime-stderr.XXXXXX") || { box_failure 'could not create runtime diagnostics'; return; }
   if ! box_runtime 2>"$err"; then
     box_failure 'could not resolve a safe Codex runtime' "$(tail -c 350 "$err")"
@@ -500,10 +413,6 @@ box_check() {
     BOX_INNER=danger-full-access
   fi
   rm -rf -- "$box" "$box.outside"
-}
-
-box_cwd() {
-  if [ "$RELAY_OS" = Darwin ]; then printf '%s\n' "$1/work"; else printf '%s\n' "$HOME/work"; fi
 }
 
 # Boxes no run touched for as long as the bot keeps messages: nothing can carry their threads on.
@@ -563,7 +472,7 @@ codex_run() { # job JSON
   else
     box="$BOX_ROOT/$session"
     sandbox=$BOX_INNER
-    cwd=$(box_cwd "$box")
+    cwd="$HOME/work"
   fi
   # The bot hands out one job of a session at a time; the lock is the second guard. Codex does not
   # get its descriptor (9>&-): whatever it leaves running must not hold the session's lock.
@@ -678,7 +587,7 @@ START=1
 SWEPT=0
 while true; do
   # Old boxes go at the start, and then once a day.
-  if [ "$RELAY_AGENT" = codex ] && [ $(($(date +%s) - SWEPT)) -ge 86400 ]; then
+  if [ "$RELAY_AGENT" = codex ] && [ "$RELAY_OS" = Linux ] && [ $(($(date +%s) - SWEPT)) -ge 86400 ]; then
     box_sweep
     SWEPT=$(date +%s)
   fi
@@ -896,10 +805,11 @@ if [ "$AGENT" = codex ]; then
   echo
   echo "Sign Codex in once, here, if it is not yet:"
   echo "  codex login                (without a browser: codex login --device-auth)"
-  if [ "$OS" = Darwin ]; then
+  if [ "$OS" = Linux ]; then
     echo "  For sandboxed runs, keep the login in a file: codex -c 'cli_auth_credentials_store=\"file\"' login"
   fi
   echo "  $RESTART"
+  [ "$OS" != Darwin ] || echo "Sandboxed Codex jobs require a Linux relay with bubblewrap."
 fi
 case "$BOX" in
   missing)

@@ -33,6 +33,10 @@ export function sessionRef(id: string, label: string): string {
 /** How a provider's setup is named on the assistant screen. */
 const STATE_EN = { set: "set up", none: "not set up", broken: "needs setting up again" };
 const STATE_RU = { set: "настроен", none: "не настроен", broken: "нужно настроить заново" };
+const RELAY_RESTART =
+  'Linux — <code>sudo systemctl restart tg-relay</code>\nmacOS — <code>launchctl kill SIGTERM "gui/$(id -u)/dev.tg-relay"</code>';
+const RELAY_LOGS =
+  "Linux — <code>journalctl -u tg-relay</code>\nmacOS — <code>~/.tg-relay/relay.log</code>";
 
 const en = {
   notAllowed: (id: number) =>
@@ -288,7 +292,7 @@ const en = {
       ? "⚠️ I can no longer read the saved settings: the bot's token changed. Choose them again."
       : `Model: ${p.model ? `<code>${escapeHtml(p.model)}</code>` : "Codex's default"}. Working directory: ` +
         `${p.workdir ? `<code>${escapeHtml(p.workdir)}</code>` : "the relay's home"}.\n\n` +
-        "Sandbox — a sandboxed run uses bubblewrap on Linux or Seatbelt on macOS. It sees its own directory, the system's " +
+        "Sandboxed runs require Linux with bubblewrap. A sandboxed run sees its own directory, the system's " +
         "programs and your Codex login (it runs on it, so it can read it too), and keeps the network; it does not see your " +
         "files, keys or the relay's token, and its conversations are kept apart from yours. Codex's own read-only sandbox " +
         "applies inside it too, where the machine allows. Outside it Codex can do whatever the relay's user can:\n" +
@@ -320,13 +324,13 @@ const en = {
   workdirInvalid:
     "That is not a path I can use: an absolute path or one under ~, without quotes, $ or backslashes. Send it again, as a reply.",
   codexInstall: (command: string) =>
-    "Run this on the machine (Linux with systemd; it asks for sudo). It installs Codex if needed — that takes Node.js and npm — and " +
-    `starts the relay as a service:\n<pre>${escapeHtml(command)}</pre>\nThen sign Codex in there once: 🔌 in the Codex screen. ` +
+    "Run this on Linux with systemd, or on macOS with Homebrew as the user logged in to the desktop. " +
+    `It installs Codex if needed and starts the relay.\n<pre>${escapeHtml(command)}</pre>\nThen open 🔌 Sign Codex in on the Codex screen. ` +
     "This command holds the relay's token. A relay serves one assistant, and you have one relay: getting a new command turns the old one off, Claude's included.",
   codexSetup:
     "<b>Signing Codex in</b>\n\nOnce, on the relay's machine, as the user the relay runs as:\n\n" +
     "1. Sign Codex in to ChatGPT: <code>codex login</code> (on a machine without a browser: <code>codex login --device-auth</code>).\n" +
-    "2. <code>sudo systemctl restart tg-relay</code>, then ▶️ Test start.\n\n" +
+    `2. Restart the relay and press ▶️ Test start.\n${RELAY_RESTART}\n\n` +
     "Codex needs no sign-in to me: the relay hands each run a key of its own to my tools, good for that run only. " +
     "You see them as «Codex runs» among the sign-ins.",
   confirmDeleteCodex:
@@ -475,26 +479,22 @@ const en = {
     "session instead of starting a new one, and sessions can ask each other how things are going. Without it " +
     "everything works as before.\n\n" +
     {
-      none: "Not set up. Any always-on Linux machine will do (an Oracle free VM, for one): get the install command and run it there.",
+      none: "Not set up. Get the install command and run it on an always-on Linux or macOS machine.",
       online: "✅ Online.",
-      offline: `⚠️ Offline${p.seen ? ` since ${p.seen}` : " — it has not called in yet"}. Check the machine: <code>systemctl status tg-relay</code>.`,
-      login:
-        "⚠️ Its Claude sign-in expired. On the machine: <code>claude</code>, then /login, then <code>sudo systemctl restart tg-relay</code>.",
+      offline: `⚠️ Offline${p.seen ? ` since ${p.seen}` : " — it has not called in yet"}. Check the relay logs.\n${RELAY_LOGS}`,
+      login: `⚠️ Its Claude sign-in expired. Run <code>claude</code>, then /login, then restart the relay.\n${RELAY_RESTART}`,
       noclaude:
         "⚠️ Online, but it serves Codex. A relay serves one assistant: run the install command from this screen to have it serve Claude.",
     }[p.state],
   buttonRelayInstall: "📋 Install command",
   buttonRelayOff: "Turn off",
   relayInstall: (command: string) =>
-    "Run this on the machine (Linux with systemd; it asks for sudo). It installs Claude Code if needed and " +
-    `starts the relay as a service:\n<pre>${escapeHtml(command)}</pre>\nThen sign Claude Code in there once: ` +
-    "<code>claude</code>, then /login, then <code>sudo systemctl restart tg-relay</code>. This command holds the " +
+    "Run this on Linux with systemd, or on macOS with Homebrew as the user logged in to the desktop. " +
+    `It installs Claude Code if needed and starts the relay.\n<pre>${escapeHtml(command)}</pre>\nRun <code>claude</code>, then /login, and restart the relay.\n${RELAY_RESTART}\n\nThis command holds the ` +
     "relay's token. A relay serves one assistant, and you have one relay: getting a new command turns the old one off, Codex's included.",
   relayOff: "Relay turned off.",
-  relayLoginLost:
-    "⚠️ The relay's Claude sign-in expired, so replies to sessions start new sessions instead. On the machine: <code>claude</code>, then /login, then <code>sudo systemctl restart tg-relay</code>.",
-  relayWentOffline:
-    "⚠️ The relay has gone quiet: messages to sessions are not getting through, and replies start new sessions instead. Check the machine: <code>systemctl status tg-relay</code>.",
+  relayLoginLost: `⚠️ The relay's Claude sign-in expired. Replies start new sessions. Run <code>claude</code>, then /login, and restart the relay.\n${RELAY_RESTART}`,
+  relayWentOffline: `⚠️ The relay has gone quiet: messages to sessions are not getting through, and replies start new sessions instead. Check the relay logs.\n${RELAY_LOGS}`,
   claudeHere: (on: boolean): string => (on ? "💬 Here: on ✅" : "💬 Here: off"),
   claudeHereHint:
     "Here: every message goes to your assistant — a chat's messages of the day go to one session (from 00:00 UTC), and a reply to a session's message goes back to that session, where the session can take messages (Claude's need the 🛰 relay); otherwise each message starts its own. In groups, turn it on in 👥 Groups. You can also call me from chats I am not in, by tagging me there: see 🕊 Guest chats.",
@@ -885,7 +885,7 @@ const ru: Texts = {
       ? "⚠️ Я больше не могу прочитать сохранённые настройки: сменился токен бота. Выбери их заново."
       : `Модель: ${p.model ? `<code>${escapeHtml(p.model)}</code>` : "по умолчанию Codex"}. Рабочая папка: ` +
         `${p.workdir ? `<code>${escapeHtml(p.workdir)}</code>` : "домашняя папка relay"}.\n\n` +
-        "Песочница использует bubblewrap на Linux и Seatbelt на macOS. Запуск видит свою папку, системные программы " +
+        "Для запуска в песочнице нужен Linux с bubblewrap. Запуск видит свою папку, системные программы " +
         "и твой вход в Codex (он на нём работает, так что может его и прочитать) и остаётся с сетью; твоих файлов, ключей " +
         "и токена relay он не видит, а его переписки хранятся отдельно от твоих. Внутри, где машина позволяет, действует " +
         "ещё и собственная песочница Codex (только чтение). Вне её Codex может всё, что может пользователь relay:\n" +
@@ -917,13 +917,13 @@ const ru: Texts = {
   workdirInvalid:
     "Такой путь я принять не могу: нужен абсолютный путь или путь под ~, без кавычек, $ и обратных слэшей. Пришли ещё раз, ответом.",
   codexInstall: (command) =>
-    "Запусти это на машине (Linux с systemd; попросит sudo). Команда поставит Codex, если его нет — для этого нужны Node.js и npm, — и " +
-    `запустит relay как сервис:\n<pre>${escapeHtml(command)}</pre>\nПотом один раз войди там в Codex: 🔌 на экране Codex. ` +
+    "Запусти на Linux с systemd или на macOS с Homebrew от пользователя, вошедшего в рабочий стол. " +
+    `Команда при необходимости установит Codex и запустит relay.\n<pre>${escapeHtml(command)}</pre>\nПотом выбери 🔌 Вход в Codex на экране Codex. ` +
     "В команде токен relay. Relay служит одному ассистенту, и он у тебя один: новая команда отключает старый, в том числе у Claude.",
   codexSetup:
     "<b>Вход в Codex</b>\n\nОдин раз, на машине relay, от того пользователя, под которым он работает:\n\n" +
     "1. Войди в Codex через ChatGPT: <code>codex login</code> (на машине без браузера: <code>codex login --device-auth</code>).\n" +
-    "2. <code>sudo systemctl restart tg-relay</code>, потом ▶️ Тестовый запуск.\n\n" +
+    `2. Перезапусти relay и нажми ▶️ Тестовый запуск.\n${RELAY_RESTART}\n\n` +
     "Входить в меня Codex не нужно: relay выдаёт каждому запуску собственный ключ к моим инструментам, только на этот запуск. " +
     "В списке входов они видны как «Codex runs».",
   confirmDeleteCodex:
@@ -1066,26 +1066,22 @@ const ru: Texts = {
     "сессию, а не запускает новую, и сессии могут спрашивать друг у друга, как дела. Без него всё работает " +
     "как раньше.\n\n" +
     {
-      none: "Не настроен. Подойдёт любая всегда включённая машина с Linux (например, бесплатная ВМ Oracle): получи команду установки и выполни её там.",
+      none: "Не настроен. Получи команду установки и выполни её на всегда включённой машине с Linux или macOS.",
       online: "✅ Онлайн.",
-      offline: `⚠️ Офлайн${p.seen ? ` с ${p.seen}` : " — ещё ни разу не выходил на связь"}. Проверь машину: <code>systemctl status tg-relay</code>.`,
-      login:
-        "⚠️ Слетел вход в Claude. На машине: <code>claude</code>, затем /login, затем <code>sudo systemctl restart tg-relay</code>.",
+      offline: `⚠️ Офлайн${p.seen ? ` с ${p.seen}` : " — ещё ни разу не выходил на связь"}. Проверь логи ретранслятора.\n${RELAY_LOGS}`,
+      login: `⚠️ Слетел вход в Claude. Запусти <code>claude</code>, выполни /login и перезапусти ретранслятор.\n${RELAY_RESTART}`,
       noclaude:
         "⚠️ Онлайн, но служит Codex. Ретранслятор служит одному ассистенту: выполни команду установки с этого экрана, чтобы он служил Claude.",
     }[p.state],
   buttonRelayInstall: "📋 Команда установки",
   buttonRelayOff: "Отключить",
   relayInstall: (command) =>
-    "Выполни на машине (Linux с systemd; попросит sudo). Команда при необходимости поставит Claude Code и " +
-    `запустит ретранслятор как сервис:\n<pre>${escapeHtml(command)}</pre>\nПотом один раз войди там в Claude Code: ` +
-    "<code>claude</code>, затем /login, затем <code>sudo systemctl restart tg-relay</code>. В команде токен " +
+    "Запусти на Linux с systemd или на macOS с Homebrew от пользователя, вошедшего в рабочий стол. " +
+    `Команда при необходимости установит Claude Code и запустит ретранслятор.\n<pre>${escapeHtml(command)}</pre>\nЗапусти <code>claude</code>, выполни /login и перезапусти ретранслятор.\n${RELAY_RESTART}\n\nВ команде токен ` +
     "ретранслятора. Ретранслятор служит одному ассистенту, и он у тебя один: новая команда отключает старый, в том числе у Codex.",
   relayOff: "Ретранслятор отключён.",
-  relayLoginLost:
-    "⚠️ У ретранслятора слетел вход в Claude, поэтому реплаи сессиям запускают новые сессии. На машине: <code>claude</code>, затем /login, затем <code>sudo systemctl restart tg-relay</code>.",
-  relayWentOffline:
-    "⚠️ Ретранслятор замолчал: сообщения сессиям не доходят, реплаи запускают новые сессии. Проверь машину: <code>systemctl status tg-relay</code>.",
+  relayLoginLost: `⚠️ Слетел вход в Claude. Ответы запускают новые сессии. Запусти <code>claude</code>, выполни /login и перезапусти ретранслятор.\n${RELAY_RESTART}`,
+  relayWentOffline: `⚠️ Ретранслятор замолчал: сообщения сессиям не доходят, реплаи запускают новые сессии. Проверь логи ретранслятора.\n${RELAY_LOGS}`,
   claudeHere: (on) => (on ? "💬 Здесь: вкл ✅" : "💬 Здесь: выкл"),
   claudeHereHint:
     "Здесь каждое сообщение идёт твоему ассистенту: сообщения чата за день уходят в одну сессию (с 00:00 UTC), а реплай на сообщение сессии — обратно в неё, если сессия может принимать сообщения (сессиям Claude для этого нужен 🛰 ретранслятор); иначе каждое сообщение запускает свою. В группах включается в 👥 Группы. Меня можно звать и из чатов, где меня нет, — тегом: см. 🕊 Гостевые чаты.",

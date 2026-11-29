@@ -174,8 +174,8 @@ Choose where the assistant can reply.
 
 ### Set up the relay
 
-The relay needs systemd on Linux or Homebrew on macOS. Each Telegram account has one relay.
-Installing a new one replaces the previous relay.
+The relay needs systemd on Linux or Homebrew on macOS. On macOS, run the installer as the user
+logged in to the desktop. Each Telegram account has one relay. Installing a new one replaces it.
 
 #### Keep a Claude conversation going
 
@@ -187,8 +187,8 @@ Install command** and run the command it gives you on that machine. Sign in with
 #### Codex on your machine
 
 1. In Telegram, open **Assistant → Codex → Install command** and run the generated command on
-   your Linux or macOS machine. On macOS, run it as the user logged in to the desktop.
-2. Sign in with `codex login`. If you use the relay's sandbox, sign in with
+   your Linux or macOS machine. Jobs that require sandboxing need a Linux relay with bubblewrap.
+2. Sign in with `codex login`. If you use sandboxed runs on Linux, sign in with
    `codex -c 'cli_auth_credentials_store="file"' login`.
 3. [Restart the relay](#restart-the-relay). Once the bot shows **Relay: online**, select **Use
    Codex** and send the bot a test message. You can set the working directory and sandbox
