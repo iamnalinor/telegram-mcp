@@ -870,6 +870,16 @@ describe("chess", () => {
     agreed.play(BOB, "draw");
     expect(agreed.state.why).toBe("agreed");
     expect(agreed.screen().text).toContain("Draw 🤝 by agreement");
+
+    // Accepted with a pawn waiting for its piece: the finished board keeps no selection.
+    const waiting = seated("4k3/P7/8/8/8/8/8/4K3 w - -", { plies: 2 });
+    waiting.play(BOB, "draw");
+    waiting.play(ANN, "sq", sq("a7"));
+    waiting.play(ANN, "sq", sq("a8"));
+    waiting.play(ANN, "draw");
+    expect([waiting.state.sel, waiting.state.promo]).toEqual([null, null]);
+    expect(squares(waiting, "primary")).toEqual([]);
+    expect(waiting.controls(64)).not.toContain("♕");
   });
 
   it("resigning in two taps, a rematch with colours swapped", () => {
@@ -911,6 +921,14 @@ describe("chess", () => {
     }
     expect(ends.none ?? 0).toBeLessThan(3);
   }, 20_000);
+
+  it("takes castling rights as a text, and ignores an en passant square that is not one", () => {
+    const { board } = fen("r3k2r/8/8/8/8/8/8/R3K2R w - -");
+    const moves = (castle: unknown, ep: unknown) =>
+      FUNCTIONS.chess([board, "w", castle as string, ep as number], call) as Moves;
+    expect(moves("KQkq", null)[String(sq("e1"))]).toHaveProperty(String(sq("g1")), "castle");
+    expect(moves([], "e3")[String(sq("e1"))]).not.toHaveProperty(String(sq("g1")));
+  });
 
   it("a busy middlegame stays well inside the step budgets", () => {
     const busy = fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq -");

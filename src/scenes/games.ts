@@ -724,7 +724,14 @@ export function chess(lang: Lang = "en") {
     `score[seats[${side}].id] = (score[seats[${side}].id] ?? 0) + 1`,
     "games += 1",
   ];
-  const draw = (why: string) => ["winner = 'draw'", `why = '${why}'`, "games += 1", "offer = null"];
+  const draw = (why: string) => [
+    "winner = 'draw'",
+    `why = '${why}'`,
+    "games += 1",
+    "offer = null",
+    "sel = null",
+    "promo = null",
+  ];
   const seatButton = (side: "w" | "b") => ({
     text: `${side === "w" ? "⚪" : "⚫"} {seats.${side} ? seats.${side}.name : ${q(t.take)}}`,
     press: "seat",
@@ -739,7 +746,7 @@ export function chess(lang: Lang = "en") {
     text: `{glyph[turn == 'w' ? '${piece}' : '${piece.toLowerCase()}']}`,
     press: "promo",
     arg: `'${piece}'`,
-    show: "promo != null",
+    show: "!over && promo != null",
   });
   /**
    * Plays the selected piece to `to`, placing `placed` there (the piece

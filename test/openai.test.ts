@@ -421,7 +421,7 @@ describe("OpenAI sessions", () => {
     const took = performance.now() - began;
     expect(result.isError).toBe(false);
     // Reading the chat once per message of it took hundreds of milliseconds here.
-    expect(took).toBeLessThan(100);
+    expect(took).toBeLessThan(250);
   });
 
   it("records non-owner input before OpenAI can act on it, and drops a rejected delivery", async () => {

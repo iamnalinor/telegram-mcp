@@ -523,18 +523,14 @@ const BUILT_INS: Record<string, Fn> = {
     return draughtsMoves(board, side, square as number | null, () => walk(call, 1));
   },
   chess: ([board, side, castle, ep], call) => {
-    const passed = ep ?? null;
-    const valid =
-      Array.isArray(board) &&
-      board.length === SIDE * SIDE &&
-      (side === "w" || side === "b") &&
-      (passed === null || (Number.isInteger(passed) && Number(passed) >= 0 && Number(passed) < 64));
-    if (!valid) return {};
+    if (!Array.isArray(board) || board.length !== SIDE * SIDE || (side !== "w" && side !== "b"))
+      return {};
+    // An en passant square that is not one is no en passant; rights may come as FEN's "KQkq".
+    const passed = typeof ep === "number" && Number.isInteger(ep) && ep >= 0 && ep < 64 ? ep : null;
+    const rights = typeof castle === "string" ? [...castle] : items(castle ?? null);
     walk(call, board.length);
     // Bounded by the board: a candidate move, its check test included, is a step.
-    return chessMoves(board, side, items(castle ?? null), passed as number | null, () =>
-      walk(call, 1),
-    );
+    return chessMoves(board, side, rights, passed, () => walk(call, 1));
   },
   checked: ([board, side], call) => {
     if (!Array.isArray(board) || board.length !== SIDE * SIDE || (side !== "w" && side !== "b"))
