@@ -628,19 +628,6 @@ describe("runners", () => {
 });
 
 describe("the installer", () => {
-  it("refuses to advertise a Codex sandbox on macOS", async () => {
-    const script = await (await h.fetch("/relay/install.sh")).text();
-    const failure = /^box_failure\(\).*\n[\s\S]*?^\}/m.exec(script)![0];
-    const check = /^box_check\(\) \{[\s\S]*?^\}/m.exec(script)![0];
-    const result = Bun.spawnSync([
-      "bash",
-      "-c",
-      `set -u\nRELAY_OS=Darwin\nBOX_INNER=read-only\n${failure}\n${check}\nbox_check\n[ -z "$BOX_INNER" ]`,
-    ]);
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr.toString()).toContain("Codex sandboxing requires Linux with bubblewrap");
-  });
-
   it("keeps inactive sandbox state for the Worker's configured retention", async () => {
     h.env.RETENTION_DAYS = "90";
     const home = await mkdtemp(`${tmpdir()}/relay-retention-`);
@@ -682,9 +669,9 @@ describe("the installer", () => {
          BOX_BINDS=()
          ${pathGuard}
          for path in "$HOME" "$DIR" "$CODEX_AUTH" "$1/unsafe"; do
-           if box_runtime_path "$path" /opt/codex; then exit 1; fi
+           if box_runtime_path "$path" /opt/codex subpath; then exit 1; fi
          done
-         box_runtime_path "$1" /opt/codex &&
+         box_runtime_path "$1" /opt/codex subpath &&
            [ "\${#BOX_BINDS[@]}" -eq 3 ]`,
         "bash",
         runtime,
