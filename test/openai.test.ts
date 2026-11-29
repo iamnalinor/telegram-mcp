@@ -389,6 +389,10 @@ describe("OpenAI sessions", () => {
     // It went to the session as the answer it waited for: no start, no delivery recorded it.
     expect(h.db.raw.query("SELECT COUNT(*) AS n FROM fires").get()).toEqual({ n: 1 });
     expect(h.db.raw.query("SELECT COUNT(*) AS n FROM relay_jobs").get()).toEqual({ n: 0 });
+    // Sent through an inline bot with no usable username (stored as ""), it is not the user's own.
+    h.db.raw.exec(`UPDATE messages SET via_bot = '' WHERE message_id = ${Number(note.message_id)}`);
+    const r1 = await h.tool(token, "transcribe_file", { message_id: note.message_id });
+    expect(r1.isError).toBe(true);
   });
 
   it("records non-owner input before OpenAI can act on it, and drops a rejected delivery", async () => {
