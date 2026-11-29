@@ -330,6 +330,67 @@ describe("OpenAI sessions", () => {
     );
   });
 
+  it("transcribes a forward that joins a comment going into the day's session", async () => {
+    h.telegram.files.set("joined", { path: "voice/joined.oga", bytes: new Uint8Array([1, 2]) });
+    await h.say(dm(ALICE), ALICE, "morning");
+    h.db.raw.exec("UPDATE fires SET at = at - 60");
+    const answer = h.openaiAnswer;
+    let forward: Record<string, unknown> | null = null;
+    h.openaiAnswer = async (url) => {
+      // The forward comes while the comment is still being passed into the session.
+      if (url.endsWith("/events") && !forward) {
+        forward = await h.say(dm(ALICE), ALICE, "", {
+          text: undefined,
+          forward_origin: {
+            type: "user",
+            date: 1,
+            sender_user: { id: 333, is_bot: false, first_name: "Eve" },
+          },
+          voice: {
+            file_id: "joined",
+            file_unique_id: "j",
+            duration: 1,
+            mime_type: "audio/ogg",
+            file_size: 2,
+          },
+        });
+      }
+      return answer(url);
+    };
+    await h.say(dm(ALICE), ALICE, "what does she say here?");
+    expect(
+      h.db.raw
+        .query("SELECT status FROM fires ORDER BY message_id")
+        .all()
+        .map((r) => (r as { status: string }).status),
+    ).toEqual(["started", "relayed", "joined"]);
+    const result = await h.tool(tokenOf(1), "transcribe_file", { message_id: forward!.message_id });
+    expect(result.isError).toBe(false);
+  });
+
+  it("transcribes the user's voice note that answers the session's question", async () => {
+    h.telegram.files.set("answer", { path: "voice/answer.oga", bytes: new Uint8Array([1, 2]) });
+    await h.say(dm(ALICE), ALICE, "plan my day");
+    const token = tokenOf(1);
+    await h.tool(token, "send_message", { text: "What first?" });
+    h.db.raw.exec(
+      `UPDATE messages SET awaited_until = ${Math.floor(Date.now() / 1000) + 300} WHERE outgoing = 1`,
+    );
+    const voice = {
+      file_id: "answer",
+      file_unique_id: "a",
+      duration: 1,
+      mime_type: "audio/ogg",
+      file_size: 2,
+    };
+    const note = await h.say(dm(ALICE), ALICE, "", { text: undefined, voice });
+    const r0 = await h.tool(token, "transcribe_file", { message_id: note.message_id });
+    expect(r0.isError).toBe(false);
+    // It went to the session as the answer it waited for: no start, no delivery recorded it.
+    expect(h.db.raw.query("SELECT COUNT(*) AS n FROM fires").get()).toEqual({ n: 1 });
+    expect(h.db.raw.query("SELECT COUNT(*) AS n FROM relay_jobs").get()).toEqual({ n: 0 });
+  });
+
   it("records non-owner input before OpenAI can act on it, and drops a rejected delivery", async () => {
     await press("m:oaudio:on");
     await h.say(dm(ALICE), ALICE, "look at this");

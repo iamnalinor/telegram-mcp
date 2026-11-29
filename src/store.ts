@@ -2708,7 +2708,6 @@ export class Store {
     return (result.meta.changes ?? 0) > 0;
   }
 
-  /** Whether the user's routine started this session, and for whom. Null: not by a tag. */
   /** The start's message names its session before the provider can act on it. */
   async bindFire(chatId: number, messageId: number, sessionId: string): Promise<void> {
     await this.db
@@ -2723,6 +2722,8 @@ export class Store {
    * Whether a message came to the session as its input, or with one: an input
    * replies to it or shares its album, or it came within `burst` seconds after
    * the start in the start's chat (a comment, then the forwards it is about).
+   * The user's own answer to a message of the session counts too: one that
+   * replies to it, or one sent in the private chat while it waited (ask_user).
    */
   async reachedSession(
     userId: number,
@@ -2737,9 +2738,20 @@ export class Store {
            UNION SELECT joined.chat_id, joined.message_id FROM fires start
              JOIN fires joined ON joined.chat_id = start.chat_id AND joined.message_id > start.message_id
                AND joined.status = 'joined' AND joined.at <= start.at + ?7
-             WHERE start.user_id = ?1 AND start.session_id = ?2 AND start.status IN ('pending', 'started')
+             WHERE start.user_id = ?1 AND start.session_id = ?2
+               AND start.status IN ('pending', 'started', 'relayed')
+           -- A scene's wake files its scene and event there, not a chat and message.
            UNION SELECT chat_id, message_id FROM relay_jobs
-             WHERE user_id = ?1 AND target_session = ?2 AND message_id IS NOT NULL
+             WHERE user_id = ?1 AND target_session = ?2 AND message_id IS NOT NULL AND kind != 'scene'
+           UNION SELECT answer.chat_id, answer.message_id FROM messages asked
+             JOIN messages answer ON answer.account_id = asked.account_id AND answer.chat_id = asked.chat_id
+               AND answer.outgoing = 0 AND answer.from_id = ?1
+               AND answer.sent_by IS NULL AND answer.as_chat = 0 AND answer.forwarded_from IS NULL
+               AND answer.via_bot IS NULL
+               AND (answer.reply_to_id = asked.message_id
+                 OR (asked.chat_id = ?1 AND answer.date BETWEEN asked.date AND asked.awaited_until))
+             WHERE asked.account_id = ?3 AND asked.chat_id = ?4 AND asked.outgoing = 1
+               AND asked.session_id = ?2
          )
          SELECT 1 FROM inputs JOIN messages m ON m.account_id = ?3 AND m.chat_id = inputs.chat_id
            AND m.message_id = inputs.message_id
@@ -2760,6 +2772,7 @@ export class Store {
     return row !== null;
   }
 
+  /** Whether the user's routine started this session, and for whom. Null: not by a tag. */
   async sessionStart(userId: number, sessionId: string): Promise<{ by_other: boolean } | null> {
     const row = await this.db
       .prepare(

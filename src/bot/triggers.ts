@@ -106,7 +106,6 @@ export async function maybeStart(
     excerpt: excerptOf(bodyOf(message), ctx.bot),
     album: message.media_group_id ?? null,
   };
-  const active = await activeProvider(ctx, holder);
   const claimed = await ctx.store.beginFire(entry, claim.others_limit);
   if (claimed === "again") return;
   if (claimed === "limit") {
@@ -119,6 +118,7 @@ export async function maybeStart(
     return;
   }
 
+  const active = await activeProvider(ctx, holder);
   const topic = message.is_topic_message ? (message.message_thread_id ?? null) : null;
   const continues = replyToHolder ? answered.session_id : null;
   const agent = continues ? (answered?.agent ?? null) : null;
