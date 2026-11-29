@@ -125,8 +125,10 @@ export interface FireEntry {
   excerpt: string;
   /** An album starts once, whichever of its items comes first. */
   album: string | null;
-  /** A scene's wake: its id, counted against the scene's own hourly limit. */
+  /** A scene's wake: its id. */
   sceneId?: number;
+  /** Whether it counts against the chat's others' limit: by default, when a member set it off. */
+  charged?: boolean;
 }
 
 export interface RelayRow {
@@ -2205,10 +2207,10 @@ export class Store {
     const result = await this.db
       .prepare(
         `INSERT INTO fires (chat_id, message_id, user_id, by_other, status, at, from_name, excerpt, album,
-           scene_id)
-         SELECT ?1, ?2, ?3, ?4, 'pending', ?5, ?8, ?9, ?10, ?11
-         WHERE (?4 = 0 OR (SELECT COUNT(*) FROM fires
-                WHERE user_id = ?3 AND at >= ?6 AND chat_id = ?1 AND by_other = 1
+           scene_id, charged)
+         SELECT ?1, ?2, ?3, ?4, 'pending', ?5, ?8, ?9, ?10, ?11, ?12
+         WHERE (?12 = 0 OR (SELECT COUNT(*) FROM fires
+                WHERE user_id = ?3 AND at >= ?6 AND chat_id = ?1 AND charged = 1
                   AND status IN ('pending', 'started', 'relayed')) < ?7)
            AND (?10 IS NULL OR NOT EXISTS (SELECT 1 FROM fires WHERE chat_id = ?1 AND album = ?10))
          ON CONFLICT (chat_id, message_id) DO NOTHING`,
@@ -2225,6 +2227,7 @@ export class Store {
         fire.excerpt,
         fire.album,
         fire.sceneId ?? null,
+        (fire.charged ?? fire.byOther) ? 1 : 0,
       )
       .run();
     if ((result.meta.changes ?? 0) > 0) return "claimed";
@@ -2233,6 +2236,20 @@ export class Store {
       .bind(fire.chatId, fire.messageId, fire.album)
       .first();
     return seen ? "again" : "limit";
+  }
+
+  /**
+   * A charge with no start of its own (a task a session started) stays on the
+   * chat's count for the hour, and leads to no session: replies, the chat's
+   * session of the day and the session's own start never find it.
+   */
+  async settleCharge(chatId: number, messageId: number): Promise<void> {
+    await this.db
+      .prepare(
+        "UPDATE fires SET status = 'relayed', session_id = NULL WHERE chat_id = ? AND message_id = ? AND status = 'pending'",
+      )
+      .bind(chatId, messageId)
+      .run();
   }
 
   /** A start claimed for nothing (a waking rule that did not wake after all): as if never claimed. */
@@ -3466,7 +3483,7 @@ export class Store {
   async oldestOthersStart(userId: number, chatId: number, since: number): Promise<number | null> {
     const row = await this.db
       .prepare(
-        `SELECT MIN(at) AS at FROM fires WHERE user_id = ? AND chat_id = ? AND by_other = 1
+        `SELECT MIN(at) AS at FROM fires WHERE user_id = ? AND chat_id = ? AND charged = 1
          AND at >= ? AND status IN ('pending', 'started', 'relayed')`,
       )
       .bind(userId, chatId, since)

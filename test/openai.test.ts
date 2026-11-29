@@ -638,6 +638,82 @@ describe("OpenAI sessions", () => {
     expect(starts()).toHaveLength(2);
   });
 
+  it("counts a group session's tasks against the chat's limit for others, not the private chat's", async () => {
+    const TEAM = { id: -1001234567890, title: "Team chat", type: "supergroup" };
+    const BOB = { id: 222, first_name: "Bob", username: "bob", language_code: "en" };
+    await h.say(TEAM, ALICE, "hello");
+    h.telegram.members.set(`${TEAM.id}:${BOB.id}`, "member");
+    h.db.raw
+      .query(
+        "INSERT INTO claude_chats (chat_id, user_id, others, others_limit, since) VALUES (?, ?, 1, 3, 1)",
+      )
+      .run(TEAM.id, ALICE.id);
+    await h.say(TEAM, BOB, "@test_mcp_bot build me a site");
+    expect(starts()).toHaveLength(2);
+    const member = tokenOf(1);
+    const charged = () =>
+      h.db.raw
+        .query(
+          "SELECT status, session_id, by_other FROM fires WHERE chat_id = ? AND message_id < 0",
+        )
+        .all(TEAM.id);
+
+    // A start OpenAI did not take is not counted.
+    const answer = h.openaiAnswer;
+    h.openaiAnswer = (url) =>
+      url.endsWith("/v1/agents/sessions") ? new Response("{}", { status: 500 }) : answer(url);
+    expect((await h.tool(member, "start_task", { brief: "build it" })).isError).toBe(true);
+    h.openaiAnswer = answer;
+    expect(charged()).toHaveLength(0);
+
+    // The member's tag and two tasks fill the limit of 3; the brief names another chat in vain.
+    for (const chat of [TEAM.id, ALICE.id]) {
+      const started = await h.tool(member, "start_task", { brief: "build it", chat });
+      expect(started.isError).toBe(false);
+    }
+    // Counted, and leading to no session: replies and the chat's session of the day never find it.
+    expect(charged()).toEqual([
+      { status: "relayed", session_id: null, by_other: 0 },
+      { status: "relayed", session_id: null, by_other: 0 },
+    ]);
+    const refused = await h.tool(member, "start_task", { brief: "and another" });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain("this chat's 3 starts for the hour are used up");
+    // Two sessions, the call OpenAI refused, two tasks; the member's next tag waits too.
+    expect(starts()).toHaveLength(5);
+    await h.say(TEAM, BOB, "@test_mcp_bot one more");
+    expect(starts()).toHaveLength(5);
+
+    // The user's own session in the private chat is not counted, whatever its hidden limit.
+    h.db.raw.exec(`UPDATE claude_chats SET others_limit = 1 WHERE chat_id = ${ALICE.id}`);
+    await h.say(dm(ALICE), ALICE, "look at this");
+    const own = tokenOf(5);
+    for (let i = 0; i < 3; i++) {
+      expect((await h.tool(own, "start_task", { brief: `part ${i}` })).isError).toBe(false);
+    }
+    expect(starts()).toHaveLength(9);
+  });
+
+  it("does not call a delivery OpenAI never confirmed delivered", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    for (const [id, at] of [
+      ["ask_fresh0001", now],
+      ["ask_stale0001", now - 600],
+    ] as const) {
+      h.db.raw
+        .query(
+          `INSERT INTO relay_jobs (id, user_id, target_session, body, origin, status, kind, wants_answer, created_at)
+           VALUES (?, 111, 'oa_000000000000000000000000', 'hi', 'user', 'posting', 'ask', 1, ?)`,
+        )
+        .run(id, at);
+    }
+    const wait = (ask: string) => h.tool(alice, "wait_for_session", { ask, wait_seconds: 1 });
+    expect((await wait("ask_fresh0001")).text).toContain("(being delivered)");
+    const stale = (await wait("ask_stale0001")).text;
+    expect(stale).toContain("not known whether it was delivered");
+    expect(stale).not.toContain("(delivered)");
+  });
+
   it("tells a task whom its chat session acts for, and the task acts for no more", async () => {
     const originOf = (n: number) =>
       h.db.raw.query("SELECT origin FROM agent_sessions WHERE id = ?").get(sessionOf(n));

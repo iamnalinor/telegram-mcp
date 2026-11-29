@@ -369,7 +369,9 @@ describe("in a group", () => {
     expect(h.fires).toHaveLength(5);
     const notices = h.telegram
       .called("sendMessage")
-      .filter((c) => String(c.params.text).includes("used up 5 starts"));
+      .filter((c) =>
+        String(c.params.text).includes("This chat's 5 starts for the hour are used up"),
+      );
     expect(notices).toHaveLength(1);
     expect(notices[0].params.chat_id).toBe(ALICE.id);
     expect(notices[0].params.disable_notification).toBe(true);

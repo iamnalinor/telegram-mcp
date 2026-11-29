@@ -224,7 +224,9 @@ it does not.
 | Platform | Restart                                              | Check logs                      |
 | -------- | ---------------------------------------------------- | ------------------------------- |
 | Linux    | `sudo systemctl restart tg-relay`                    | `journalctl -u tg-relay -f`     |
-| macOS    | `launchctl kill SIGTERM "gui/$(id -u)/dev.tg-relay"` | `tail -f ~/.tg-relay/relay.log` |
+| macOS    | `launchctl kill SIGTERM "gui/$(id -u)/dev.tg-relay"` | `tail -F ~/.tg-relay/relay.log` |
+
+On macOS the relay keeps its own log: past 5 MB it moves to `relay.log.1`, replacing the one before.
 
 ## Scenes and memory
 

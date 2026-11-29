@@ -175,7 +175,8 @@ async function accessReport(
   const members = waking.filter((rule) => !rule.on.startsWith("act:"));
   const actLine = acts.length
     ? ` ${[...new Set(acts.map((rule) => rule.on))].join(", ")} wake you only through update_scene act, ` +
-      "from this session (pass it as `session`)."
+      "from this session (pass it as `session`); in a chat with a limit for others, those wakes count " +
+      "against it too."
     : "";
   if (!members.length) return `Wakes you:${actLine}`;
   const events = [...new Set(members.map((rule) => rule.on))].join(", ");
@@ -197,7 +198,8 @@ async function accessReport(
     : "";
   return (
     `Wakes you: ${events}. Other members can trigger it too${conditional}, up to ` +
-    `${claim.others_limit} an hour for the chat, their tags and wakes together; their ` +
+    `${claim.others_limit} an hour for the chat, their tags and wakes together (your own act ` +
+    "wakes and tasks count too); their " +
     `wakes go to a session of their own, not this one.${actLine}`
   );
 }

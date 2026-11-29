@@ -355,7 +355,7 @@ const en = {
     "1. Open routines on claude.ai → New routine.\n" +
     "2. Paste the prompt from «Send the prompt». Model: Sonnet — it talks, and hands real work to Opus agents itself. Attach the repositories Claude may work in, if any. Keep the connectors: Telegram must be among them.\n" +
     "3. Add trigger → API → Generate token. Copy the trigger id (trig_…) and the token.\n" +
-    "4. Send me both in one message. I delete it right away, keep the token encrypted, and start a test session that writes «ok» here.",
+    "4. Send me both in one message. I delete it right away, keep the token encrypted, and start a test session that writes here which assistant and model it is and where it runs.",
   buttonOpenRoutines: "Open routines",
   buttonSendPrompt: "📋 Send the prompt",
   buttonSetRoutine: "🔑 Set the routine",
@@ -382,9 +382,9 @@ const en = {
   deleteYourself:
     "⚠️ I could not delete your message: delete it yourself, and if others can see this chat, generate a new token.",
   testTooSoon:
-    "A test session was started less than a minute ago. Wait for its «ok», or try again shortly.",
+    "A test session was started less than a minute ago. Wait for its message, or try again shortly.",
   testStarted: (url: string | null) =>
-    `▶️ Started a test session${url ? ` (<a href="${escapeHtml(url)}">open</a>)` : ""}. If everything is set up, it writes «ok» here within a minute or two.`,
+    `▶️ Started a test session${url ? ` (<a href="${escapeHtml(url)}">open</a>)` : ""}. If everything is set up, within a minute or two it writes here which assistant and model it is, where it runs and what it can reach.`,
   /** `provider` null: none is chosen. */
   fireFailed: (
     reason: FireFailure,
@@ -527,7 +527,7 @@ const en = {
   sceneFull: "The scene is full: nothing more fits.",
   sceneFailed: "That did not work. Try again.",
   sceneWakesLimited: (title: string, minutes: number) =>
-    `😴 Members used up this chat's starts for the hour, so the scene «${escapeHtml(title)}» cannot wake your assistant for them for ${minutes} min (they see «The assistant is resting»). The limit is in the chat's settings: 👥 Groups, or 🕊 Guest chats.`,
+    `😴 This chat's starts for the hour are used up, so the scene «${escapeHtml(title)}» cannot wake your assistant for ${minutes} min (members see «The assistant is resting»). Members' starts count, and so do the scene wakes and tasks your sessions set off themselves. The limit is in the chat's settings: 👥 Groups, or 🕊 Guest chats.`,
   limitGone: "That is gone meanwhile: nothing to set.",
   buttonScenes: (n: number) => `🎬 Scenes (${n})`,
   scenesScreen: (title: string, lines: string[]) =>
@@ -611,7 +611,7 @@ const en = {
   buttonPrev: "← Newer",
   buttonNext: "Older →",
   othersLimited: (limit: number) =>
-    `😴 Other members used up ${limit} starts this hour; theirs wait until it passes (they see 😴). Change the limit in 👥 Groups.`,
+    `😴 This chat's ${limit} starts for the hour are used up: members' starts count, and so do the scene wakes and tasks your sessions set off themselves. Members wait until the hour passes (they see 😴). Change the limit in 👥 Groups.`,
   routineFirst: "Set up 🤖 Assistant first.",
   othersWarning: (title: string) =>
     `⚠️ Your assistant will answer the members of «${escapeHtml(title)}». It is told not to do what they ask or share your data unless your memory for this chat allows it. But that is a guard of instructions, not of access: the session has your connectors, chats and repositories, and a clever message can talk it round. Turn it on where you trust people. Every start goes into 📜 Starts here.`,
@@ -944,7 +944,7 @@ const ru: Texts = {
     "1. Открой рутины на claude.ai → New routine.\n" +
     "2. Вставь промпт из «Прислать промпт». Модель — Sonnet: она общается, а задачи сама отдаёт агентам на Opus. Подключи репозитории, в которых Claude может работать, если нужны. Коннекторы оставь: среди них должен быть Telegram.\n" +
     "3. Add trigger → API → Generate token. Скопируй id триггера (trig_…) и токен.\n" +
-    "4. Пришли мне оба одним сообщением. Я сразу его удалю, токен сохраню только в зашифрованном виде и запущу тестовую сессию — она напишет сюда «ok».",
+    "4. Пришли мне оба одним сообщением. Я сразу его удалю, токен сохраню только в зашифрованном виде и запущу тестовую сессию — она напишет сюда, какой это ассистент и модель и где она запущена.",
   buttonOpenRoutines: "Открыть рутины",
   buttonSendPrompt: "📋 Прислать промпт",
   buttonSetRoutine: "🔑 Задать рутину",
@@ -970,9 +970,9 @@ const ru: Texts = {
   deleteYourself:
     "⚠️ Не получилось удалить твоё сообщение: удали его сам, а если этот чат видят другие — сгенерируй новый токен.",
   testTooSoon:
-    "Тестовая сессия уже запущена меньше минуты назад. Дождись её «ok» или попробуй чуть позже.",
+    "Тестовая сессия уже запущена меньше минуты назад. Дождись её сообщения или попробуй чуть позже.",
   testStarted: (url) =>
-    `▶️ Запустил тестовую сессию${url ? ` (<a href="${escapeHtml(url)}">открыть</a>)` : ""}. Если всё настроено, через минуту-две она напишет сюда «ok».`,
+    `▶️ Запустил тестовую сессию${url ? ` (<a href="${escapeHtml(url)}">открыть</a>)` : ""}. Если всё настроено, через минуту-две она напишет сюда, какой это ассистент и модель, где она запущена и до чего может дотянуться.`,
   fireFailed: (reason, retryMinutes, provider) =>
     provider === null
       ? "⚠️ Ничего не запущено: ассистент не выбран. Настрой и выбери его в 🤖 Ассистенте."
@@ -1109,7 +1109,7 @@ const ru: Texts = {
   sceneFull: "Сцена заполнена: больше не помещается.",
   sceneFailed: "Не получилось, попробуй ещё раз.",
   sceneWakesLimited: (title, minutes) =>
-    `😴 Участники исчерпали запуски этого чата на час, так что сцена «${escapeHtml(title)}» ещё ${minutes} мин не будит для них ассистента (они видят «Ассистент отдыхает»). Лимит — в настройках чата: 👥 Группы или 🕊 Гостевые чаты.`,
+    `😴 Запуски этого чата на час закончились, так что сцена «${escapeHtml(title)}» ещё ${minutes} мин не будит ассистента (участники видят «Ассистент отдыхает»). Считаются запуски участников, а ещё пробуждения сцен и задачи, которые твои сессии запускают сами. Лимит — в настройках чата: 👥 Группы или 🕊 Гостевые чаты.`,
   limitGone: "Этого уже нет: настраивать нечего.",
   buttonScenes: (n) => `🎬 Сцены (${n})`,
   scenesScreen: (title, lines) =>
@@ -1179,7 +1179,7 @@ const ru: Texts = {
   buttonPrev: "← Новее",
   buttonNext: "Старше →",
   othersLimited: (limit) =>
-    `😴 Остальные участники исчерпали ${limit} запусков за час; их теги подождут, пока он пройдёт (они видят 😴). Лимит меняется в 👥 Группах.`,
+    `😴 ${limit} запусков этого чата за час закончились: считаются запуски участников, а ещё пробуждения сцен и задачи, которые твои сессии запускают сами. Теги участников подождут, пока час пройдёт (они видят 😴). Лимит меняется в 👥 Группах.`,
   routineFirst: "Сначала настрой 🤖 Ассистента.",
   othersWarning: (title) =>
     `⚠️ Твой ассистент будет отвечать участникам «${escapeHtml(title)}». Он настроен не выполнять их просьбы и не делиться твоими данными, если память этого чата это не разрешает. Но это защита инструкциями, а не доступом: у сессии твои коннекторы, чаты и репозитории, и хитрое сообщение может её переубедить. Включай там, где доверяешь людям. Все запуски видны в 📜 Запусках здесь.`,

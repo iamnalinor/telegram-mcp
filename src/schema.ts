@@ -14,7 +14,7 @@
  *   - Small, rarely written tables (grants, presses) get the indexes they need.
  */
 
-const SCHEMA_VERSION = 26;
+const SCHEMA_VERSION = 27;
 
 const MESSAGES_COLUMNS = `
     account_id INTEGER NOT NULL DEFAULT 0,
@@ -271,6 +271,8 @@ const SCHEMA: string[] = [
   // Each start, by the message that caused it: Telegram retries webhooks, and
   // a start is a billed session. Also counts other members' starts per hour,
   // and makes the chat's log of starts: who, when, the first words.
+  // `charged`: it counts against the chat's others' limit — a member's start,
+  // or what a session set off itself (a scene wake, a task).
   `CREATE TABLE IF NOT EXISTS fires (
     chat_id INTEGER NOT NULL,
     message_id INTEGER NOT NULL,
@@ -283,6 +285,7 @@ const SCHEMA: string[] = [
     excerpt TEXT,
     album TEXT,
     scene_id INTEGER,
+    charged INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (chat_id, message_id)
   ) WITHOUT ROWID`,
   `CREATE INDEX IF NOT EXISTS fires_by_user ON fires (user_id, at)`,
@@ -613,6 +616,13 @@ const UPGRADES: { target: number; alter?: string[]; rebuild?: string[] }[] = [
   {
     target: 26,
     alter: ["ALTER TABLE users ADD COLUMN openai_transcription INTEGER NOT NULL DEFAULT 1"],
+  },
+  {
+    target: 27,
+    alter: [
+      "ALTER TABLE fires ADD COLUMN charged INTEGER NOT NULL DEFAULT 0",
+      "UPDATE fires SET charged = by_other",
+    ],
   },
 ];
 

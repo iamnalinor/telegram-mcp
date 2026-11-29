@@ -12,7 +12,12 @@ import { sessionLink, type Provider, type StartRequest } from "./types";
 export function payloadOf(request: StartRequest): string {
   switch (request.kind) {
     case "test":
-      return firePayload({ chat: request.chat, message: request.message, by: "test" });
+      return firePayload({
+        chat: request.chat,
+        message: request.message,
+        by: "test",
+        language: request.language,
+      });
     case "message":
       return firePayload(request);
     case "guest":

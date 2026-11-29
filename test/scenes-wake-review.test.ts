@@ -204,6 +204,38 @@ describe("B2: a wake caused by the session's own act", () => {
     expect(origin).toEqual({ origin: "unknown", kind: "scene" });
   });
 
+  it("counts against the group's limit for others, and not in the private chat", async () => {
+    const token = await relayOnline();
+    await othersOn(2);
+    const at = await create(PANEL, { session: SESSION });
+    const act = () =>
+      h.tool(alice, "update_scene", { scene: at.id, act: { name: "go" }, session: SESSION });
+    expect((await act()).isError).toBe(false);
+    expect((await act()).isError).toBe(false);
+    const third = await act();
+    expect(third.text).toContain("this chat's starts for the hour are used up");
+    expect((await jobs(token)).length).toBeGreaterThan(0);
+    const charged = h.db.raw
+      .query("SELECT COUNT(*) AS n FROM fires WHERE chat_id = ? AND charged = 1 AND by_other = 0")
+      .get(TEAM.id);
+    expect(charged).toEqual({ n: 2 });
+    // A member waits as well; the user's own press still wakes.
+    expect((await press(BOB, at)).text).toStartWith("The assistant is resting");
+    expect((await press(ALICE, at)).text).not.toStartWith("The assistant is resting");
+
+    h.db.raw.exec(`UPDATE claude_chats SET others_limit = 1 WHERE chat_id = ${ALICE.id}`);
+    const own = await create(PANEL, { session: SESSION }, ALICE.id);
+    for (let i = 0; i < 3; i++) {
+      const result = await h.tool(alice, "update_scene", {
+        scene: own.id,
+        act: { name: "go" },
+        session: SESSION,
+      });
+      expect(result.isError).toBe(false);
+      expect(result.text).not.toContain("used up");
+    }
+  });
+
   it("is refused from another session, or one that names none", async () => {
     await relayOnline();
     const at = await create(PANEL, { session: SESSION });
@@ -281,9 +313,9 @@ describe("B4: the chat's limit for others holds under concurrency", () => {
     for (let i = 1; i <= 40; i++) {
       h.db.raw
         .query(
-          "INSERT INTO fires (chat_id, message_id, user_id, by_other, status, at) VALUES (?, ?, ?, ?, 'started', ?)",
+          "INSERT INTO fires (chat_id, message_id, user_id, by_other, charged, status, at) VALUES (?, ?, ?, ?, ?, 'started', ?)",
         )
-        .run(TEAM.id, 9000 + i, ALICE.id, i <= 2 ? 1 : 0, now - 60);
+        .run(TEAM.id, 9000 + i, ALICE.id, i <= 2 ? 1 : 0, i <= 2 ? 1 : 0, now - 60);
     }
     const rests = async (who: { id: number; first_name: string }) =>
       (await press(who, at)).text?.startsWith("The assistant is resting") ?? false;
@@ -468,7 +500,7 @@ describe("the tools' and menu's minor findings", () => {
     const at = await create();
     h.db.raw
       .query(
-        "INSERT INTO fires (chat_id, message_id, user_id, by_other, status, at) VALUES (?, 1, ?, 1, 'started', ?)",
+        "INSERT INTO fires (chat_id, message_id, user_id, by_other, charged, status, at) VALUES (?, 1, ?, 1, 1, 'started', ?)",
       )
       .run(TEAM.id, ALICE.id, Math.floor(Date.now() / 1000) - 50 * 60);
     expect((await press(BOB, at)).text).toBe("The assistant is resting. Try again in 10 min.");
@@ -476,7 +508,9 @@ describe("the tools' and menu's minor findings", () => {
     const notices = h.telegram
       .called("sendMessage")
       .filter(
-        (c) => c.params.chat_id === ALICE.id && String(c.params.text).includes("Members used up"),
+        (c) =>
+          c.params.chat_id === ALICE.id &&
+          String(c.params.text).includes("starts for the hour are used up"),
       );
     expect(notices).toHaveLength(1);
   });

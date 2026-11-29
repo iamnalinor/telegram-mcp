@@ -89,7 +89,8 @@ export async function gateWake(
   }
   const byOther = source ? source.origin !== "user" : actor.id !== scene.owner;
   const claim = await ctx.store.getClaudeChat(scene.chat_id);
-  const othersAllowed = claim?.user_id === scene.owner && claim.others === 1;
+  const ownClaim = claim?.user_id === scene.owner;
+  const othersAllowed = ownClaim && claim.others === 1;
   if (!source && byOther && !othersAllowed) return { ok: false, answer: "not_for_you" };
 
   if (!isAllowed(ctx.config, scene.owner)) return { ok: false, answer: "unreachable" };
@@ -103,8 +104,10 @@ export async function gateWake(
     chatId: scene.chat_id,
     messageId: fireId,
     userId: scene.owner,
-    // A session's act is no member's: only members' wakes count against the chat's others' limit.
+    // A session's act is no member's, but it counts against the chat's others' limit all the same,
+    // in a group or guest chat: only the user's own presses go uncounted, and the private chat.
     byOther: byOther && !source,
+    charged: source ? ownClaim && scene.chat_id !== scene.owner : byOther,
     fromName: actor.name,
     excerpt: excerptOf(scene.title, ctx.bot),
     album: null,

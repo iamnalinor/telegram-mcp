@@ -649,6 +649,32 @@ describe("the installer", () => {
     expect(existsSync(expire)).toBe(false);
   });
 
+  it("moves its macOS log aside past 5 MB and goes on writing a fresh one", async () => {
+    const dir = await mkdtemp(`${tmpdir()}/relay-log-`);
+    const log = `${dir}/relay.log`;
+    const script = await (await h.fetch("/relay/install.sh")).text();
+    const rotate = /\n(log_rotate\(\) \{[\s\S]*?\n\})\n/.exec(script)![1];
+    const run = () =>
+      Bun.spawnSync([
+        "bash",
+        "-c",
+        `LOG=$1\nexec >>"$LOG" 2>&1\n${rotate}\nlog_rotate\necho after`,
+        "bash",
+        log,
+      ]);
+    await Bun.write(log, "small\n");
+    expect(run().exitCode).toBe(0);
+    expect(await readFile(log, "utf8")).toBe("small\nafter\n");
+    expect(existsSync(`${log}.1`)).toBe(false);
+
+    await Bun.write(log, "x".repeat(6 * 1024 * 1024));
+    expect(run().exitCode).toBe(0);
+    expect((await stat(`${log}.1`)).size).toBe(6 * 1024 * 1024);
+    expect(await readFile(log, "utf8")).toBe("after\n");
+    // Under launchd only: a relay run by systemd writes to the journal and has no log to rotate.
+    expect(Bun.spawnSync(["bash", "-c", `set -u\n${rotate}\nlog_rotate`]).exitCode).toBe(0);
+  });
+
   it("checks canonical runtime paths before mounting them at a sandbox alias", async () => {
     const home = await mkdtemp(`${tmpdir()}/relay-runtime-`);
     const codex = `${home}/.codex`;

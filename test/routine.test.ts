@@ -59,6 +59,10 @@ describe("setting the routine", () => {
     expect(start.headers.get("anthropic-beta")).toBe("experimental-cc-routine-2026-04-01");
     expect(start.body.text).toContain("by: test");
     expect(start.body.text).toContain(`chat: ${ALICE.id}`);
+    // Not a bare "ok": the session says what it is and where it runs, in the user's language.
+    expect(start.body.text).toContain("which assistant and model you are, where you run");
+    expect(start.body.text).toContain('Telegram says "en"');
+    expect(start.body.text).not.toContain('"ok"');
     expect(sentTexts().join("\n")).toContain("Started a test session");
   });
 

@@ -169,7 +169,16 @@ if [ "${"$"}{1:-}" = --launch-agent ]; then
   RELAY_TOKEN=$(sed -n 's/^RELAY_TOKEN=//p' "$DIR/env")
   RELAY_ORIGIN=$(sed -n 's/^RELAY_ORIGIN=//p' "$DIR/env")
   RELAY_AGENT=$(sed -n 's/^RELAY_AGENT=//p' "$DIR/env")
+  # launchd only appends to its log, so the relay writes the log itself and keeps it short.
+  LOG="$DIR/relay.log"
+  exec >>"$LOG" 2>&1
 fi
+# Past 5 MB the log moves to relay.log.1, replacing the one before. A run already going keeps
+# writing to the old file until it ends.
+log_rotate() {
+  [ -n "${"$"}{LOG:-}" ] && [ "$(wc -c <"$LOG" 2>/dev/null || echo 0)" -gt 5242880 ] || return 0
+  mv -f "$LOG" "$LOG.1" && exec >>"$LOG" 2>&1
+}
 API="$RELAY_ORIGIN/relay"
 # The one assistant it serves, from the install: without it, it does not guess.
 case "${"$"}{RELAY_AGENT:-}" in
@@ -677,6 +686,7 @@ fi
 START=1
 SWEPT=0
 while true; do
+  log_rotate
   # Old boxes go at the start, and then once a day.
   if [ "$RELAY_AGENT" = codex ] && [ $(($(date +%s) - SWEPT)) -ge 86400 ]; then
     box_sweep
@@ -754,6 +764,8 @@ case "$OS" in
       if [ -x "$prefix/bin/brew" ]; then export PATH="$PATH:$prefix/bin"; fi
     done
     have brew || { echo 'Install Homebrew (https://brew.sh), then run this again.' >&2; exit 1; }
+    # Installs what is missing and leaves installed formulas at their versions on a re-run.
+    export HOMEBREW_NO_INSTALL_UPGRADE=1
     brew install jq coreutils python </dev/null
     PYTHON_BIN="$(brew --prefix)/bin"
     [ -x "$PYTHON_BIN/python3" ] || { echo 'Homebrew python3 is missing after installation.' >&2; exit 1; }
@@ -821,7 +833,7 @@ if [ "$OS" = Darwin ]; then
   DOMAIN="gui/$(id -u)"
   PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
   RESTART="launchctl kill SIGTERM $DOMAIN/$LABEL"
-  printf -v LOGS 'tail -f %q' "$DIR/relay.log"
+  printf -v LOGS 'tail -F %q' "$DIR/relay.log"
   mkdir -p "$HOME/Library/LaunchAgents"
   xml() { jq -rn --arg text "$1" '$text | @html | gsub("&#39;"; "&apos;")'; }
   (

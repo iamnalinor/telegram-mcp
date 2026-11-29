@@ -10,6 +10,7 @@ import { z } from "zod";
 
 import { startTask } from "../agents/openai";
 import { providerOf } from "../agents/types";
+import { nowSeconds } from "../crypto";
 import { text, ToolError, toolError, type ToolContext } from "./common";
 import { originOf } from "./sessions";
 
@@ -51,6 +52,7 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
         if (own?.kind !== "chat") {
           throw new ToolError("Only a chat session can start a task: do the work yourself.");
         }
+        const charge = await chargeTask(ctx, from, args.brief);
         const result = await startTask(ctx, ctx.userId, ctx.user, {
           from,
           // Whom this session acts for is the bot's to say, not the brief's: the task inherits it.
@@ -60,6 +62,10 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
           topic: args.topic ?? null,
           message: args.message ?? null,
         });
+        if (charge) {
+          if (result.ok) await ctx.store.settleCharge(charge.chatId, charge.messageId);
+          else await ctx.store.dropFire(charge.chatId, charge.messageId);
+        }
         if (!result.ok) {
           throw new ToolError(
             `Not started (${result.reason}): OpenAI's API did not take it. Do it yourself if you can, ` +
@@ -74,5 +80,43 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
         return toolError(error, ctx);
       }
     },
+  );
+}
+
+/**
+ * A task counts against the hourly limit for others of the group or guest
+ * chat its session was started in: the chat by the bot's records, not the one
+ * the brief names. Throws when the limit is spent.
+ */
+async function chargeTask(
+  ctx: ToolContext,
+  from: string,
+  brief: string,
+): Promise<{ chatId: number; messageId: number } | null> {
+  const start = await ctx.store.firstFireOf(ctx.userId, from);
+  if (!start) return null;
+  const chatId = start.chat_id;
+  const claim = await ctx.store.getClaudeChat(chatId);
+  // The user's private chat has no limit to show: what sessions do there is the user's.
+  if (claim?.user_id !== ctx.userId || chatId === ctx.userId) return null;
+  const entry = {
+    chatId,
+    messageId: -(Date.now() * 1000 + Math.floor(Math.random() * 1000)),
+    userId: ctx.userId,
+    byOther: false,
+    charged: true,
+    // The chat's log of starts shows it as a task, with the first words of its brief.
+    fromName: "start_task",
+    excerpt: Array.from(brief).slice(0, 60).join(""),
+    album: null,
+  };
+  if ((await ctx.store.beginFire(entry, claim.others_limit)) === "claimed") return entry;
+  const since = nowSeconds() - 3600;
+  const oldest = await ctx.store.oldestOthersStart(ctx.userId, chatId, since);
+  const minutes =
+    oldest === null ? 60 : Math.max(1, Math.ceil((oldest + 3600 - nowSeconds()) / 60));
+  throw new ToolError(
+    `Not started: this chat's ${claim.others_limit} starts for the hour are used up, and tasks count ` +
+      `against them as members' starts do. Do it yourself, or try again in ${minutes} min.`,
   );
 }
