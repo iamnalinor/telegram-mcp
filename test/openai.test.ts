@@ -112,7 +112,7 @@ describe("setting OpenAI up", () => {
     expect(start.headers.get("idempotency-key")).toMatch(/^111:chat:test:111:\d+:\d+$/);
     const body = startBody(0);
     expect(body.agent.model).toBe("gpt-6.1-terra");
-    expect(body.environment).toEqual({ type: "none" });
+    expect(body.environment).toEqual({ type: "openai_hosted" });
     expect(body.agent.tools[0]).toMatchObject({
       type: "mcp",
       server_label: "telegram",

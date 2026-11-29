@@ -3,9 +3,9 @@
  * No relay: a message for a session is posted to it as an event, which starts
  * a new turn if it is idle or steers the one running.
  *
- * A chat session talks: `chatModel`, no environment of its own, this MCP and
- * web search. Real work goes to a task session the chat session starts with
- * start_task (src/tools/tasks.ts): `taskModel`, a hosted environment. Both
+ * A chat session talks: `chatModel`, this MCP, web search and a hosted
+ * environment for quick checks. Longer work goes to a task session the chat
+ * session starts with start_task (src/tools/tasks.ts): `taskModel`. Both
  * get ids from the Worker (`oa_…`), mapped to OpenAI's own in
  * `agent_sessions`, and an MCP token bound to that id (src/oauth.ts
  * `mintSessionToken`), so their calls are filed under it whatever they pass.
@@ -233,7 +233,7 @@ async function open(
         instructions: p.instructions,
         tools: tools(origin, token),
       },
-      environment: { type: p.kind === "chat" ? "none" : "openai_hosted" },
+      environment: { type: "openai_hosted" },
       input: p.input(id),
       metadata: { session: id, kind: p.kind },
     },

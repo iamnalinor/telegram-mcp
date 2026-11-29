@@ -266,8 +266,8 @@ Every start goes into the chat's 📜 Starts: who, when, the first words and a l
 once and hands real work — research, building something, code — to a subagent on Opus, in the
 background, so the next message is not kept waiting. An agent sends its result itself and names
 itself (`agent`, next to `session`); a reply to that message reaches the session marked as that
-agent's, and the session passes it on. OpenAI's chat session hands such work to a task session
-(`start_task`); Codex does it itself, on the machine. The prompt — the same core for all three,
+agent's, and the session passes it on. OpenAI's chat session has a hosted container for quick checks and
+hands longer work to a task session (`start_task`); Codex does it itself, on the machine. The prompt — the same core for all three,
 with a few lines for each — also tells the assistant to write the way the chat does — its language,
 length and tone — rather than as an assistant with a house style.
 
