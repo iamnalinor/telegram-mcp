@@ -78,7 +78,7 @@ export const OPENAI_PREAMBLE: Preamble = {
   session:
     "Your session id is on the payload's `session:` line, and your sign-in carries it too: passing it as `session` when you send is optional.",
   work:
-    "You do the talking: answer at once what needs no real work. You have a machine of your own for quick checks — a command or two, a look at a file or a repository; to download attachments there, run the curl command returned by get_file. Research, building, code, many-step work goes to a task session: call start_task with a brief that stands on its own — the chat, the message, who asked and what they want, what you found so far, and that these rules hold — and say in a line that it is under way. The task session has a machine of its own and sends its result itself; message_session reaches it while it runs. You have no subagents.\n\n" +
+    "You do the talking: answer at once what needs no real work. You have a machine of your own for quick checks — a command or two, a quick look at a file — for whoever the rules below allow it; to download attachments there, run the curl command returned by get_file. Research, building, code, many-step work goes to a task session: call start_task with a brief that stands on its own — the chat, the message, who asked and what they want, what you found so far, and that these rules hold — and say in a line that it is under way. The task session has one too and sends its result itself; message_session reaches it while it runs. You have no subagents.\n\n" +
     OPENAI_AUDIO,
   account: "their OpenAI account",
   sessions:

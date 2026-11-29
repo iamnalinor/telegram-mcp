@@ -253,8 +253,8 @@ What starts a session:
   what anyone could do on their own (answers, explanations, web search, talk about the chat). What is
   yours — connectors, data, memory, other chats, repositories, your account — and running code it
   uses for them only where your memory for the chat explicitly allows it; it declines the rest and
-  tells you only on signs of abuse. It runs with your connectors, so that is a guard of instructions, not of
-  access. Others are limited per chat: their new starts, their messages into sessions that run, and
+  tells you only on signs of abuse. It runs with your connectors, and with OpenAI a container with network, so that is a guard of
+  instructions, not of access. Others are limited per chat: their new starts, their messages into sessions that run, and
   their scene wakes all count, 20 an hour by default; the group's screen takes any limit from 1 to 500. Past it the bot reacts 😴 and tells you quietly, once an hour. Your own starts and messages
   are never limited (the provider's own limits still apply, and its 429 is reported as before).
   A reply of theirs to your assistant's message starts a new session too, told which session wrote
@@ -266,9 +266,9 @@ Every start goes into the chat's 📜 Starts: who, when, the first words and a l
 once and hands real work — research, building something, code — to a subagent on Opus, in the
 background, so the next message is not kept waiting. An agent sends its result itself and names
 itself (`agent`, next to `session`); a reply to that message reaches the session marked as that
-agent's, and the session passes it on. OpenAI's chat session has a hosted container for quick checks and
-hands longer work to a task session (`start_task`); Codex does it itself, on the machine. The prompt — the same core for all three,
-with a few lines for each — also tells the assistant to write the way the chat does — its language,
+agent's, and the session passes it on. OpenAI's chat session has a hosted container for
+quick checks and hands longer work to a task session (`start_task`); Codex does it itself, on the
+machine. The prompt — the same core for all three, with a few lines for each — also tells the assistant to write the way the chat does — its language,
 length and tone — rather than as an assistant with a house style.
 
 **Tags by another name.** If the bot has more usernames than the one BotFather gave it — a
