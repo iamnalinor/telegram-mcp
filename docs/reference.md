@@ -255,8 +255,7 @@ What starts a session:
   uses for them only where your memory for the chat explicitly allows it; it declines the rest and
   tells you only on signs of abuse. It runs with your connectors, so that is a guard of instructions, not of
   access. Others are limited per chat: their new starts, their messages into sessions that run, and
-  their scene wakes all count, 20 an hour by default; the group's screen takes any limit from 1 to
-  500. Past it the bot reacts 😴 and tells you quietly, once an hour. Your own starts and messages
+  their scene wakes all count, 20 an hour by default; the group's screen takes any limit from 1 to 500. Past it the bot reacts 😴 and tells you quietly, once an hour. Your own starts and messages
   are never limited (the provider's own limits still apply, and its 429 is reported as before).
   A reply of theirs to your assistant's message starts a new session too, told which session wrote
   it — under the same rules.
