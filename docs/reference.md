@@ -255,8 +255,9 @@ What starts a session:
   uses for them only where your memory for the chat explicitly allows it; it declines the rest and
   tells you only on signs of abuse. It runs with your connectors, so that is a guard of instructions, not of
   access. Others are limited per chat: their new starts, their messages into sessions that run, and
-  their scene wakes all count, 20 an hour by default; the group's screen takes any limit from 1 to 500. Past it the bot reacts 😴 and tells you quietly, once an hour. Your own starts and messages are
-  never limited (the provider's own limits still apply, and its 429 is reported as before).
+  their scene wakes all count, 20 an hour by default; the group's screen takes any limit from 1 to
+  500. Past it the bot reacts 😴 and tells you quietly, once an hour. Your own starts and messages
+  are never limited (the provider's own limits still apply, and its 429 is reported as before).
   A reply of theirs to your assistant's message starts a new session too, told which session wrote
   it — under the same rules.
 
@@ -351,18 +352,19 @@ of its own escapes that and outlives the job, still inside Seatbelt (see the war
 [README](../README.md#the-codex-sandbox)).
 
 Codex can reach the model and the bot over the network. Its MCP token goes in through a file
-descriptor. `auth.json` is copied into the box for each run and removed after it. Refreshed
-credentials are merged back if they are still for the same account. When the nested Codex
-sandbox passes its probe, it adds a second, read-only layer. Otherwise, the outer sandbox
-provides the isolation.
+descriptor. Its `auth.json` is copied into the box for each run and taken out after; if Codex
+refreshed it and it is still the same account, the refresh is merged back. Where Codex's own
+sandbox works inside the box, it adds a second, read-only layer; otherwise the box alone holds
+the run.
 
 A sandboxed thread lives in its box, apart from yours, and a session stays on the side it started
 on: a message that would run on the other side — a third party's reply to your thread, say — starts
 a new session that carries on, so their words never go into a thread that runs unsandboxed, and
 `message_session` from such a caller into it is refused. A job keeps the sandbox it was queued with.
 
-The relay tests Codex startup, workspace writes and access to protected files before advertising
-its sandbox. Startup diagnostics include the failed step and its stderr. On Ubuntu 24.04 and later
+Before it says it can sandbox, the relay checks that Codex starts in the box, can write its
+workspace and cannot read protected files; when a check fails, the startup log names it, with its
+stderr. On Ubuntu 24.04 and later
 AppArmor may keep it from making a sandbox (`kernel.apparmor_restrict_unprivileged_userns=1`): the
 installer then prints a profile for `/usr/bin/bwrap` alone and the `apparmor_parser` command that
 loads it. If the outer sandbox fails its probe, the relay refuses sandboxed runs. **None** turns

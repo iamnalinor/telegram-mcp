@@ -211,7 +211,7 @@ const en = {
     "<b>OpenAI</b>\n\nI run sessions on OpenAI's Agents API with your API key: a chat session answers, and hands real work to a task session with a machine of its own. You pay OpenAI per use: a chat message on terra costs roughly $0.02–0.05, a task on sol $0.3–1.5 (terra $1/$5, sol $2/$10 per 1M tokens in/out).\n\n" +
     (p.state === "set"
       ? `✅ Key set ${p.since}.\nChat: <code>${escapeHtml(p.chatModel)}</code>, tasks: <code>${escapeHtml(p.taskModel)}</code>.` +
-        "\n\nWhen transcription is on, I send your voice notes and audio you ask me to transcribe to OpenAI. Transcription is billed to this key." +
+        "\n\nWith transcription on, your voice notes go to OpenAI to be transcribed, and so does a recording you forward me or reply to and ask about. It is billed to this key." +
         (p.hooked
           ? ""
           : "\n\nA session that fails on OpenAI's side does not tell me until you set up the webhook (🔔 Webhook): until then, if no answer comes, check the logs on platform.openai.com.")
@@ -294,7 +294,7 @@ const en = {
       ? "⚠️ I can no longer read the saved settings: the bot's token changed. Choose them again."
       : `Model: ${p.model ? `<code>${escapeHtml(p.model)}</code>` : "Codex's default"}. Working directory: ` +
         `${p.workdir ? `<code>${escapeHtml(p.workdir)}</code>` : "the relay's home"}.\n\n` +
-        "Sandbox — bubblewrap on Linux, Seatbelt on macOS (on a Mac a process the run detaches can outlive it, still sandboxed). A sandboxed run sees its own directory, the system's " +
+        "Sandbox — bubblewrap on Linux, Seatbelt on macOS; on a Mac, a process the run detaches can keep running after it, still sandboxed. A sandboxed run sees its own directory, the system's " +
         "programs and your Codex login (it runs on it, so it can read it too), and keeps the network; it does not see your " +
         "files, keys or the relay's token, and its conversations are kept apart from yours. Codex's own read-only sandbox " +
         "applies inside it too, where the machine allows. Outside it Codex can do whatever the relay's user can:\n" +
@@ -494,7 +494,7 @@ const en = {
     `It installs Claude Code if needed and starts the relay.\n<pre>${escapeHtml(command)}</pre>\nRun <code>claude</code>, then /login, and restart the relay.\n${RELAY_RESTART}\n\nThis command holds the ` +
     "relay's token. A relay serves one assistant, and you have one relay: getting a new command turns the old one off, Codex's included.",
   relayOff: "Relay turned off.",
-  relayLoginLost: `⚠️ The relay's Claude sign-in expired. Replies start new sessions. Run <code>claude</code>, then /login, and restart the relay.\n${RELAY_RESTART}`,
+  relayLoginLost: `⚠️ The relay's Claude sign-in expired, so replies to sessions start new ones for now. Run <code>claude</code>, then /login, and restart the relay.\n${RELAY_RESTART}`,
   relayWentOffline: `⚠️ The relay has gone quiet: messages to sessions are not getting through, and replies start new sessions instead. Check the relay logs.\n${RELAY_LOGS}`,
   claudeHere: (on: boolean): string => (on ? "💬 Here: on ✅" : "💬 Here: off"),
   claudeHereHint:
@@ -807,7 +807,7 @@ const ru: Texts = {
     "<b>OpenAI</b>\n\nЯ запускаю сессии в Agents API от OpenAI с твоим API-ключом: чат-сессия отвечает, а настоящую работу отдаёт сессии-задаче со своей машиной. Платишь OpenAI по факту: сообщение в чате на terra — примерно $0.02–0.05, задача на sol — $0.3–1.5 (terra $1/$5, sol $2/$10 за 1M токенов на вход/выход).\n\n" +
     (p.state === "set"
       ? `✅ Ключ задан ${p.since}.\nЧат: <code>${escapeHtml(p.chatModel)}</code>, задачи: <code>${escapeHtml(p.taskModel)}</code>.` +
-        "\n\nКогда расшифровка включена, я отправляю в OpenAI твои голосовые и аудио, которое ты просишь расшифровать. Расшифровка оплачивается по этому ключу." +
+        "\n\nС включённой расшифровкой твои голосовые уходят в OpenAI, как и запись, которую ты мне пересылаешь или на которую отвечаешь с просьбой. Оплата идёт с этого ключа." +
         (p.hooked
           ? ""
           : "\n\nЕсли сессия упала на стороне OpenAI, я не узнаю об этом, пока ты не настроишь вебхук (🔔 Вебхук): до тех пор, если ответа нет, посмотри логи на platform.openai.com.")
@@ -881,7 +881,7 @@ const ru: Texts = {
       ? "⚠️ Я больше не могу прочитать сохранённые настройки: сменился токен бота. Выбери их заново."
       : `Модель: ${p.model ? `<code>${escapeHtml(p.model)}</code>` : "по умолчанию Codex"}. Рабочая папка: ` +
         `${p.workdir ? `<code>${escapeHtml(p.workdir)}</code>` : "домашняя папка relay"}.\n\n` +
-        "Песочница — bubblewrap на Linux, Seatbelt на macOS (на Mac процесс, который запуск отцепил, может его пережить, оставаясь в песочнице). Запуск видит свою папку, системные программы " +
+        "Песочница — bubblewrap на Linux, Seatbelt на macOS; на Mac процесс, отцепленный запуском, может работать и после него, всё так же в песочнице. Запуск видит свою папку, системные программы " +
         "и твой вход в Codex (он на нём работает, так что может его и прочитать) и остаётся с сетью; твоих файлов, ключей " +
         "и токена relay он не видит, а его переписки хранятся отдельно от твоих. Внутри, где машина позволяет, действует " +
         "ещё и собственная песочница Codex (только чтение). Вне её Codex может всё, что может пользователь relay:\n" +
@@ -1075,7 +1075,7 @@ const ru: Texts = {
     `Команда при необходимости установит Claude Code и запустит ретранслятор.\n<pre>${escapeHtml(command)}</pre>\nЗапусти <code>claude</code>, выполни /login и перезапусти ретранслятор.\n${RELAY_RESTART}\n\nВ команде токен ` +
     "ретранслятора. Ретранслятор служит одному ассистенту, и он у тебя один: новая команда отключает старый, в том числе у Codex.",
   relayOff: "Ретранслятор отключён.",
-  relayLoginLost: `⚠️ Слетел вход в Claude. Ответы запускают новые сессии. Запусти <code>claude</code>, выполни /login и перезапусти ретранслятор.\n${RELAY_RESTART}`,
+  relayLoginLost: `⚠️ У ретранслятора слетел вход в Claude, поэтому реплаи сессиям пока запускают новые. Запусти <code>claude</code>, выполни /login и перезапусти ретранслятор.\n${RELAY_RESTART}`,
   relayWentOffline: `⚠️ Ретранслятор замолчал: сообщения сессиям не доходят, реплаи запускают новые сессии. Проверь логи ретранслятора.\n${RELAY_LOGS}`,
   claudeHere: (on) => (on ? "💬 Здесь: вкл ✅" : "💬 Здесь: выкл"),
   claudeHereHint:

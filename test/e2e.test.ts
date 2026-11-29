@@ -123,8 +123,8 @@ describe("file download guidance", () => {
     ]) {
       expect(guidance).toContain("CONNECT tunnel failed");
       expect(guidance).toContain("tg.example.workers.dev");
-      expect(guidance).toContain("Cowork needs a new session");
-      expect(guidance).toContain("new link");
+      expect(guidance).toContain("Cowork needs a new session after that");
+      expect(guidance).toContain("fresh link");
     }
   });
 });

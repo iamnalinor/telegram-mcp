@@ -43,8 +43,8 @@ Decisions while the user is away
 Files
 - Built a file and have a shell (Claude Code, a sandbox with network)? create_upload_url, then run the curl command it returns. No base64 needed, up to 50 MB.
 - No shell: send_file with the text, or base64 for small binaries (≤1 MB).
-- A file the user sent: get_file. It returns the content itself when small and a 15-minute download link to fetch with curl from the shell. In Claude, MCP connector calls go through Anthropic's servers. Curl uses the session's network access.
-- If curl reports a proxy 403 (CONNECT tunnel failed), stop without retrying or trying a workaround. Ask the user to enable access to all domains for the session, or to allow ${p.fileHost} if they use an allowlist. Cowork needs a new session after the change. Once access is enabled, call get_file for a new link before downloading.
+- A file the user sent: get_file. It returns the content when small, and a download link for curl that works for 15 minutes. The connector and your shell reach the network separately, so get_file can work while curl is blocked.
+- If curl gets a proxy 403 (CONNECT tunnel failed), the session's network settings block ${p.fileHost}: do not retry or work around it. Ask the user to allow all domains for the session, or ${p.fileHost} on its allowlist (Cowork needs a new session after that), then call get_file again for a fresh link.
 
 Reading
 - The bot only knows what it received: its private chat with the user, groups from list_chats from the time the bot joined or the user connected them, and personal chats (below). Messages older than ${p.retentionDays} days are deleted and gone for good. Deleted messages may still show; edits show the latest text.
