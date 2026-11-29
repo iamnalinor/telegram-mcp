@@ -33,7 +33,6 @@ const LIMITS = {
   buttonsDefinedPerRow: 100,
   callbackBytes: 64,
   ifDepth: 3,
-  wakeLimit: 10,
 };
 
 /** A press name: short, so callback_data keeps room for the argument. */
@@ -97,7 +96,6 @@ export interface Compiled {
   lets: Record<string, Expr>;
   views: Record<string, CompiledView>;
   rules: CompiledRule[];
-  wakeLimit: number;
 }
 
 // --- the model's JSON -------------------------------------------------------
@@ -161,6 +159,7 @@ const definitionInput = z.strictObject({
       say: z.string().max(200).optional(),
     }),
   ),
+  // Scenes saved before wakes were limited per chat only still carry it; it is ignored.
   wake_limit: z.number().int().optional(),
 });
 
@@ -422,12 +421,6 @@ export function compile(input: unknown): { compiled: Compiled; state: Record<str
   if (def.rules.length > LIMITS.rules) {
     throw new DefinitionError(`at most ${LIMITS.rules} rules`, "rules");
   }
-  if (def.wake_limit !== undefined && (def.wake_limit < 1 || def.wake_limit > LIMITS.wakeLimit)) {
-    throw new DefinitionError(
-      `wake_limit can only lower the default: 1 to ${LIMITS.wakeLimit} an hour`,
-      "wake_limit",
-    );
-  }
 
   const compiler = new Compiler(state, Object.keys(letInput));
   const lets = Object.fromEntries(
@@ -490,7 +483,6 @@ export function compile(input: unknown): { compiled: Compiled; state: Record<str
     lets,
     views,
     rules,
-    wakeLimit: def.wake_limit ?? LIMITS.wakeLimit,
   };
 
   // Every view once, against the initial state: mistakes show now, not on the first press.

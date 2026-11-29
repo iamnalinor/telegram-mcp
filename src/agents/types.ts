@@ -129,8 +129,6 @@ type Delivered =
 
 export interface Provider {
   readonly kind: ProviderKind;
-  /** Starts per user per hour, all chats together. */
-  readonly limits: { startsPerHour: number };
   status(ctx: AgentContext, holder: number): Promise<ProviderStatus>;
   start(ctx: AgentContext, holder: number, request: StartRequest): Promise<StartResult>;
   deliver(ctx: AgentContext, holder: number, delivery: Delivery): Promise<Delivered>;

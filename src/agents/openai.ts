@@ -188,14 +188,10 @@ function requestKey(request: StartRequest): string {
   }
 }
 
-/** The task cap was reached: nothing was asked of OpenAI. */
-export const CAPPED = "capped";
-
 /**
  * Start a session with its own id and token; what it is told is made from
  * that id. The id comes from the request (`key`), as does the idempotency
- * key: a start asked twice is one session at OpenAI and one row here. With
- * `cap`, the start is refused once that many of its kind started this hour.
+ * key: a start asked twice is one session at OpenAI and one row here.
  */
 async function open(
   ctx: AgentContext,
@@ -207,31 +203,26 @@ async function open(
     instructions: string;
     input: (id: string) => string;
     origin?: RelayOrigin;
-    cap?: number;
     /** The message that started it, filed as its input before OpenAI can act on it. */
     fire?: { chat: number; message: number };
   },
-): Promise<StartResult | typeof CAPPED> {
+): Promise<StartResult> {
   const origin = await ctx.store.getMeta("public_origin");
   if (!origin)
     return { ok: false, reason: "other", detail: "the bot is not bound to an address yet" };
   const idempotency = `${holder}:${p.kind}:${p.key}`;
   const id = `oa_${bytesToHex(await sha256(`openai-session:${idempotency}`)).slice(0, 24)}`;
   const { token, expiresAt, signIn, version } = await mintSessionToken(ctx, holder, id);
-  const reserved = await ctx.store.reserveAgentSession(
-    {
-      id,
-      user_id: holder,
-      provider: "openai",
-      kind: p.kind,
-      token_exp: expiresAt,
-      signin: signIn,
-      token_version: version,
-      origin: p.origin ?? null,
-    },
-    p.cap ?? null,
-  );
-  if (!reserved) return CAPPED;
+  await ctx.store.reserveAgentSession({
+    id,
+    user_id: holder,
+    provider: "openai",
+    kind: p.kind,
+    token_exp: expiresAt,
+    signin: signIn,
+    token_version: version,
+    origin: p.origin ?? null,
+  });
   if (p.fire) await ctx.store.bindFire(p.fire.chat, p.fire.message, id);
   const answer = await call(
     config.key,
@@ -279,8 +270,6 @@ const DAY = 86_400;
 
 export const openai: Provider = {
   kind: "openai",
-  // Every start and every delivery is a paid turn on the user's key; starts are capped like Claude's.
-  limits: { startsPerHour: 30 },
 
   async status(ctx, holder) {
     const config = await loadOpenAI(ctx.store, ctx.config.secretKey, holder);
@@ -301,7 +290,6 @@ export const openai: Provider = {
         request.kind === "message" ? { chat: request.chat, message: request.message } : undefined,
       input: (id) => `${payloadOf(request)}\nsession: ${id}`,
     });
-    if (result === CAPPED) return { ok: false, reason: "limit", detail: CAPPED };
     if (!result.ok) failed(holder, result);
     return result;
   },
@@ -377,9 +365,8 @@ export async function startTask(
     chat: number | null;
     topic: number | null;
     message: number | null;
-    cap: number;
   },
-): Promise<StartResult | typeof CAPPED> {
+): Promise<StartResult> {
   const config = await loadOpenAI(ctx.store, ctx.config.secretKey, holder);
   if (typeof config === "string") return { ok: false, reason: config, detail: config };
   const fence = new Fence(user, [p.brief]);
@@ -389,7 +376,6 @@ export async function startTask(
     key: `task:${p.from}:${p.chat ?? "-"}:${p.message ?? "-"}:${brief}`,
     instructions: taskPrompt(user.username, OPENAI_PREAMBLE.account),
     origin: p.origin,
-    cap: p.cap,
     input: (id) =>
       `started by: ${p.from}\nsession: ${id}\n` +
       `By the bot's records, ${p.from} is ${ACTING_FOR[p.origin]}.` +
@@ -399,6 +385,6 @@ export async function startTask(
       `chat: ${p.chat ?? "-"}  topic: ${p.topic ?? "-"}  message: ${p.message ?? "-"}\n` +
       `The brief from ${p.from}, passed on by the bot. ${fence.note()}\n${fence.wrap(p.brief)}`,
   });
-  if (result !== CAPPED && !result.ok) failed(holder, result);
+  if (!result.ok) failed(holder, result);
   return result;
 }

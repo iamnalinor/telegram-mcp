@@ -255,7 +255,6 @@ export async function startScene(
     brief: p.compiled.brief,
     def: JSON.stringify(p.compiled),
     state: JSON.stringify(p.state),
-    wake_limit: p.compiled.wakeLimit,
     template_id: p.template?.id ?? null,
     template_version: p.template?.version ?? null,
   };
@@ -325,7 +324,6 @@ export async function startGuestScene(
     brief: p.compiled.brief,
     def: JSON.stringify(p.compiled),
     state: JSON.stringify(p.state),
-    wake_limit: p.compiled.wakeLimit,
     template_id: p.template?.id ?? null,
     template_version: p.template?.version ?? null,
     inline_id: p.inlineId,

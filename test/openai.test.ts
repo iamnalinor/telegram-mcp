@@ -587,16 +587,11 @@ describe("OpenAI sessions", () => {
     expect(originOf(4)).toEqual({ origin: "unknown" });
   });
 
-  it("starts no more than ten tasks an hour", async () => {
-    for (let n = 0; n < 10; n++) {
+  it("starts as many tasks as asked, and files none OpenAI refused", async () => {
+    for (let n = 0; n < 12; n++) {
       expect((await h.tool(tokenOf(0), "start_task", { brief: `task ${n}` })).isError).toBe(false);
     }
-    const refused = await h.tool(tokenOf(0), "start_task", { brief: "one more" });
-    expect(refused.isError).toBe(true);
-    expect(refused.text).toContain("10 tasks were started in the last hour");
-    expect(starts()).toHaveLength(11);
-    // A start OpenAI refused does not count.
-    h.db.raw.exec("UPDATE agent_sessions SET created_at = created_at - 7200 WHERE kind = 'task'");
+    expect(starts()).toHaveLength(13);
     h.openaiAnswer = () => new Response("{}", { status: 500 });
     expect((await h.tool(tokenOf(0), "start_task", { brief: "refused" })).isError).toBe(true);
     expect(

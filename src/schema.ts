@@ -400,6 +400,7 @@ const SCHEMA: string[] = [
     status TEXT NOT NULL DEFAULT 'active',
     view TEXT NOT NULL DEFAULT 'main',
     messages TEXT NOT NULL DEFAULT '[]',
+    -- No longer read: only members' wakes are limited, by the chat's others_limit.
     wake_limit INTEGER NOT NULL DEFAULT 10,
     quiet_until INTEGER NOT NULL DEFAULT 0,
     dirty INTEGER NOT NULL DEFAULT 0,

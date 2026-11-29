@@ -155,16 +155,10 @@ describe("waking the session", () => {
     expect(job.text).toContain('By: a third party, "Bob" (id 222)');
   });
 
-  it("the scene's limit: the eleventh wake in an hour rests", async () => {
+  it("the owner's own wakes are not limited", async () => {
     const at = await create();
-    for (let i = 0; i < 10; i++) expect((await press(ALICE, at)).text).toBeUndefined();
-    const before = row(at.id).version;
-    expect((await press(ALICE, at)).text).toBe("The assistant is resting. Try again in 60 min.");
-    expect((await press({ ...ALICE, language_code: "ru" }, at)).text).toBe(
-      "Ассистент отдыхает, попробуй через 60 мин.",
-    );
-    expect(row(at.id).version).toBe(before);
-    expect(h.fires).toHaveLength(10);
+    for (let i = 0; i < 15; i++) expect((await press(ALICE, at)).text).toBeUndefined();
+    expect(h.fires).toHaveLength(15);
   });
 
   it("the chat's others limit applies", async () => {
@@ -232,7 +226,7 @@ describe("nobody to wake", () => {
 describe("the menu", () => {
   beforeEach(() => setUp());
 
-  it("lists a scene, changes its limit with a typed number, stops it", async () => {
+  it("lists a scene and stops it", async () => {
     const at = await create();
     const group = await menu(`m:g:${TEAM.id}`);
     const buttons = (
@@ -243,7 +237,9 @@ describe("the menu", () => {
     const list = await menu(`m:sc:${TEAM.id}`);
     expect(String(list!.text)).toContain("▶ Deploy panel");
     const screen = await menu(`m:sv:${at.id}`);
-    expect(String(screen!.text)).toContain("Wakes this hour: 0 of 10");
+    expect(String(screen!.text)).toContain("Events logged: 0.");
+    // The old wake limit button on a message sent before just opens the scene.
+    expect(String((await menu(`m:sw:${at.id}`))!.text)).toContain("Events logged: 0.");
 
     // Someone else's menu does not reach it.
     h.markConnected(BOB);
@@ -251,28 +247,6 @@ describe("the menu", () => {
     expect((h.db.raw.query("SELECT status FROM scenes").get() as { status: string }).status).toBe(
       "active",
     );
-
-    await menu(`m:sw:${at.id}`);
-    await menu(`m:swk:${at.id}`);
-    const pending = (
-      h.db.raw.query("SELECT value FROM meta WHERE key = ?").get(`limit_prompt:${ALICE.id}`) as {
-        value: string;
-      }
-    ).value;
-    expect(pending).toStartWith(`s:${at.id}:`);
-    const reply = (
-      await h.say(dm(ALICE), ALICE, "3", {
-        reply_to_message: {
-          message_id: Number(pending.split(":").at(-1)),
-          date: 1,
-          chat: dm(ALICE),
-          from: { id: 123456, is_bot: true, first_name: "Test" },
-          text: "Send a number",
-        },
-      })
-    )._reply as { text: string };
-    expect(reply.text).toContain("Wakes this hour: 0 of 3");
-    expect(h.db.raw.query("SELECT wake_limit FROM scenes").get()).toEqual({ wake_limit: 3 });
 
     const stopped = await menu(`m:ss:${at.id}`);
     expect(String(stopped!.text)).toContain("None running.");

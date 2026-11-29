@@ -30,7 +30,7 @@ import { nowSeconds } from "../crypto";
 import { isAllowed } from "../env";
 import { messageLink } from "../links";
 import { replyEnvelope } from "../agents/envelopes";
-import { activeProvider, route, startsPerHour } from "../agents/route";
+import { activeProvider, route } from "../agents/route";
 import { providerOf, type Delivery } from "../agents/types";
 import { redactSecrets } from "../secrets";
 import { BOT_ACCOUNT, isGuestKey } from "../store";
@@ -107,17 +107,14 @@ export async function maybeStart(
     album: message.media_group_id ?? null,
   };
   const active = await activeProvider(ctx, holder);
-  const claimed = await ctx.store.beginFire(entry, {
-    user: startsPerHour(active),
-    others: claim.others_limit,
-  });
+  const claimed = await ctx.store.beginFire(entry, claim.others_limit);
   if (claimed === "again") return;
   if (claimed === "limit") {
     // Not silence: the sender sees the bot is resting, and the holder hears once an hour.
     await react(ctx, chat.id, message.message_id, "😴");
     if (await ctx.store.noteLimited(entry)) {
       const { tell, where, t: ot } = await holderVoice(ctx, holder, chat.id, chat.title ?? null);
-      await tell(where + (byOther ? ot.othersLimited(claim.others_limit) : ot.tooManyStarts));
+      await tell(where + ot.othersLimited(claim.others_limit));
     }
     return;
   }

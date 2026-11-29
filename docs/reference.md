@@ -140,9 +140,9 @@ rules answer only you. Every press gets an answer: the rule's own, or why not ("
 seconds per person).
 
 **Waking the assistant.** A rule with `wake()` runs only if the wake may happen: it is your press,
-or the chat is a group where your assistant answers with «Others too» on; and the limits allow it —
-the scene's own wakes an hour (10 by default; change it in the menu: 🎬 Scenes) and the starts every
-tag shares. Otherwise the press is refused and nothing changes. When there is simply nobody to wake —
+or the chat is a group where your assistant answers with «Others too» on; and a member's wake fits
+in the chat's hourly limit for others, which their tags and replies share. Your own presses are never
+limited. Otherwise the press is refused and nothing changes. When there is simply nobody to wake —
 no assistant set up and chosen, and no session behind the scene that anything set up reaches — the
 rule runs all the same, its `wake()` is only logged, and the presser hears that nobody was woken.
 Something set up that cannot be reached right now (the relay that carries the scene's session
@@ -180,7 +180,7 @@ session lists the library before building a scene and starts one that fits with 
 version it read — the 20 versions before it are kept — or copies and adapts it under a new name.
 
 **🎬 Scenes in the menu.** `/start` → 🎬 Scenes lists your running scenes in every chat, ten a page
-(open one to change its wakes an hour or stop it), ■ Stop all scenes (asks first) and 📚 Saved
+(open one to see where its wakes go, or stop it), ■ Stop all scenes (asks first) and 📚 Saved
 scenes. Pick a saved scene to read its title, note and what it holds (buttons, links, rules that send
 messages, the events that wake the assistant), ▶ start it in your private chat with the bot, or delete
 it. ▶ starts the version the card showed, once: if the scene changed meanwhile, or the press is a
@@ -254,8 +254,9 @@ What starts a session:
   yours — connectors, data, memory, other chats, repositories, your account — and running code it
   uses for them only where your memory for the chat explicitly allows it; it declines the rest and
   tells you only on signs of abuse. It runs with your connectors, so that is a guard of instructions, not of
-  access. Their starts are limited per chat. The default is 20 an hour, and the group's screen
-  accepts any limit from 1 to 500. Past that the bot reacts 😴 and tells you quietly, once an hour.
+  access. Others are limited per chat: their new starts, their messages into sessions that run, and
+  their scene wakes all count, 20 an hour by default; the group's screen takes any limit from 1 to 500. Past it the bot reacts 😴 and tells you quietly, once an hour. Your own starts and messages are
+  never limited (the provider's own limits still apply, and its 429 is reported as before).
   A reply of theirs to your assistant's message starts a new session too, told which session wrote
   it — under the same rules.
 

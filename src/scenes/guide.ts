@@ -14,7 +14,6 @@ Definition (JSON)
 - title, brief (your own note: what it is and what to do when it wakes you), state (an object), let (computed names: {name: "expression"}).
 - view {text, format?: "markdown" | "rich", buttons?} — or views {main: …, other: …} (up to 8); the first message shows main.
 - rules: [{on, when?, who?, do?, say?}], tried top to bottom; the first whose on and when hold is the one. Without do it refuses with say. who: "anyone" (default), "owner", or an expression.
-- wake_limit: wakes an hour, at most 10 (the default); you may only lower it.
 
 Events (on)
 - press:<name> — a button; user, arg. vote — a vote in the scene's poll; user, event.options. poll — new totals; event.total, event.counts. reply — a text reply to a scene message; user, event.text (≤256 chars). reaction — user, event.emoji. act:<name> — you, through update_scene; arg. dice — the value of a die thrown by dice(); event.value, event.emoji.
@@ -40,7 +39,7 @@ Actions
 - post(text) or post('view'): a new message in the chat (5 a minute; a view becomes another live message, 3 at most). show('view'): the main message switches view.
 - poll(question, options, {anonymous?, multiple?}), close_poll(): one open poll per scene; its votes come as vote events.
 - dice(emoji): a die (🎲 🎯 🏀 ⚽ 🎳 🎰); its value comes back as a dice event. tag(user, text): a member tag (≤16 chars, the bot needs the right) — only the event's user.
-- log(name): an event you can read with get_scene or wait_for_scene. wake(name): wakes your session; checked first — only the user, or others where the chat allows them, within limits. With nobody to wake (no session that anything reaches, and no assistant set up to start one) the rule still runs and wake() only logs; set up but unreachable now, the event is refused, to try again. finish(): ends the scene and removes the buttons.
+- log(name): an event you can read with get_scene or wait_for_scene. wake(name): wakes your session; checked first — only the user, or others where the chat allows them, within its hourly limit for others. With nobody to wake (no session that anything reaches, and no assistant set up to start one) the rule still runs and wake() only logs; set up but unreachable now, the event is refused, to try again. finish(): ends the scene and removes the buttons.
 
 Limits: definition 16 KB, state 8 KB, 40 rules, 8 views, 100 buttons shown a view, 8 shown a row (a row may define more and let show pick), 2000 steps an event, 20 active scenes a chat. An event that breaks a limit or a rule changes nothing.
 

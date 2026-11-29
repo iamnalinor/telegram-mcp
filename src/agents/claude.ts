@@ -30,8 +30,6 @@ function reachOf(row: RelayRow | null) {
 
 export const claude: Provider = {
   kind: "claude",
-  // Anthropic allows a routine about 30 starts an hour.
-  limits: { startsPerHour: 30 },
 
   async status(ctx, holder) {
     const routine = await loadRoutine(ctx.store, ctx.config.secretKey, holder);

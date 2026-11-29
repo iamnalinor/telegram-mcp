@@ -252,11 +252,12 @@ describe("B3: a scene's wake and the private chat", () => {
   });
 });
 
-describe("B4: the scene's wake limit holds under concurrency", () => {
+describe("B4: the chat's limit for others holds under concurrency", () => {
   beforeEach(() => setUp());
 
-  it("five wakes at once against a limit of two", async () => {
-    const at = await create({ ...PANEL, wake_limit: 2 });
+  it("five members' wakes at once against a limit of two", async () => {
+    await othersOn(2);
+    const at = await create();
     // Every press passes its gate before any of them commits: the race the finding describes.
     const proto = Store.prototype as unknown as {
       commitScene: (...args: unknown[]) => Promise<boolean>;
@@ -267,22 +268,28 @@ describe("B4: the scene's wake limit holds under concurrency", () => {
       return commit.apply(this, args);
     };
     restores.push(() => (proto.commitScene = commit));
-    const answers = await Promise.all(Array.from({ length: 5 }, () => press(ALICE, at)));
+    const answers = await Promise.all(Array.from({ length: 5 }, () => press(BOB, at)));
     expect(h.fires).toHaveLength(2);
     expect(answers.filter((a) => a.text?.startsWith("The assistant is resting"))).toHaveLength(3);
   });
 
-  it("the user's 30 starts an hour bind scene wakes too", async () => {
-    const at = await create({ ...PANEL, wake_limit: 10 });
+  it("a member's wake spends the chat's limit; the owner's never rests", async () => {
+    await othersOn(3);
+    const at = await create();
     const now = Math.floor(Date.now() / 1000);
-    for (let i = 1; i <= 30; i++) {
+    // Two tags from members this hour, and plenty of the owner's own starts.
+    for (let i = 1; i <= 40; i++) {
       h.db.raw
         .query(
-          "INSERT INTO fires (chat_id, message_id, user_id, by_other, status, at) VALUES (?, ?, ?, 0, 'started', ?)",
+          "INSERT INTO fires (chat_id, message_id, user_id, by_other, status, at) VALUES (?, ?, ?, ?, 'started', ?)",
         )
-        .run(TEAM.id, 9000 + i, ALICE.id, now - 60);
+        .run(TEAM.id, 9000 + i, ALICE.id, i <= 2 ? 1 : 0, now - 60);
     }
-    expect((await press(ALICE, at)).text).toMatch(/^The assistant is resting/);
+    const rests = async (who: { id: number; first_name: string }) =>
+      (await press(who, at)).text?.startsWith("The assistant is resting") ?? false;
+    expect(await rests(BOB)).toBe(false);
+    expect(await rests(CAROL)).toBe(true);
+    expect(await rests(ALICE)).toBe(false);
   });
 });
 
@@ -469,7 +476,7 @@ describe("the tools' and menu's minor findings", () => {
     const notices = h.telegram
       .called("sendMessage")
       .filter(
-        (c) => c.params.chat_id === ALICE.id && String(c.params.text).includes("reached its wakes"),
+        (c) => c.params.chat_id === ALICE.id && String(c.params.text).includes("Members used up"),
       );
     expect(notices).toHaveLength(1);
   });
@@ -552,17 +559,9 @@ describe("the tools' and menu's minor findings", () => {
     }
   });
 
-  it("menu: a non-owner, and a number not offered, change no scene's limit", async () => {
-    const at = await create();
-    h.markConnected(BOB);
-    await menu(`m:swn:${at.id}:5`, BOB);
-    await menu(`m:swn:${at.id}:7`);
-    expect(h.db.raw.query("SELECT wake_limit FROM scenes").get()).toEqual({ wake_limit: 10 });
-  });
-
-  it("a typed number for a scene that ended says so; a command as the reply is a command", async () => {
-    const at = await create();
-    await menu(`m:swk:${at.id}`);
+  it("a typed limit for a chat no longer the user's says so; a command as the reply is a command", async () => {
+    await othersOn();
+    await menu(`m:gk:${TEAM.id}`);
     const pending = (
       h.db.raw.query("SELECT value FROM meta WHERE key = ?").get(`limit_prompt:${ALICE.id}`) as {
         value: string;
@@ -580,7 +579,7 @@ describe("the tools' and menu's minor findings", () => {
       text: string;
     };
     expect(command.text).toContain("Your Telegram ID");
-    await h.tool(alice, "update_scene", { scene: at.id, finish: true });
+    h.db.raw.exec(`DELETE FROM claude_chats WHERE chat_id = ${TEAM.id}`);
     const reply = (await h.say(dm(ALICE), ALICE, "3", { reply_to_message: replyTo }))._reply as {
       text: string;
     };

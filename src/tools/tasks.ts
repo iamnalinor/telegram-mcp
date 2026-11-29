@@ -8,14 +8,12 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
-import { CAPPED, startTask } from "../agents/openai";
+import { startTask } from "../agents/openai";
 import { providerOf } from "../agents/types";
 import { text, ToolError, toolError, type ToolContext } from "./common";
 import { originOf } from "./sessions";
 
 const BRIEF_LIMIT = 8000;
-/** Each task is a costly session on the user's key: a runaway chat must not start dozens. */
-const TASKS_PER_HOUR = 10;
 
 export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
   const from = ctx.session;
@@ -61,13 +59,7 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
           chat: args.chat ?? null,
           topic: args.topic ?? null,
           message: args.message ?? null,
-          cap: TASKS_PER_HOUR,
         });
-        if (result === CAPPED) {
-          throw new ToolError(
-            `${TASKS_PER_HOUR} tasks were started in the last hour: no more for now. Tell whoever asked.`,
-          );
-        }
         if (!result.ok) {
           throw new ToolError(
             `Not started (${result.reason}): OpenAI's API did not take it. Do it yourself if you can, ` +

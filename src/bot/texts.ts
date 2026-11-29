@@ -448,7 +448,6 @@ const en = {
           ? "the key has no quota left. Check billing on platform.openai.com."
           : "OpenAI's API did not take it. Try again later."),
   inChat: (title: string) => `«${escapeHtml(title)}»:`,
-  tooManyStarts: "⚠️ Too many starts in the last hour; I start no more until it passes.",
   guestFailed: "⚠️ Could not start your assistant.",
   buttonGuestChats: "🕊 Guest chats",
   guestChatsScreen: (lines: string[]) =>
@@ -528,25 +527,18 @@ const en = {
   sceneFull: "The scene is full: nothing more fits.",
   sceneFailed: "That did not work. Try again.",
   sceneWakesLimited: (title: string, minutes: number) =>
-    `😴 The scene «${escapeHtml(title)}» reached its wakes for this hour; the next can wake your assistant in ${minutes} min (members see «The assistant is resting»). Change it in 🎬 Scenes.`,
+    `😴 Members used up this chat's starts for the hour, so the scene «${escapeHtml(title)}» cannot wake your assistant for them for ${minutes} min (they see «The assistant is resting»). Change the limit in 👥 Groups.`,
   limitGone: "That is gone meanwhile: nothing to set.",
   buttonScenes: (n: number) => `🎬 Scenes (${n})`,
   scenesScreen: (title: string, lines: string[]) =>
     `🎬 <b>Scenes in «${escapeHtml(title)}»</b>\n\nMessages that run by themselves: buttons, votes, games.\n\n` +
     (lines.length ? lines.join("\n") : "None running."),
-  sceneScreen: (p: {
-    title: string;
-    session: string | null;
-    events: number;
-    wakes: number;
-    limit: number;
-  }) =>
+  sceneScreen: (p: { title: string; session: string | null; events: number }) =>
     `🎬 <b>${escapeHtml(p.title)}</b>\n\n` +
     (p.session
       ? `Wakes go to ${sessionRef(p.session, "a session")}.`
       : "No session behind it: a wake starts your assistant if one is set up, and otherwise wakes nobody.") +
-    `\nEvents logged: ${p.events}.\nWakes this hour: ${p.wakes} of ${p.limit}.`,
-  buttonSceneWakes: (limit: number) => `⏱ Wakes: up to ${limit}/h`,
+    `\nEvents logged: ${p.events}.`,
   buttonStopScene: "■ Stop",
   sceneStopped: "Stopped: the buttons are gone.",
   buttonScenesHub: "🎬 Scenes",
@@ -1037,7 +1029,6 @@ const ru: Texts = {
           ? "у ключа закончилась квота. Проверь оплату на platform.openai.com."
           : "API OpenAI его не принял. Попробуй позже."),
   inChat: (title) => `«${escapeHtml(title)}»:`,
-  tooManyStarts: "⚠️ Слишком много запусков за последний час; новых не будет, пока он не пройдёт.",
   guestFailed: "⚠️ Не получилось запустить ассистента.",
   buttonGuestChats: "🕊 Гостевые чаты",
   guestChatsScreen: (lines) =>
@@ -1116,7 +1107,7 @@ const ru: Texts = {
   sceneFull: "Сцена заполнена: больше не помещается.",
   sceneFailed: "Не получилось, попробуй ещё раз.",
   sceneWakesLimited: (title, minutes) =>
-    `😴 Сцена «${escapeHtml(title)}» исчерпала побудки на этот час; следующая сможет разбудить ассистента через ${minutes} мин (участники видят «Ассистент отдыхает»). Меняется в 🎬 Сценах.`,
+    `😴 Участники исчерпали запуски этого чата на час, так что сцена «${escapeHtml(title)}» ещё ${minutes} мин не будит для них ассистента (они видят «Ассистент отдыхает»). Лимит меняется в 👥 Группах.`,
   limitGone: "Этого уже нет: настраивать нечего.",
   buttonScenes: (n) => `🎬 Сцены (${n})`,
   scenesScreen: (title, lines) =>
@@ -1127,8 +1118,7 @@ const ru: Texts = {
     (p.session
       ? `Побудки идут в ${sessionRef(p.session, "сессию")}.`
       : "Сессии за ней нет: побудка запускает ассистента, если он настроен, а иначе никого не будит.") +
-    `\nСобытий в журнале: ${p.events}.\nПобудок за час: ${p.wakes} из ${p.limit}.`,
-  buttonSceneWakes: (limit) => `⏱ Побудок: до ${limit}/ч`,
+    `\nСобытий в журнале: ${p.events}.`,
   buttonStopScene: "■ Остановить",
   sceneStopped: "Остановлена: кнопок больше нет.",
   buttonScenesHub: "🎬 Сцены",

@@ -197,7 +197,7 @@ async function accessReport(
     : "";
   return (
     `Wakes you: ${events}. Other members can trigger it too${conditional}, up to ` +
-    `${claim.others_limit} an hour for the chat and ${scene.wakeLimit} an hour for this scene; their ` +
+    `${claim.others_limit} an hour for the chat, their tags and wakes together; their ` +
     `wakes go to a session of their own, not this one.${actLine}`
   );
 }
@@ -485,8 +485,7 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
           ...contents,
         ]);
         return text(
-          `Scene ${row.id} — ${row.status}, version ${row.version}, chat ${row.chat_id}, view ${row.view}, ` +
-            `wakes at most ${row.wake_limit} an hour.\n${fence.note()}\n${fence.wrap(body)}`,
+          `Scene ${row.id} — ${row.status}, version ${row.version}, chat ${row.chat_id}, view ${row.view}.\n${fence.note()}\n${fence.wrap(body)}`,
         );
       } catch (error) {
         return toolError(error, ctx);
