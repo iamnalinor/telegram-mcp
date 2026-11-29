@@ -194,6 +194,152 @@ function draughtsMoves(
   return moves;
 }
 
+/** Chess on the same board: a8 first, white (upper case) at the bottom. */
+const KNIGHT = [
+  [-2, -1],
+  [-2, 1],
+  [-1, -2],
+  [-1, 2],
+  [1, -2],
+  [1, 2],
+  [2, -1],
+  [2, 1],
+] as const;
+const STRAIGHT = [
+  [-1, 0],
+  [1, 0],
+  [0, -1],
+  [0, 1],
+] as const;
+const ROYAL = [...DIAGONALS, ...STRAIGHT];
+
+/** Whose piece a cell holds: "KQRBNP" white, "kqrbnp" black; anything else is nobody's. */
+function chessSide(cell: Value): "w" | "b" | null {
+  if (typeof cell !== "string" || cell.length !== 1) return null;
+  if ("KQRBNP".includes(cell)) return "w";
+  return "kqrbnp".includes(cell) ? "b" : null;
+}
+
+/** Whether `by`'s pieces attack `square`. */
+function attacked(board: Value[], square: number, by: "w" | "b"): boolean {
+  const piece = (name: string) => (by === "w" ? name : name.toLowerCase());
+  const holds = (at: number, names: string[]) =>
+    at >= 0 && names.some((name) => board[at] === piece(name));
+  const row = Math.floor(square / SIDE);
+  const col = square % SIDE;
+  // A white pawn attacks upwards, so it stands a row below the square it attacks.
+  const pawnRow = by === "w" ? row + 1 : row - 1;
+  if (holds(squareAt(pawnRow, col - 1), ["P"]) || holds(squareAt(pawnRow, col + 1), ["P"]))
+    return true;
+  if (KNIGHT.some(([dr, dc]) => holds(squareAt(row + dr, col + dc), ["N"]))) return true;
+  if (ROYAL.some(([dr, dc]) => holds(squareAt(row + dr, col + dc), ["K"]))) return true;
+  const ray = (dr: number, dc: number, names: string[]) => {
+    let k = 1;
+    let at = squareAt(row + dr, col + dc);
+    while (at >= 0 && board[at] === "") at = squareAt(row + ++k * dr, col + k * dc);
+    return holds(at, names);
+  };
+  return (
+    DIAGONALS.some(([dr, dc]) => ray(dr, dc, ["B", "Q"])) ||
+    STRAIGHT.some(([dr, dc]) => ray(dr, dc, ["R", "Q"]))
+  );
+}
+
+/**
+ * The legal moves for `side` as {from: {to: kind}}: kind is null, "ep" (en
+ * passant: the pawn taken stands beside the one that moves), "castle" (the
+ * king's move; the rook goes over it) or "promo" (a pawn reaching the last
+ * row). `castle` lists the rights left, as in FEN ("K", "Q", "k", "q"); `ep`
+ * is the square a pawn just passed over, or null. A move that leaves one's
+ * own king attacked is not legal. Counts each candidate move.
+ */
+function chessMoves(
+  board: Value[],
+  side: "w" | "b",
+  castle: Value[],
+  ep: number | null,
+  look: () => void,
+): Record<string, Value> {
+  const foe = side === "w" ? "b" : "w";
+  const king = board.indexOf(side === "w" ? "K" : "k");
+  if (king < 0) return {};
+  const open = (at: number) => at >= 0 && board[at] === "";
+  const takes = (at: number) => at >= 0 && chessSide(board[at]) === foe;
+  const forward = side === "w" ? -1 : 1;
+  const moves: Record<string, Value> = {};
+  for (let from = 0; from < board.length; from++) {
+    if (chessSide(board[from]) !== side) continue;
+    const kind = (board[from] as string).toUpperCase();
+    const row = Math.floor(from / SIDE);
+    const col = from % SIDE;
+    const found: [number, string | null][] = [];
+    const reach = (dirs: readonly (readonly [number, number])[], far: boolean) => {
+      for (const [dr, dc] of dirs) {
+        for (let k = 1; ; k++) {
+          const at = squareAt(row + k * dr, col + k * dc);
+          if (open(at) || takes(at)) found.push([at, null]);
+          if (!open(at) || !far) break;
+        }
+      }
+    };
+    if (kind === "P") {
+      const last = side === "w" ? 0 : SIDE - 1;
+      const step = row + forward === last ? "promo" : null;
+      const one = squareAt(row + forward, col);
+      if (open(one)) {
+        found.push([one, step]);
+        const two = squareAt(row + 2 * forward, col);
+        if (row === (side === "w" ? 6 : 1) && open(two)) found.push([two, null]);
+      }
+      for (const dc of [-1, 1]) {
+        const at = squareAt(row + forward, col + dc);
+        if (takes(at)) found.push([at, step]);
+        else if (at >= 0 && at === ep && open(at)) found.push([at, "ep"]);
+      }
+    } else if (kind === "N") reach(KNIGHT, false);
+    else if (kind === "B") reach(DIAGONALS, true);
+    else if (kind === "R") reach(STRAIGHT, true);
+    else if (kind === "Q") reach(ROYAL, true);
+    else if (kind === "K") {
+      reach(ROYAL, false);
+      // Castling: the right kept, the squares between empty, and the king never passing an attacked square.
+      const home = side === "w" ? 60 : 4;
+      const rook = side === "w" ? "R" : "r";
+      const wings = [
+        {
+          right: side === "w" ? "K" : "k",
+          corner: home + 3,
+          between: [home + 1, home + 2],
+          to: home + 2,
+        },
+        {
+          right: side === "w" ? "Q" : "q",
+          corner: home - 4,
+          between: [home - 1, home - 2, home - 3],
+          to: home - 2,
+        },
+      ];
+      for (const wing of wings) {
+        if (from !== home || !castle.includes(wing.right) || board[wing.corner] !== rook) continue;
+        if (!wing.between.every(open)) continue;
+        const passed = [home, (home + wing.to) / 2, wing.to];
+        if (passed.some((at) => attacked(board, at, foe))) continue;
+        found.push([wing.to, "castle"]);
+      }
+    }
+    const legal = found.filter(([to, how]) => {
+      look();
+      const after = [...board];
+      after[to] = after[from];
+      after[from] = "";
+      if (how === "ep") after[row * SIDE + (to % SIDE)] = "";
+      return !attacked(after, kind === "K" ? to : king, foe);
+    });
+    if (legal.length) moves[from] = mapOf(legal.map(([to, how]) => [String(to), how]));
+  }
+  return moves;
+}
+
 /** How many arguments each function takes: [least, most]. */
 export const ARITY: Record<string, [number, number]> = Object.freeze(
   Object.assign(Object.create(null) as Record<string, [number, number]>, {
@@ -215,6 +361,8 @@ export const ARITY: Record<string, [number, number]> = Object.freeze(
     line: [3, 3],
     drop: [3, 3],
     draughts: [2, 3],
+    chess: [2, 4],
+    checked: [2, 2],
     random: [1, 1],
     pick: [1, 1],
     shuffle: [1, 1],
@@ -373,6 +521,27 @@ const BUILT_INS: Record<string, Fn> = {
     walk(call, board.length);
     // Bounded by the board: a square looked at is a step, as line() counts its runs.
     return draughtsMoves(board, side, square as number | null, () => walk(call, 1));
+  },
+  chess: ([board, side, castle, ep], call) => {
+    const passed = ep ?? null;
+    const valid =
+      Array.isArray(board) &&
+      board.length === SIDE * SIDE &&
+      (side === "w" || side === "b") &&
+      (passed === null || (Number.isInteger(passed) && Number(passed) >= 0 && Number(passed) < 64));
+    if (!valid) return {};
+    walk(call, board.length);
+    // Bounded by the board: a candidate move, its check test included, is a step.
+    return chessMoves(board, side, items(castle ?? null), passed as number | null, () =>
+      walk(call, 1),
+    );
+  },
+  checked: ([board, side], call) => {
+    if (!Array.isArray(board) || board.length !== SIDE * SIDE || (side !== "w" && side !== "b"))
+      return false;
+    walk(call, board.length);
+    const king = board.indexOf(side === "w" ? "K" : "k");
+    return king >= 0 && attacked(board, king, side === "w" ? "b" : "w");
   },
   random: ([n], call) => {
     const bound = integer(n, "random's bound", call);

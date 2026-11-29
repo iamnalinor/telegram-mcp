@@ -556,11 +556,13 @@ const en = {
     (p.lines.length ? p.lines.join("\n") : "None running.") +
     (p.saved ? "" : "\n\nNo saved scenes yet: ask your assistant to make one.") +
     "\n\n<b>Ready-made</b>\nGames that come with the bot: start one in this chat, no assistant needed.",
-  gameButtons: { ttt: "❌⭕ Tic-tac-toe", chk: "⚪⚫ Checkers" },
-  gameScreen: (key: "ttt" | "chk") =>
-    (key === "ttt"
-      ? "❌⭕ <b>Tic-tac-toe</b>\n\nTwo seats: tap a cell to take ❌, or a seat button. Play both sides yourself, or 🤖 against the bot: it wins when it can and blocks when it must. The winning line lights up green; 🔁 Rematch swaps who starts and keeps the score."
-      : "⚪⚫ <b>Checkers</b>\n\nRussian draughts on an 8×8 board: men move forward and capture both ways, kings (🤍 🖤) fly, capturing is mandatory and a capture goes on while it can. Tap a piece (blue), then a green square; pieces that must capture show red. Draw offers, resigning and rematches are on the buttons.") +
+  gameButtons: { ttt: "❌⭕ Tic-tac-toe", chk: "⚪⚫ Checkers", chs: "♞ Chess" },
+  gameScreen: (key: "ttt" | "chk" | "chs") =>
+    ({
+      ttt: "❌⭕ <b>Tic-tac-toe</b>\n\nTwo seats: tap a cell to take ❌, or a seat button. Play both sides yourself, or 🤖 against the bot: it wins when it can and blocks when it must. The winning line lights up green; 🔁 Rematch swaps who starts and keeps the score.",
+      chk: "⚪⚫ <b>Checkers</b>\n\nRussian draughts on an 8×8 board: men move forward and capture both ways, kings (🤍 🖤) fly, capturing is mandatory and a capture goes on while it can. Tap a piece (blue), then a green square; pieces that must capture show red. Draw offers, resigning and rematches are on the buttons.",
+      chs: "♞ <b>Chess</b>\n\nTap a piece and it turns blue: green squares are where it can go, red ones what it can take. The bot only lets you make legal moves, castling and en passant included, and shows a king in check in red. A pawn on the last row becomes the piece you pick. Checkmate, stalemate, 50 moves without a capture or a pawn move, and a board where nobody can mate end the game by themselves. Draw offers, resigning and rematches are on the buttons.",
+    })[key] +
     "\n\nIt starts in this chat, as yours. To play with friends in a group, ask your assistant to start it there.",
   buttonStopAllScenes: "■ Stop all scenes",
   confirmStopAll: (n: number) =>
@@ -1130,11 +1132,13 @@ const ru: Texts = {
     (p.lines.length ? p.lines.join("\n") : "Ни одной не идёт.") +
     (p.saved ? "" : "\n\nСохранённых сцен пока нет: попроси ассистента сделать сцену.") +
     "\n\n<b>Готовые</b>\nИгры, которые есть в боте: запусти любую в этом чате, ассистент не нужен.",
-  gameButtons: { ttt: "❌⭕ Крестики-нолики", chk: "⚪⚫ Шашки" },
+  gameButtons: { ttt: "❌⭕ Крестики-нолики", chk: "⚪⚫ Шашки", chs: "♞ Шахматы" },
   gameScreen: (key) =>
-    (key === "ttt"
-      ? "❌⭕ <b>Крестики-нолики</b>\n\nДва места: нажми на клетку, чтобы занять ❌, или на кнопку места. Играй за обоих сам или 🤖 против бота: он выигрывает, когда может, и закрывает, когда надо. Победная линия загорается зелёным; 🔁 Реванш меняет, кто начинает, и сохраняет счёт."
-      : "⚪⚫ <b>Шашки</b>\n\nРусские шашки на доске 8×8: простые ходят вперёд и бьют в обе стороны, дамки (🤍 🖤) ходят на любое поле по диагонали, бить обязательно, и взятие продолжается, пока есть кого бить. Нажми на шашку (синяя), затем на зелёное поле; шашки, которые обязаны бить, — красные. Ничья, сдача и реванш — на кнопках.") +
+    ({
+      ttt: "❌⭕ <b>Крестики-нолики</b>\n\nДва места: нажми на клетку, чтобы занять ❌, или на кнопку места. Играй за обоих сам или 🤖 против бота: он выигрывает, когда может, и закрывает, когда надо. Победная линия загорается зелёным; 🔁 Реванш меняет, кто начинает, и сохраняет счёт.",
+      chk: "⚪⚫ <b>Шашки</b>\n\nРусские шашки на доске 8×8: простые ходят вперёд и бьют в обе стороны, дамки (🤍 🖤) ходят на любое поле по диагонали, бить обязательно, и взятие продолжается, пока есть кого бить. Нажми на шашку (синяя), затем на зелёное поле; шашки, которые обязаны бить, — красные. Ничья, сдача и реванш — на кнопках.",
+      chs: "♞ <b>Шахматы</b>\n\nНажми на фигуру, и она станет синей: зелёные клетки — куда можно пойти, красные — кого можно взять. Бот пропускает только честные ходы, с рокировкой и взятием на проходе, а короля под шахом подсвечивает красным. Пешка на последней горизонтали превращается в фигуру, которую ты выберешь. Мат, пат, 50 ходов без взятий и ходов пешкой и позиция, где никто не может поставить мат, заканчивают партию сами. Ничья, сдача и реванш — на кнопках.",
+    })[key] +
     "\n\nЗапустится в этом чате, от твоего имени. Чтобы играть с друзьями в группе, попроси ассистента запустить её там.",
   buttonStopAllScenes: "■ Остановить все сцены",
   confirmStopAll: (n) =>

@@ -105,9 +105,9 @@ export function untrustedNote(tag: string, user: UserRef): string {
 /** Where a game goes: said in the instructions, create_scene and scene_guide alike. */
 export const GAMES_NOTE =
   "A game is a scene by default: when the user asks for a game or to play something (a board, quiz or " +
-  "party game), make it a scene — scene_guide has presets: tictactoe, checkers, quiz, mafia — unless they " +
+  "party game), make it a scene — scene_guide has presets: tictactoe, checkers, chess, quiz, mafia — unless they " +
   "ask for something else: an HTML artifact, a text game in the chat, an outside app. The user can also " +
-  "start tic-tac-toe and checkers themselves from the bot's menu (🎬 Scenes → Ready-made); those cannot " +
+  "start tic-tac-toe, checkers and chess themselves from the bot's menu (🎬 Scenes → Ready-made); those cannot " +
   "be deleted there.";
 
 /** Appended to every tool that posts to a chat. */

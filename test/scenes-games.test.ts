@@ -8,7 +8,14 @@ import { describe, expect, it } from "bun:test";
 import { compile, type Compiled } from "../src/scenes/definition";
 import { match, run, type Effect, type SceneEvent } from "../src/scenes/engine";
 import { FUNCTIONS } from "../src/scenes/functions";
-import { CHECKERS_START, checkers, GAMES, ticTacToe } from "../src/scenes/games";
+import {
+  CHECKERS_START,
+  CHESS_START,
+  checkers,
+  chess,
+  GAMES,
+  ticTacToe,
+} from "../src/scenes/games";
 import { PRESETS } from "../src/scenes/guide";
 import { sizeOf, type Value } from "../src/scenes/lang";
 import { render, type Rendered } from "../src/scenes/render";
@@ -103,6 +110,7 @@ describe("the games compile within the limits", () => {
   it("scene_guide's presets are the English games", () => {
     expect(PRESETS.tictactoe).toEqual(ticTacToe("en"));
     expect(PRESETS.checkers).toEqual(checkers("en"));
+    expect(PRESETS.chess).toEqual(chess("en"));
   });
 });
 
@@ -647,5 +655,273 @@ describe("checkers", () => {
     const from = Number(Object.keys(moves)[0]);
     table.play(ANN, "sq", from);
     table.play(ANN, "sq", Number(Object.keys(moves[from])[0]));
+  });
+});
+
+describe("chess", () => {
+  /** a1 is the bottom left, white's side. */
+  const sq = (name: string) => (8 - Number(name[1])) * 8 + (name.charCodeAt(0) - 97);
+  const nameOf = (i: number) => `${"abcdefgh"[i % 8]}${8 - Math.floor(i / 8)}`;
+  const call = { budget: { steps: 1e12 }, at: 0, random: Math.random, now: 0 };
+  type Moves = Record<string, Record<string, string | null>>;
+  /** A position from FEN's first fields: the board, the side to move, castling rights, en passant. */
+  const fen = (text: string) => {
+    const [rows, side, rights, passed] = text.split(" ");
+    const board = [...rows.replaceAll("/", "")].flatMap((ch) =>
+      /\d/.test(ch) ? Array<string>(Number(ch)).fill("") : [ch],
+    );
+    return {
+      board,
+      turn: side,
+      castle: rights === "-" ? [] : rights.split(""),
+      ep: passed === "-" ? null : sq(passed),
+    };
+  };
+  const seated = (text: string, extra: Partial<State> = {}) =>
+    new Table(chess("en"), { ...fen(text), seats: { w: ANN, b: BOB }, ...extra });
+  const squares = (table: Table, style: string) =>
+    table.cells(64).flatMap((button, i) => (button.style === style ? [nameOf(i)] : []));
+  const at = (table: Table, name: string) => (table.state.board as string[])[sq(name)];
+  const move = (table: Table, from: string, to: string) => {
+    const who = table.state.turn === "w" ? ANN : BOB;
+    table.play(who, "sq", sq(from));
+    table.play(who, "sq", sq(to));
+  };
+
+  /** Leaf positions, a promotion counting four times: the standard check of a move generator. */
+  const perft = (p: ReturnType<typeof fen>, depth: number): number => {
+    const moves = FUNCTIONS.chess([p.board, p.turn, p.castle, p.ep], call) as Moves;
+    let n = 0;
+    for (const [from, tos] of Object.entries(moves)) {
+      for (const [to, kind] of Object.entries(tos)) {
+        for (const piece of kind === "promo" ? ["Q", "R", "B", "N"] : [null]) {
+          if (depth === 1) {
+            n++;
+            continue;
+          }
+          const table = new Table(chess("en"), { ...p, seats: { w: ANN, b: BOB } });
+          const who = p.turn === "w" ? ANN : BOB;
+          table.play(who, "sq", Number(from));
+          table.play(who, "sq", Number(to));
+          if (piece) table.play(who, "promo", piece);
+          const { board, turn, castle, ep } = table.state;
+          n += perft({ board, turn, castle, ep } as ReturnType<typeof fen>, depth - 1);
+        }
+      }
+    }
+    return n;
+  };
+
+  it("knows the legal moves: perft through the scene's own rules", () => {
+    expect(perft(fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"), 3)).toBe(8902);
+    // Castling both ways, en passant, pins and checks.
+    expect(perft(fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq -"), 2)).toBe(
+      2039,
+    );
+    expect(perft(fen("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - -"), 3)).toBe(2812);
+    // Promotions, by capture too.
+    expect(perft(fen("r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq -"), 3)).toBe(
+      9467,
+    );
+  });
+
+  it("opens: select, the squares to go, a move, and the turn passes", () => {
+    const table = new Table(chess("en"));
+    expect(table.cells(64).map((b) => b.text)).toEqual(
+      CHESS_START.map((cell, i) =>
+        cell
+          ? (
+              {
+                K: "♔",
+                Q: "♕",
+                R: "♖",
+                B: "♗",
+                N: "♘",
+                P: "♙",
+                k: "♚",
+                q: "♛",
+                r: "♜",
+                b: "♝",
+                n: "♞",
+                p: "♟\uFE0E",
+              } as Record<string, string>
+            )[cell]
+          : (Math.floor(i / 8) + (i % 8)) % 2
+            ? "·"
+            : "⠀",
+      ),
+    );
+    table.play(ANN, "sq", sq("e2"));
+    expect(table.state.seats).toEqual({ w: ANN, b: null });
+    expect(squares(table, "primary")).toEqual(["e2"]);
+    expect(squares(table, "success")).toEqual(["e4", "e3"]);
+    table.play(ANN, "sq", sq("e4"));
+    expect(table.state.turn).toBe("b");
+    expect(table.state.ep).toBe(sq("e3"));
+    expect(table.state.last).toBe("⚪ ♙e2–e4");
+    expect(table.press(ANN, "sq", sq("e7")).text).toContain("Waiting for a second player");
+    table.play(BOB, "seat", "b");
+    move(table, "e7", "e5");
+    expect(table.screen().text).toContain("Ann to move");
+  });
+
+  it("checkmate ends the game, the mated king in red", () => {
+    const table = seated("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -");
+    move(table, "f2", "f3");
+    move(table, "e7", "e5");
+    move(table, "g2", "g4");
+    move(table, "d8", "h4");
+    expect(table.state.winner).toBe("b");
+    expect(table.state.why).toBe("mate");
+    expect(table.state.last).toBe("⚫ ♛d8–h4#");
+    expect(table.state.score).toEqual({ [BOB.id]: 1 });
+    expect(squares(table, "danger")).toEqual(["e1"]);
+    expect(table.screen().text).toContain("Bob wins — checkmate!");
+    expect(table.press(ANN, "sq", sq("e2")).text).toContain("over");
+  });
+
+  it("refuses what leaves the king attacked, and says why", () => {
+    // The e-file rook pins the knight; the bishop gives check.
+    const pinned = seated("4r1k1/8/8/8/8/8/4N3/4K3 w - -");
+    expect(pinned.press(ANN, "sq", sq("e2")).text).toBe("That piece has no legal move");
+    const checked = seated("4k3/8/8/b7/8/8/8/4K1N1 w - -");
+    expect(squares(checked, "danger")).toEqual(["e1"]);
+    expect(checked.screen().text).toContain("check!");
+    expect(checked.press(ANN, "sq", sq("g1")).text).toBe(
+      "That piece cannot move: your king is in check",
+    );
+    checked.play(ANN, "sq", sq("e1"));
+    expect(checked.press(ANN, "sq", sq("d2")).text).toBe(
+      "Not allowed: your king would be in check",
+    );
+  });
+
+  it("castles both ways, the rook going over, and a moved rook loses its right", () => {
+    const table = seated("r3k2r/8/8/8/8/8/8/R3K2R w KQkq -");
+    table.play(ANN, "sq", sq("e1"));
+    expect(squares(table, "success")).toContain("c1");
+    expect(squares(table, "success")).toContain("g1");
+    table.play(ANN, "sq", sq("g1"));
+    expect(at(table, "f1")).toBe("R");
+    expect(at(table, "h1")).toBe("");
+    expect(table.state.castle).toEqual(["k", "q"]);
+    expect(table.state.last).toBe("⚪ O-O");
+    move(table, "a8", "b8");
+    expect(table.state.castle).toEqual(["k"]);
+    // Off the f-file, so that f8 is not attacked.
+    move(table, "f1", "b1");
+    move(table, "e8", "g8");
+    expect(at(table, "f8")).toBe("r");
+    // Through an attacked square there is no castling.
+    const crossed = seated("4k3/8/8/8/8/8/5r2/R3K2R w KQ -");
+    crossed.play(ANN, "sq", sq("e1"));
+    expect(squares(crossed, "success")).not.toContain("g1");
+  });
+
+  it("takes en passant, only right after the double step", () => {
+    const table = seated("4k3/3p4/8/4P3/8/8/8/4K3 b - -");
+    move(table, "d7", "d5");
+    table.play(ANN, "sq", sq("e5"));
+    expect(squares(table, "success")).toEqual(["d6", "e6"]);
+    table.play(ANN, "sq", sq("d6"));
+    expect(at(table, "d5")).toBe("");
+    expect(table.state.taken).toEqual({ w: ["p"], b: [] });
+    expect(table.state.last).toBe("⚪ ♙e5×d6");
+    expect(table.screen().text).toContain("⚪ Ann ♟\uFE0E");
+  });
+
+  it("a pawn on the last row waits for a piece, and can be taken back", () => {
+    const table = seated("1r2k3/P7/8/8/8/8/8/4K3 w - -");
+    table.play(ANN, "sq", sq("a7"));
+    expect(squares(table, "danger")).toEqual(["b8"]);
+    table.play(ANN, "sq", sq("a8"));
+    expect(table.state.promo).toBe(sq("a8"));
+    expect(table.controls(64).slice(0, 4)).toEqual(["♕", "♖", "♗", "♘"]);
+    expect(table.press(ANN, "sq", sq("e1")).text).toContain("Choose a piece");
+    expect(table.press(BOB, "promo", "Q").text).toBe("It is Ann's turn");
+    table.play(ANN, "sq", sq("a7"));
+    expect(table.state.promo).toBeNull();
+    expect(table.controls(64).slice(0, 2)).toEqual(["⚪ Ann [primary]", "⚫ Bob"]);
+    table.play(ANN, "sq", sq("a7"));
+    table.play(ANN, "sq", sq("b8"));
+    expect(table.press(ANN, "promo", "K").text).toBe("That is not on the board");
+    table.play(ANN, "promo", "N");
+    expect(at(table, "b8")).toBe("N");
+    expect(table.state.last).toBe("⚪ ♙a7×b8♘");
+    expect(table.state.turn).toBe("b");
+  });
+
+  it("draws: stalemate, fifty moves, nothing left to mate with, and by agreement", () => {
+    const cornered = seated("k7/8/8/1Q6/8/8/8/4K3 w - -");
+    move(cornered, "b5", "b6");
+    expect([cornered.state.winner, cornered.state.why]).toEqual(["draw", "stalemate"]);
+    expect(cornered.screen().text).toContain("Draw 🤝: stalemate");
+
+    const fifty = seated("4k3/8/8/8/8/8/8/R3K3 w - -", { clock: 99 });
+    move(fifty, "a1", "a2");
+    expect(fifty.state.why).toBe("fifty");
+
+    const bare = seated("4k3/8/8/8/8/8/3n4/4K3 w - -");
+    move(bare, "e1", "d2");
+    expect([bare.state.winner, bare.state.why]).toEqual(["draw", "material"]);
+
+    const agreed = seated("4k3/8/8/8/8/8/8/R3K3 w - -", { plies: 2 });
+    agreed.play(ANN, "draw");
+    agreed.play(BOB, "draw");
+    expect(agreed.state.why).toBe("agreed");
+    expect(agreed.screen().text).toContain("Draw 🤝 by agreement");
+  });
+
+  it("resigning in two taps, a rematch with colours swapped", () => {
+    const table = seated("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -");
+    move(table, "e2", "e4");
+    expect(table.press(BOB, "resign").text).toBe("Tap 🏳 again to resign");
+    table.play(BOB, "resign");
+    expect([table.state.winner, table.state.why]).toEqual(["w", "resign"]);
+    table.play(BOB, "again");
+    expect(table.state.seats).toEqual({ w: BOB, b: ANN });
+    expect(table.state.board).toEqual(CHESS_START);
+    expect(table.state.castle).toEqual(["K", "Q", "k", "q"]);
+    expect(table.state.score).toEqual({ [ANN.id]: 1 });
+    expect(table.screen().text).toContain("wins: 1");
+  });
+
+  it("random full games end within the limits, in both languages", () => {
+    const random = seeded(64);
+    const ends: Record<string, number> = {};
+    for (let game = 0; game < 6; game++) {
+      const table = new Table(chess(game % 2 ? "ru" : "en"));
+      table.play(ANN, "seat", "w");
+      table.play(BOB, "seat", "b");
+      for (let ply = 0; ply < 400 && table.state.winner === null; ply++) {
+        const { board, turn, castle, ep } = table.state;
+        const moves = FUNCTIONS.chess([board, turn, castle, ep], call) as Moves;
+        const froms = Object.keys(moves);
+        const from = froms[Math.floor(random() * froms.length)];
+        const tos = Object.keys(moves[from]);
+        const to = tos[Math.floor(random() * tos.length)];
+        const who = turn === "w" ? ANN : BOB;
+        table.play(who, "sq", Number(from));
+        table.play(who, "sq", Number(to));
+        if (moves[from][to] === "promo") table.play(who, "promo", "QRBN"[Math.floor(random() * 4)]);
+        expect(sizeOf(table.state, 8192)).toBeLessThan(2048);
+      }
+      const end = (table.state.why as string | null) ?? "none";
+      ends[end] = (ends[end] ?? 0) + 1;
+    }
+    expect(ends.none ?? 0).toBeLessThan(3);
+  }, 20_000);
+
+  it("a busy middlegame stays well inside the step budgets", () => {
+    const busy = fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq -");
+    const budget = { steps: 2000 };
+    FUNCTIONS.chess([busy.board, "w", busy.castle, null], { ...call, budget });
+    expect(2000 - budget.steps).toBeLessThan(200);
+  });
+
+  it("speaks Russian", () => {
+    const table = new Table(chess("ru"));
+    expect(table.screen().text).toContain("Шахматы</b> · ход 1");
+    expect(table.screen().text).toContain("нажми на фигуру");
   });
 });

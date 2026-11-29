@@ -335,6 +335,7 @@ describe("ready-made games in 🎬 Scenes", () => {
     expect(games.map((b) => [b.text, b.callback_data])).toEqual([
       ["❌⭕ Tic-tac-toe", "m:rg:ttt"],
       ["⚪⚫ Checkers", "m:rg:chk"],
+      ["♞ Chess", "m:rg:chs"],
     ]);
 
     const card = await menu("m:rg:ttt");

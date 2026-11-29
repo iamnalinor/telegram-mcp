@@ -732,7 +732,11 @@ async function scenesHub(ctx: BotContext, user: User, page = 0): Promise<Screen>
         ...pager(user, at, last, (n) => `scn:${n}`),
         ...(total ? [[button(t.buttonStopAllScenes, "scx")]] : []),
         ...(saved ? [[button(t.buttonSavedScenes(saved), "sl:0")]] : []),
-        [button(t.gameButtons.ttt, "rg:ttt"), button(t.gameButtons.chk, "rg:chk")],
+        [
+          button(t.gameButtons.ttt, "rg:ttt"),
+          button(t.gameButtons.chk, "rg:chk"),
+          button(t.gameButtons.chs, "rg:chs"),
+        ],
         [button(t.buttonBack, "main")],
       ],
     },
@@ -1322,7 +1326,7 @@ async function render(
     const stopped = await stopAllScenes(ctx, user.id);
     return { ...(await scenesHub(ctx, user)), note: t.allScenesStopped(stopped) };
   }
-  const game = /^(rg|rgo):(ttt|chk)(?::(\d{1,15}))?$/.exec(name);
+  const game = /^(rg|rgo):(ttt|chk|chs)(?::(\d{1,15}))?$/.exec(name);
   if (game) {
     const key = game[2] as GameKey;
     if (game[1] === "rg" || game[3] === undefined) return gameScreen(ctx, user, key);

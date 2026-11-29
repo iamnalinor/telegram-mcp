@@ -259,7 +259,7 @@ describe("the guide", () => {
     told.push(tools.find((tool) => tool.name === "create_scene")!.description);
     for (const text of told) {
       expect(text).toContain("A game is a scene by default");
-      expect(text).toContain("tictactoe, checkers, quiz, mafia");
+      expect(text).toContain("tictactoe, checkers, chess, quiz, mafia");
       expect(text).toContain("🎬 Scenes → Ready-made");
       expect(text).toContain("an HTML artifact, a text game in the chat");
     }
