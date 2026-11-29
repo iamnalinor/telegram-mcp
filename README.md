@@ -94,29 +94,26 @@ up to 20 MB. Other clients can send text and small files.
 
 ### Use files in Claude
 
-If Claude can see an attachment but cannot download it, check network access for the session.
-Enable access to **all domains**. If you use an allowlist, add the hostname from the download
-link, such as `telegram-mcp.nalinor.workers.dev` for that deployment.
+Claude reads attachments through the connector, but downloads them with `curl` from its own
+sandbox, and that sandbox has its own network settings. If the download fails with
+`403 CONNECT tunnel failed`, the session is not allowed to reach your Worker. Allow all domains,
+or add your Worker's hostname (`telegram-mcp.<your-subdomain>.workers.dev`) to the allowlist, then
+ask Claude to fetch the attachment again: the old link may have expired (links last 15 minutes).
 
-- **claude.ai or Cowork** — go to **Settings → Capabilities → Code execution** (called
-  **Create and edit files** in the updated layout) and select **Allow network egress → All
-  domains**. Use **Additional allowed domains** for an allowlist. A Team or Enterprise admin
-  manages this under **Organization settings → Capabilities**. Start a new Cowork session
-  after the change. See [code execution settings](https://support.claude.com/en/articles/12111783-create-and-edit-files-with-claude)
+- **claude.ai or Cowork** — **Settings → Capabilities → Code execution** (**Create and edit
+  files** in the newer layout), then **Allow network egress → All domains**, or list your
+  hostname under **Additional allowed domains**. On Team and Enterprise an admin sets this in
+  **Organization settings → Capabilities**. Cowork picks the change up in a new session. See
+  [code execution settings](https://support.claude.com/en/articles/12111783-create-and-edit-files-with-claude)
   and [Cowork network access](https://support.claude.com/en/articles/13455879-use-claude-cowork-on-team-and-enterprise-plans).
-- **Claude Code cloud** — open your environment at `claude.ai/code` and set **Network access**
-  to **Full**. For an allowlist, choose **Limited**, add one hostname per line under
-  **Allowed domains**, and keep **Allow package managers** checked to retain the default list.
-  See [cloud environment settings](https://code.claude.com/docs/en/cloud-environments#network-access).
+- **Claude Code on the web** — in your environment at `claude.ai/code`, set **Network access**
+  to **Full**, or to **Limited** with your hostname under **Allowed domains** (keep **Allow
+  package managers** on to keep the default list). See
+  [cloud environment settings](https://code.claude.com/docs/en/cloud-environments#network-access).
 
-A `403 CONNECT tunnel failed` means the session's network settings blocked the download. Update
-access before trying again, then ask Claude to fetch the attachment again for a fresh link. Team
-users have reported that additional domains can still be blocked in Cowork. See the
-[Team report](https://github.com/anthropics/claude-code/issues/63182) and
-[tracking issue](https://github.com/anthropics/claude-code/issues/38984).
-
-For local voice transcription with `faster-whisper`, an allowlist also needs `huggingface.co`
-and the model's storage hosts. See [Hugging Face's download hostnames](https://huggingface.co/docs/hub/en/models-downloading#downloading-behind-a-proxy-or-firewall).
+Some Team users report that Cowork still blocks domains they added
+([report](https://github.com/anthropics/claude-code/issues/63182),
+[tracking issue](https://github.com/anthropics/claude-code/issues/38984)).
 
 ## Connect more chats
 
@@ -157,13 +154,12 @@ Assistant**, set up a provider, then select it to answer new messages.
   Telegram connector to the routine.
 - **Codex** — install the relay on your own Linux or macOS machine and sign in with your
   ChatGPT account. Follow the [Codex setup below](#codex-on-your-machine).
-- **OpenAI** — open **Assistant → OpenAI** and send a project API key when prompted in the
-  private chat. You can choose the models there. Set up **Webhook** if you want failed
-  sessions reported in Telegram. **Transcribe with OpenAI API** is on by default. Send your
-  own voice note or audio to the bot to have it understood automatically. For someone else's audio,
-  reply to it and tag the bot, or forward it to the bot and ask in the next message.
-  Recordings up to 20 MB go to OpenAI for transcription and use your API account.
-  You can turn transcription off in the same menu.
+- **OpenAI** — open **Assistant → OpenAI** and send a project API key when the bot asks for it
+  in the private chat. The same screen picks the models, and **Webhook** reports failed sessions
+  to Telegram. With **Transcribe with OpenAI API** on (the default), the assistant understands
+  your voice notes. It transcribes someone else's recording only when it reached it from you —
+  you forwarded it to the bot, or replied to it — and you asked. Recordings up to 20 MB go to
+  OpenAI's Audio API and are billed to your API account.
 
 Choose where the assistant can reply.
 
@@ -178,25 +174,48 @@ Choose where the assistant can reply.
 
 ### Set up the relay
 
-The relay needs systemd on Linux or Homebrew on macOS. On macOS, run the installer as the user
-logged in to the desktop. Each Telegram account has one relay. Installing a new one replaces it.
+The relay runs as a systemd service on Linux, or as a LaunchAgent on macOS (it needs Homebrew
+there; run the installer as the user logged in to the desktop). You have one relay per Telegram
+account: installing a new one replaces the old one.
 
 #### Keep a Claude conversation going
 
-To continue the same Claude Code cloud session when you reply in Telegram, set up the optional
-relay on an always-on Linux or macOS machine. In the bot, open **Assistant → Claude → Relay →
-Install command** and run the command it gives you on that machine. Sign in with `claude`, then
-`/login`, and restart the relay. See the commands [below](#restart-the-relay).
+With the relay, a reply in Telegram goes into the same Claude Code cloud session instead of
+starting a new one. Put it on a machine that is always on: open **Assistant → Claude → Relay →
+Install command**, run the command there, sign in with `claude` and `/login`, and
+[restart the relay](#restart-the-relay).
 
 #### Codex on your machine
 
-1. In Telegram, open **Assistant → Codex → Install command** and run the generated command on
-   your Linux or macOS machine. Jobs that require sandboxing need a Linux relay with bubblewrap.
-2. Sign in with `codex login`. If you use sandboxed runs on Linux, sign in with
+1. In Telegram, open **Assistant → Codex → Install command** and run the command on your Linux
+   or macOS machine.
+2. Sign in with `codex login`. For sandboxed runs the login has to be in a file:
    `codex -c 'cli_auth_credentials_store="file"' login`.
 3. [Restart the relay](#restart-the-relay). Once the bot shows **Relay: online**, select **Use
-   Codex** and send the bot a test message. You can set the working directory and sandbox
-   policy on the Codex screen.
+   Codex** and send the bot a test message. The Codex screen sets the working directory and the
+   sandbox policy.
+
+#### The Codex sandbox
+
+Codex runs on your machine with your account, so the sandbox policy decides who gets a sandboxed
+run: **Others** (the default) sandboxes whatever someone else stands behind, **All** sandboxes
+everything, **None** nothing. A sandboxed run gets a directory of its own and can still reach the
+network; it cannot read your files, keys or the relay's token. Linux uses
+[bubblewrap](https://github.com/containers/bubblewrap), macOS uses Seatbelt (`sandbox-exec`).
+Before taking sandboxed jobs the relay checks that the sandbox actually holds, and refuses them if
+it does not.
+
+> [!WARNING]
+> **On macOS a sandboxed run can leave a process behind.** When a job ends or times out, the relay
+> stops every process in the job's session. A program that detaches into a session of its own
+> (`setsid`, a double fork) is not found and keeps running after the job. It stays inside
+> Seatbelt — it still cannot read your files — but it keeps the network and the job's directory,
+> and for up to an hour the job's token, so it can still use the bot's tools as that session.
+> Someone who can start a sandboxed run, by default anyone you let call the assistant, could
+> leave such a process on purpose. Seatbelt also lets a run see file and folder names (not
+> contents) outside its directory. Linux has neither problem: the run's PID namespace ends with
+> it. If that matters for you, run the relay on Linux (a Linux VM on the Mac works), or do not let
+> other people start the assistant. Rebooting the Mac clears whatever was left.
 
 #### Restart the relay
 
@@ -227,14 +246,14 @@ section to tell assistants who may use your resources or ask them to act for you
 
 ## Manage access and history
 
-- **Sign out one assistant** from **/start → Sign-ins**. Use `/disconnect` to sign out
-  everywhere. Running scenes have their own **Stop all scenes** control.
-- **Message history** covers what the bot receives and is kept for **30 days** by default.
-  The deployment owner can set `RETENTION_DAYS` for their Worker. When deploying with Wrangler,
-  pass it again to keep a custom value, for example `bunx wrangler deploy --var RETENTION_DAYS:60`.
-  Update the Codex relay with the installer after changing retention so local sandbox sessions
-  use the same period. Saved scenes and memory have their own controls.
-- **Choose what you share.** The deployment owner can read stored message text and attachment
-  information. Use your own deployment for chats you want to keep under your control.
+- Sign one assistant out in **/start → Sign-ins**, or all of them with `/disconnect`. Running
+  scenes stop separately, with **Stop all scenes**.
+- The bot keeps what it receives for 30 days. Whoever deploys it can change that with
+  `RETENTION_DAYS`; a Wrangler deploy needs the value again each time, for example
+  `bunx wrangler deploy --var RETENTION_DAYS:60`. Run the Codex relay's installer again afterwards,
+  so it keeps sandbox sessions for as long. Saved scenes and memory are not part of it: they have
+  their own controls.
+- Whoever runs the deployment can read the messages and attachment details it stores. For chats
+  you want to keep to yourself, deploy your own.
 
 [Technical reference](docs/reference.md) · [MIT License](LICENSE)

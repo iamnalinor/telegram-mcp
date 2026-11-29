@@ -339,12 +339,15 @@ default) sandboxes whatever a third party stands behind — their message, their
 session their words went into — **All** sandboxes everything, **None** nothing. Without the sandbox
 Codex has full access, from the working directory you set (your home by default).
 
-A sandboxed run puts the whole `codex` process and its children inside Linux
-[bubblewrap](https://github.com/containers/bubblewrap). The session keeps its own workspace
-and Codex state under `~/.tg-relay/sandbox/<session>`. The run gets a fresh `/tmp`, an empty home
-mount, a separate PID namespace, and read-only access to the runtime and selected system paths.
-The macOS relay accepts jobs whose policy permits running directly on the host. Jobs that
-require sandboxing are refused.
+A sandboxed run puts the whole `codex` process and its children in a box of its session's own,
+`~/.tg-relay/sandbox/<session>`, with its workspace and Codex state. On Linux that is
+[bubblewrap](https://github.com/containers/bubblewrap): a fresh `/tmp`, an empty home mount, its
+own PID namespace, and the runtime and some system paths read-only. On macOS it is a Seatbelt
+profile: `HOME` is the box, file contents outside it and the allowed system paths cannot be read
+and nothing outside it can be written, but file names and sizes everywhere stay visible. The Mac
+supervisor stops the job's process session when the run ends; a descendant that starts a session
+of its own escapes that and outlives the job, still inside Seatbelt (see the warning in the
+[README](../README.md#the-codex-sandbox)).
 
 Codex can reach the model and the bot over the network. Its MCP token goes in through a file
 descriptor. `auth.json` is copied into the box for each run and removed after it. Refreshed

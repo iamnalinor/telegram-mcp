@@ -294,7 +294,7 @@ const en = {
       ? "⚠️ I can no longer read the saved settings: the bot's token changed. Choose them again."
       : `Model: ${p.model ? `<code>${escapeHtml(p.model)}</code>` : "Codex's default"}. Working directory: ` +
         `${p.workdir ? `<code>${escapeHtml(p.workdir)}</code>` : "the relay's home"}.\n\n` +
-        "Sandboxed runs require Linux with bubblewrap. A sandboxed run sees its own directory, the system's " +
+        "Sandbox — bubblewrap on Linux, Seatbelt on macOS (on a Mac a process the run detaches can outlive it, still sandboxed). A sandboxed run sees its own directory, the system's " +
         "programs and your Codex login (it runs on it, so it can read it too), and keeps the network; it does not see your " +
         "files, keys or the relay's token, and its conversations are kept apart from yours. Codex's own read-only sandbox " +
         "applies inside it too, where the machine allows. Outside it Codex can do whatever the relay's user can:\n" +
@@ -889,7 +889,7 @@ const ru: Texts = {
       ? "⚠️ Я больше не могу прочитать сохранённые настройки: сменился токен бота. Выбери их заново."
       : `Модель: ${p.model ? `<code>${escapeHtml(p.model)}</code>` : "по умолчанию Codex"}. Рабочая папка: ` +
         `${p.workdir ? `<code>${escapeHtml(p.workdir)}</code>` : "домашняя папка relay"}.\n\n` +
-        "Для запуска в песочнице нужен Linux с bubblewrap. Запуск видит свою папку, системные программы " +
+        "Песочница — bubblewrap на Linux, Seatbelt на macOS (на Mac процесс, который запуск отцепил, может его пережить, оставаясь в песочнице). Запуск видит свою папку, системные программы " +
         "и твой вход в Codex (он на нём работает, так что может его и прочитать) и остаётся с сетью; твоих файлов, ключей " +
         "и токена relay он не видит, а его переписки хранятся отдельно от твоих. Внутри, где машина позволяет, действует " +
         "ещё и собственная песочница Codex (только чтение). Вне её Codex может всё, что может пользователь relay:\n" +
