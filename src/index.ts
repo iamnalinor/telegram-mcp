@@ -182,7 +182,7 @@ export default {
         request,
         pathname,
         core.store,
-        publicOrigin(request),
+        { origin: publicOrigin(request), retentionDays: core.config.retentionDays },
         () => botContext(core, publicOrigin(request)),
         fallBack,
       );

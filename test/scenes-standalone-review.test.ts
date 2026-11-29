@@ -232,18 +232,22 @@ describe("nobody to wake, or nobody reachable now", () => {
     expect(h.fires).toHaveLength(0);
   });
 
-  it("an unwoken wake runs even with the scene's limits used up", async () => {
+  it("an unwoken wake runs even with the chat's limit for others used up", async () => {
     await setUp(true);
+    h.db.raw
+      .query(
+        "INSERT INTO claude_chats (chat_id, user_id, others, others_limit, since) VALUES (?, ?, 1, 1, 1) ON CONFLICT (chat_id) DO UPDATE SET others = 1, others_limit = 1",
+      )
+      .run(TEAM.id, ALICE.id);
     const at = await create();
-    h.db.raw.exec(`UPDATE scenes SET wake_limit = 1 WHERE id = ${at.id}`);
-    expect((await press(ALICE, at, "hint")).text).toBeUndefined();
+    expect((await press(BOB, at, "hint")).text).toBeUndefined();
     expect(h.fires).toHaveLength(1);
-    expect((await press(ALICE, at, "hint")).text).toContain("The assistant is resting");
+    expect((await press(BOB, at, "hint")).text).toContain("The assistant is resting");
     expect(state(at.id)).toMatchObject({ asked: 1 });
     // Nothing set up any more: nothing to protect, the rule runs.
     h.db.raw.exec("DELETE FROM routines");
     for (let i = 0; i < 2; i++) {
-      expect((await press(ALICE, at, "hint")).text).toBe(
+      expect((await press(BOB, at, "hint")).text).toBe(
         "No assistant is connected, so nobody was woken.",
       );
     }

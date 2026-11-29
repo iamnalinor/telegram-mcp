@@ -26,7 +26,7 @@
 import { nowSeconds } from "../crypto";
 import { isAllowed } from "../env";
 import { guestEnvelope } from "../agents/envelopes";
-import { activeProvider, startsPerHour } from "../agents/route";
+import { activeProvider } from "../agents/route";
 import { providerOf, type Delivery } from "../agents/types";
 import { redactSecrets } from "../secrets";
 import {
@@ -193,19 +193,12 @@ export async function onGuestMessage(ctx: BotContext, message: Message): Promise
     excerpt: excerptOf(stored.text, ctx.bot),
     album: null,
   };
-  const active = await activeProvider(ctx, holder);
-  const claimed = await ctx.store.beginFire(entry, {
-    user: startsPerHour(active),
-    others: claim.others_limit,
-  });
+  const claimed = await ctx.store.beginFire(entry, claim.others_limit);
   if (claimed === "again") return;
   if (claimed === "limit") {
     if (await ctx.store.noteLimited(entry)) {
       const ot = texts(owner?.language);
-      await tellHolder(
-        `${ot.inChat(title ?? "")} ` +
-          (byOther ? ot.othersLimited(claim.others_limit) : ot.tooManyStarts),
-      );
+      await tellHolder(`${ot.inChat(title ?? "")} ${ot.othersLimited(claim.others_limit)}`);
     }
     return;
   }
@@ -237,6 +230,7 @@ export async function onGuestMessage(ctx: BotContext, message: Message): Promise
   // answers with now made it; a reply to the bot's message there, to the
   // chat's latest session however old, whoever made it.
   const now = nowSeconds();
+  const active = await activeProvider(ctx, holder);
   const latest = await ctx.store.latestSession(
     holder,
     [key],

@@ -26,7 +26,7 @@
 
 import type { BotContext } from "../bot/context";
 import { sceneEnvelope } from "../agents/envelopes";
-import { activeProvider, reachable, route, startsPerHour } from "../agents/route";
+import { reachable, route } from "../agents/route";
 import type { Delivery } from "../agents/types";
 import { excerptOf, holderVoice } from "../bot/triggers";
 import { nowSeconds } from "../crypto";
@@ -103,21 +103,20 @@ export async function gateWake(
     chatId: scene.chat_id,
     messageId: fireId,
     userId: scene.owner,
-    // A session's act is no member's: it counts against the user's starts, not the chat's others'.
+    // A session's act is no member's, but one acting for others counts against their limit, where
+    // they may come in (the private chat never): what others set off spends it, the user's never.
     byOther: byOther && !source,
+    charged: source ? byOther && othersAllowed && scene.chat_id !== scene.owner : byOther,
     fromName: actor.name,
     excerpt: excerptOf(scene.title, ctx.bot),
     album: null,
     sceneId: scene.id,
   };
-  // The scene's limit is counted in the same statement that claims the start: wakes at once cannot all pass.
-  const claimed = await ctx.store.beginFire(entry, {
-    user: startsPerHour(await activeProvider(ctx, scene.owner)),
-    others: claim?.others_limit ?? 0,
-    scene: scene.wake_limit,
-  });
+  // Counted in the same statement that claims the start: wakes at once cannot all pass.
+  const claimed = await ctx.store.beginFire(entry, claim?.others_limit ?? 0);
   if (claimed !== "claimed") {
-    const minutes = await restingMinutes(ctx, scene, byOther, now);
+    const oldest = await ctx.store.oldestOthersStart(scene.owner, scene.chat_id, now - HOUR);
+    const minutes = minutesLeft(oldest, now);
     // As with tags: the holder hears once an hour that wakes are held back.
     if (await ctx.store.noteLimited(entry)) {
       const chat = await chatOf(ctx, scene.chat_id);
@@ -132,24 +131,6 @@ export async function gateWake(
     return { ok: false, answer: "resting", minutes };
   }
   return { ok: true, fireId, byOther, ...(source ? { source } : {}) };
-}
-
-/** Which limit held the wake back, and when it lets one through again. */
-async function restingMinutes(
-  ctx: WakeContext,
-  scene: SceneRow,
-  byOther: boolean,
-  now: number,
-): Promise<number> {
-  const since = now - HOUR;
-  const own = await ctx.store.sceneWakes(scene.owner, scene.id, since);
-  if (own.n >= scene.wake_limit) return minutesLeft(own.oldest, now);
-  if (byOther) {
-    const claim = await ctx.store.getClaudeChat(scene.chat_id);
-    const oldest = await ctx.store.oldestOthersStart(scene.owner, scene.chat_id, since);
-    if (claim && oldest !== null) return minutesLeft(oldest, now);
-  }
-  return minutesLeft(await ctx.store.oldestStart(scene.owner, since), now);
 }
 
 /** A gate passed, but the rule did not wake after all: the claimed start is let go. */

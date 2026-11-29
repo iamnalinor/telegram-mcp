@@ -14,7 +14,7 @@
  *   - Small, rarely written tables (grants, presses) get the indexes they need.
  */
 
-const SCHEMA_VERSION = 25;
+const SCHEMA_VERSION = 27;
 
 const MESSAGES_COLUMNS = `
     account_id INTEGER NOT NULL DEFAULT 0,
@@ -78,7 +78,8 @@ const SCHEMA: string[] = [
     -- When the user first signed an assistant in. Only such users may link groups.
     connected_at INTEGER,
     -- Whose sessions new starts go to (src/agents/route.ts); null: none chosen, nothing starts.
-    active_provider TEXT
+    active_provider TEXT,
+    openai_transcription INTEGER NOT NULL DEFAULT 1
   )`,
 
   `CREATE TABLE IF NOT EXISTS chats (
@@ -270,6 +271,8 @@ const SCHEMA: string[] = [
   // Each start, by the message that caused it: Telegram retries webhooks, and
   // a start is a billed session. Also counts other members' starts per hour,
   // and makes the chat's log of starts: who, when, the first words.
+  // `charged`: it counts against the chat's others' limit — a member's start,
+  // or what a session set off itself (a scene wake, a task).
   `CREATE TABLE IF NOT EXISTS fires (
     chat_id INTEGER NOT NULL,
     message_id INTEGER NOT NULL,
@@ -282,6 +285,7 @@ const SCHEMA: string[] = [
     excerpt TEXT,
     album TEXT,
     scene_id INTEGER,
+    charged INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (chat_id, message_id)
   ) WITHOUT ROWID`,
   `CREATE INDEX IF NOT EXISTS fires_by_user ON fires (user_id, at)`,
@@ -399,6 +403,7 @@ const SCHEMA: string[] = [
     status TEXT NOT NULL DEFAULT 'active',
     view TEXT NOT NULL DEFAULT 'main',
     messages TEXT NOT NULL DEFAULT '[]',
+    -- No longer read: only members' wakes are limited, by the chat's others_limit.
     wake_limit INTEGER NOT NULL DEFAULT 10,
     quiet_until INTEGER NOT NULL DEFAULT 0,
     dirty INTEGER NOT NULL DEFAULT 0,
@@ -606,6 +611,18 @@ const UPGRADES: { target: number; alter?: string[]; rebuild?: string[] }[] = [
       "ALTER TABLE guest_calls ADD COLUMN media TEXT",
       "ALTER TABLE guest_calls ADD COLUMN scene_id INTEGER",
       "ALTER TABLE scenes ADD COLUMN inline_id TEXT",
+    ],
+  },
+  {
+    target: 26,
+    alter: ["ALTER TABLE users ADD COLUMN openai_transcription INTEGER NOT NULL DEFAULT 1"],
+  },
+  {
+    target: 27,
+    alter: [
+      "ALTER TABLE fires ADD COLUMN charged INTEGER NOT NULL DEFAULT 0",
+      // Safe to run again: it only adds members' starts to the count.
+      "UPDATE fires SET charged = 1 WHERE by_other = 1 AND charged = 0",
     ],
   },
 ];

@@ -5,7 +5,7 @@
  */
 
 import { GAMES_NOTE } from "../prompts";
-import { checkers, ticTacToe } from "./games";
+import { checkers, chess, ticTacToe } from "./games";
 
 const REFERENCE = `Scenes: a message the bot runs by itself. Its state lives in the bot; its rules say what each press, vote or reply does; you are woken only where a rule calls wake(). It needs no session to run; the user can also start your saved scenes from the bot's menu, with no assistant connected: where you can, let a scene do its job without its wakes.
 ${GAMES_NOTE}
@@ -14,7 +14,6 @@ Definition (JSON)
 - title, brief (your own note: what it is and what to do when it wakes you), state (an object), let (computed names: {name: "expression"}).
 - view {text, format?: "markdown" | "rich", buttons?} — or views {main: …, other: …} (up to 8); the first message shows main.
 - rules: [{on, when?, who?, do?, say?}], tried top to bottom; the first whose on and when hold is the one. Without do it refuses with say. who: "anyone" (default), "owner", or an expression.
-- wake_limit: wakes an hour, at most 10 (the default); you may only lower it.
 
 Events (on)
 - press:<name> — a button; user, arg. vote — a vote in the scene's poll; user, event.options. poll — new totals; event.total, event.counts. reply — a text reply to a scene message; user, event.text (≤256 chars). reaction — user, event.emoji. act:<name> — you, through update_scene; arg. dice — the value of a die thrown by dice(); event.value, event.emoji.
@@ -31,8 +30,9 @@ Language (not JavaScript)
 - Values as in JSON. Names: state fields, lets, user ({id, name}), arg, event, now, owner, and it, i, key inside each.
 - Operators: + - * / %, == != (deep), < <= > >=, && || !, ??, a ? b : c, a[i], a.b, x in list (a map's key, or a piece of a text). Missing things are null; 1/0 is null; null + 1 is 1. False are null, false, 0, '', [] and {}. Map keys are strings: players[user.id] works. Assigning copies a list or map.
 - Templates: text, say and button labels take {expression}; {{ and }} are literal braces. Values are shown as text, never as markup. "{{" is always a literal brace, so an interpolation that starts with a map literal needs a space: { {a: 1}.a }. Action arguments are expressions, not templates: toast('Hi ' + user.name).
-- Functions: len keys values has count(list, v[, field]) sum min max slice without(list|map, v) tally(map) leader(map) top(map, n) | full(cells) line(cells, width, k) drop(cells, width, col) draughts(board, side, from?) replace(list, old, new) | random(n) pick shuffle deal(roles, ids, rest) | str join(list, sep) each(coll, 'template') bar(n, max) ago(t).
+- Functions: len keys values has count(list, v[, field]) sum min max slice without(list|map, v) tally(map) leader(map) top(map, n) | full(cells) line(cells, width, k) drop(cells, width, col) draughts(board, side, from?) chess(board, side, castle?, ep?) checked(board, side) replace(list, old, new) | random(n) pick shuffle deal(roles, ids, rest) | str join(list, sep) each(coll, 'template') bar(n, max) ago(t).
 - draughts(board, side, from?): Russian draughts' legal steps for side 'w' (moves up) or 'b' on a 64-cell board ('' empty, w/b men, W/B kings, anything else blocks: a piece already captured this move, a light square) as {from: {to: captured square or null}}; only captures when there are any; with from, only that piece's captures (a chain goes on). The checkers preset plays it.
+- chess(board, side, castle?, ep?): chess's legal moves for side 'w' (upper case, at the bottom) or 'b' on a 64-cell board from a8 ('' empty, KQRBNP / kqrbnp) as {from: {to: kind}}, kind null, 'ep' (en passant), 'castle' (the king's move; move the rook yourself) or 'promo' (a pawn reaching the last row); castle lists the rights left ('K', 'Q', 'k', 'q', or a text like 'KQkq'), ep is the square a pawn just passed over. checked(board, side): whether that side's king is attacked. The chess preset plays them.
 - do: statements — "path = expr", "+=" (adds, or appends to a list), "-=" (subtracts, or removes from a list), an action, or {"if": expr, "do": [...], "else": [...]} (3 deep).
 
 Actions
@@ -40,7 +40,7 @@ Actions
 - post(text) or post('view'): a new message in the chat (5 a minute; a view becomes another live message, 3 at most). show('view'): the main message switches view.
 - poll(question, options, {anonymous?, multiple?}), close_poll(): one open poll per scene; its votes come as vote events.
 - dice(emoji): a die (🎲 🎯 🏀 ⚽ 🎳 🎰); its value comes back as a dice event. tag(user, text): a member tag (≤16 chars, the bot needs the right) — only the event's user.
-- log(name): an event you can read with get_scene or wait_for_scene. wake(name): wakes your session; checked first — only the user, or others where the chat allows them, within limits. With nobody to wake (no session that anything reaches, and no assistant set up to start one) the rule still runs and wake() only logs; set up but unreachable now, the event is refused, to try again. finish(): ends the scene and removes the buttons.
+- log(name): an event you can read with get_scene or wait_for_scene. wake(name): wakes your session; checked first — only the user, or others where the chat allows them, within its hourly limit for others. With nobody to wake (no session that anything reaches, and no assistant set up to start one) the rule still runs and wake() only logs; set up but unreachable now, the event is refused, to try again. finish(): ends the scene and removes the buttons.
 
 Limits: definition 16 KB, state 8 KB, 40 rules, 8 views, 100 buttons shown a view, 8 shown a row (a row may define more and let show pick), 2000 steps an event, 20 active scenes a chat. An event that breaks a limit or a rule changes nothing.
 
@@ -380,6 +380,7 @@ export const PRESETS: Record<string, object> = {
   panel: PANEL,
   tictactoe: ticTacToe("en"),
   checkers: checkers("en"),
+  chess: chess("en"),
   quiz: QUIZ,
   mafia: MAFIA,
 };

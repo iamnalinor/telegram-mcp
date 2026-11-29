@@ -81,12 +81,12 @@ const RUNS: Record<RunnerKind, readonly Runner[]> = {
   codex: ["codex-start", "codex-resume"],
 };
 
-/** Said along with the runners by a relay where bubblewrap works: it can run Codex sandboxed. */
+/** Said along with the runners by a relay whose sandbox probe passed. */
 const SANDBOX = "codex-sandbox";
 
 /** Why a sandboxed run fails on a relay that cannot sandbox. */
 const UNBOXED =
-  "this machine cannot sandbox Codex: bubblewrap does not work there (run the installer again to see why)";
+  "this machine cannot sandbox Codex. Check the relay startup logs: journalctl -u tg-relay on Linux, ~/.tg-relay/relay.log on macOS.";
 
 /** Whether the relay can run Codex in its sandbox; without it, no sandboxed run starts there. */
 export function relaySandboxes(row: RelayRow | null): boolean {
@@ -154,12 +154,12 @@ export async function handleRelay(
   request: Request,
   pathname: string,
   store: Store,
-  origin: string,
+  config: { origin: string; retentionDays: number },
   botFor: () => Promise<BotContext>,
   fallBack: FallBack,
 ): Promise<Response | null> {
   if (pathname === "/relay/install.sh" && request.method === "GET") {
-    return new Response(installScript(origin), {
+    return new Response(installScript(config.origin, config.retentionDays), {
       headers: { "content-type": "text/x-shellscript; charset=utf-8" },
     });
   }

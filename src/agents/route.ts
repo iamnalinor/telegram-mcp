@@ -34,17 +34,6 @@ export async function activeProvider(
   return chosen && Object.hasOwn(PROVIDERS, chosen) ? PROVIDERS[chosen as ProviderKind] : null;
 }
 
-/**
- * The holder's starts per hour: their provider's. With none chosen nothing
- * starts, and messages into sessions they have count against the lowest.
- */
-export function startsPerHour(active: Provider | null): number {
-  return (
-    active?.limits.startsPerHour ??
-    Math.min(...Object.values(PROVIDERS).map((provider) => provider.limits.startsPerHour))
-  );
-}
-
 export interface Intent {
   holder: number;
   /** The session it belongs to and how it is passed on there, if one is known. */

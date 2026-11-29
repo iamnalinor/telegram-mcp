@@ -125,8 +125,10 @@ export interface FireEntry {
   excerpt: string;
   /** An album starts once, whichever of its items comes first. */
   album: string | null;
-  /** A scene's wake: its id, counted against the scene's own hourly limit. */
+  /** A scene's wake: its id. */
   sceneId?: number;
+  /** Whether it counts against the chat's others' limit: by default, when a member set it off. */
+  charged?: boolean;
 }
 
 export interface RelayRow {
@@ -160,7 +162,7 @@ export interface RelayJob {
   chat_id: number | null;
   message_id: number | null;
   thread_id: number | null;
-  status: "queued" | "taken" | "done" | "failed";
+  status: "queued" | "taken" | "posting" | "done" | "failed";
   error: string | null;
   /**
    * reply: a Telegram reply to the session's message; day: a message for the
@@ -330,6 +332,7 @@ export interface UserRow {
   connected_at: number | null;
   /** Whose sessions new starts go to; null: none chosen, and nothing starts. */
   active_provider: string | null;
+  openai_transcription: number;
 }
 
 export interface ChatRow {
@@ -460,7 +463,6 @@ export interface SceneRow {
   view: string;
   /** JSON of `SceneMessage[]`: the live messages, the main one first. */
   messages: string;
-  wake_limit: number;
   /** Milliseconds: Telegram asked the bot to wait; no edits until then. */
   quiet_until: number;
   /** 1 when an edit is owed: it was held back to keep to one a second. */
@@ -692,7 +694,6 @@ type NewScene = {
   brief: string | null;
   def: string;
   state: string;
-  wake_limit: number;
   template_id?: number | null;
   template_version?: number | null;
   inline_id?: string | null;
@@ -1956,6 +1957,13 @@ export class Store {
       .run();
   }
 
+  async setOpenAITranscription(userId: number, enabled: boolean): Promise<void> {
+    await this.db
+      .prepare("UPDATE users SET openai_transcription = ? WHERE user_id = ?")
+      .bind(enabled ? 1 : 0, userId)
+      .run();
+  }
+
   /** Whether any assistant is set up to start for the user: a routine or another provider. */
   async hasAssistant(userId: number): Promise<boolean> {
     const row = await this.db
@@ -1970,25 +1978,18 @@ export class Store {
 
   /**
    * A session about to be started, before the provider knows it
-   * (`external_id` null). With `cap`, only while fewer than `cap` sessions of
-   * its kind were started in the last hour: the count and the insert are one
-   * statement, so two starts at once cannot both slip under it. The same id
-   * again (a start retried) takes the row over. False when the cap is reached.
+   * (`external_id` null). The same id again (a start retried) takes the row over.
    */
   async reserveAgentSession(
     session: Omit<AgentSession, "created_at" | "told" | "external_id" | "sandboxed"> & {
       sandboxed?: boolean;
     },
-    cap: number | null = null,
-  ): Promise<boolean> {
-    const now = nowSeconds();
-    const result = await this.db
+  ): Promise<void> {
+    await this.db
       .prepare(
         `INSERT INTO agent_sessions
            (id, user_id, provider, kind, token_exp, signin, token_version, origin, created_at, sandboxed)
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11
-         WHERE ?10 IS NULL OR (SELECT COUNT(*) FROM agent_sessions
-                                WHERE user_id = ?2 AND kind = ?4 AND created_at >= ?9 - 3600) < ?10
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET token_exp = excluded.token_exp,
            signin = excluded.signin, token_version = excluded.token_version
          WHERE agent_sessions.user_id = excluded.user_id`,
@@ -2002,12 +2003,10 @@ export class Store {
         session.signin,
         session.token_version,
         session.origin,
-        now,
-        cap,
+        nowSeconds(),
         session.sandboxed === undefined ? null : Number(session.sandboxed),
       )
       .run();
-    return (result.meta.changes ?? 0) > 0;
   }
 
   /** The provider took the start: its own id for the session. */
@@ -2197,29 +2196,23 @@ export class Store {
   // --- starts --------------------------------------------------------------
 
   /**
-   * Claim the start for this message, within the hourly limits, in one
-   * statement: Telegram delivers updates in parallel, and a burst of tags
-   * checked first and written after would all pass. Failed starts do not
-   * count against the limits.
+   * Claim the start for this message in one statement: Telegram delivers
+   * updates in parallel, and a burst of tags checked first and written after
+   * would all pass. Only others are limited: `others` an hour in the chat,
+   * starts, messages into sessions and scene wakes together. The holder never
+   * is. Failed starts do not count.
    */
-  async beginFire(
-    fire: FireEntry,
-    limits: { user: number; others: number; scene?: number },
-  ): Promise<"claimed" | "again" | "limit"> {
+  async beginFire(fire: FireEntry, others: number): Promise<"claimed" | "again" | "limit"> {
     const now = nowSeconds();
     const result = await this.db
       .prepare(
         `INSERT INTO fires (chat_id, message_id, user_id, by_other, status, at, from_name, excerpt, album,
-           scene_id)
-         SELECT ?1, ?2, ?3, ?4, 'pending', ?5, ?9, ?10, ?11, ?12
-         WHERE (SELECT COUNT(*) FROM fires WHERE user_id = ?3 AND at >= ?6
-                AND (status IN ('pending', 'started') OR (status = 'relayed' AND by_other = 1))) < ?7
-           AND (?4 = 0 OR (SELECT COUNT(*) FROM fires
-                WHERE user_id = ?3 AND at >= ?6 AND chat_id = ?1 AND by_other = 1
-                  AND status IN ('pending', 'started', 'relayed')) < ?8)
-           AND (?11 IS NULL OR NOT EXISTS (SELECT 1 FROM fires WHERE chat_id = ?1 AND album = ?11))
-           AND (?12 IS NULL OR (SELECT COUNT(*) FROM fires WHERE user_id = ?3 AND scene_id = ?12
-                AND at >= ?6 AND status IN ('pending', 'started', 'relayed')) < ?13)
+           scene_id, charged)
+         SELECT ?1, ?2, ?3, ?4, 'pending', ?5, ?8, ?9, ?10, ?11, ?12
+         WHERE (?12 = 0 OR (SELECT COUNT(*) FROM fires
+                WHERE user_id = ?3 AND at >= ?6 AND chat_id = ?1 AND charged = 1
+                  AND status IN ('pending', 'started', 'relayed')) < ?7)
+           AND (?10 IS NULL OR NOT EXISTS (SELECT 1 FROM fires WHERE chat_id = ?1 AND album = ?10))
          ON CONFLICT (chat_id, message_id) DO NOTHING`,
       )
       .bind(
@@ -2229,13 +2222,12 @@ export class Store {
         fire.byOther ? 1 : 0,
         now,
         now - 3600,
-        limits.user,
-        limits.others,
+        others,
         fire.fromName,
         fire.excerpt,
         fire.album,
         fire.sceneId ?? null,
-        limits.scene ?? 0,
+        (fire.charged ?? fire.byOther) ? 1 : 0,
       )
       .run();
     if ((result.meta.changes ?? 0) > 0) return "claimed";
@@ -2246,24 +2238,26 @@ export class Store {
     return seen ? "again" : "limit";
   }
 
+  /**
+   * A charge with no start of its own (a task a session started) stays on the
+   * chat's count for the hour, and leads to no session: replies, the chat's
+   * session of the day and the session's own start never find it.
+   */
+  async settleCharge(chatId: number, messageId: number): Promise<void> {
+    await this.db
+      .prepare(
+        "UPDATE fires SET status = 'relayed', session_id = NULL WHERE chat_id = ? AND message_id = ? AND status = 'pending'",
+      )
+      .bind(chatId, messageId)
+      .run();
+  }
+
   /** A start claimed for nothing (a waking rule that did not wake after all): as if never claimed. */
   async dropFire(chatId: number, messageId: number): Promise<void> {
     await this.db
       .prepare("DELETE FROM fires WHERE chat_id = ? AND message_id = ? AND status = 'pending'")
       .bind(chatId, messageId)
       .run();
-  }
-
-  /** When the oldest start that counts against the user's hourly limit was made. */
-  async oldestStart(userId: number, since: number): Promise<number | null> {
-    const row = await this.db
-      .prepare(
-        `SELECT MIN(at) AS at FROM fires WHERE user_id = ? AND at >= ?
-         AND status IN ('pending', 'started', 'relayed')`,
-      )
-      .bind(userId, since)
-      .first<{ at: number | null }>();
-    return row?.at ?? null;
   }
 
   async endFire(
@@ -2497,8 +2491,8 @@ export class Store {
       | "kind"
     > &
       Partial<Pick<RelayJob, "runner" | "params">>,
-    /** `done`: passed on already, by a provider that needs no relay (src/agents/openai.ts). */
-    status: "queued" | "done" = "queued",
+    /** `posting`: OpenAI sees the provenance before the direct delivery can start a turn. */
+    status: "queued" | "posting" = "queued",
   ): Promise<void> {
     await this.db
       .prepare(
@@ -2523,6 +2517,27 @@ export class Store {
         job.runner ?? "claude-continue",
         job.params ?? null,
       )
+      .run();
+  }
+
+  /** Keep provenance for an uncertain delivery since the agent might have seen it. */
+  async settleOpenAIDelivery(
+    userId: number,
+    id: string,
+    status: "done" | "failed" | "rejected",
+  ): Promise<void> {
+    if (status === "rejected") {
+      await this.db
+        .prepare("DELETE FROM relay_jobs WHERE user_id = ? AND id = ? AND status = 'posting'")
+        .bind(userId, id)
+        .run();
+      return;
+    }
+    await this.db
+      .prepare(
+        "UPDATE relay_jobs SET status = ? WHERE user_id = ? AND id = ? AND status = 'posting'",
+      )
+      .bind(status, userId, id)
       .run();
   }
 
@@ -2708,6 +2723,70 @@ export class Store {
       .bind(redactSecrets(answer), nowSeconds(), id, userId)
       .run();
     return (result.meta.changes ?? 0) > 0;
+  }
+
+  /** The start's message names its session before the provider can act on it. */
+  async bindFire(chatId: number, messageId: number, sessionId: string): Promise<void> {
+    await this.db
+      .prepare(
+        "UPDATE fires SET session_id = ? WHERE chat_id = ? AND message_id = ? AND status = 'pending'",
+      )
+      .bind(sessionId, chatId, messageId)
+      .run();
+  }
+
+  /**
+   * Whether a message came to the session as its input, or with one: an input
+   * replies to it or shares its album, or it came within `burst` seconds after
+   * the start in the start's chat (a comment, then the forwards it is about).
+   * The user's own answer to a message of the session counts too: one that
+   * replies to it, or one sent in the private chat while it waited (ask_user).
+   */
+  async reachedSession(
+    userId: number,
+    sessionId: string,
+    message: StoredMessage,
+    burst: number,
+  ): Promise<boolean> {
+    const row = await this.db
+      .prepare(
+        // From the message itself: the few that carry it (itself, a reply to it, its album),
+        // each looked up where it would have reached the session, never the chat as a whole.
+        `SELECT 1 FROM messages m
+         WHERE m.account_id = ?3 AND m.chat_id = ?4
+           AND (m.message_id = ?5 OR m.reply_to_id = ?5 OR (m.album IS NOT NULL AND m.album = ?6))
+           AND (
+             EXISTS (SELECT 1 FROM fires f WHERE f.chat_id = m.chat_id AND f.message_id = m.message_id
+               AND f.user_id = ?1 AND f.session_id = ?2)
+             OR EXISTS (SELECT 1 FROM fires joined JOIN fires start ON start.chat_id = joined.chat_id
+                 AND start.message_id < joined.message_id AND joined.at <= start.at + ?7
+                 AND start.user_id = ?1 AND start.session_id = ?2
+                 AND start.status IN ('pending', 'started', 'relayed')
+               WHERE joined.chat_id = m.chat_id AND joined.message_id = m.message_id
+                 AND joined.status = 'joined')
+             -- A scene's wake files its scene and event there, not a chat and message.
+             OR EXISTS (SELECT 1 FROM relay_jobs r WHERE r.user_id = ?1 AND r.target_session = ?2
+               AND r.chat_id = m.chat_id AND r.message_id = m.message_id AND r.kind != 'scene')
+             OR (m.outgoing = 0 AND m.from_id = ?1 AND m.sent_by IS NULL AND m.as_chat = 0
+               AND m.forwarded_from IS NULL AND m.via_bot IS NULL
+               AND EXISTS (SELECT 1 FROM messages asked WHERE asked.account_id = m.account_id
+                 AND asked.chat_id = m.chat_id AND asked.outgoing = 1 AND asked.session_id = ?2
+                 AND (asked.message_id = m.reply_to_id
+                   OR (m.chat_id = ?1 AND m.date BETWEEN asked.date AND asked.awaited_until))))
+           )
+         LIMIT 1`,
+      )
+      .bind(
+        userId,
+        sessionId,
+        message.account_id,
+        message.chat_id,
+        message.message_id,
+        message.album ?? null,
+        burst,
+      )
+      .first();
+    return row !== null;
   }
 
   /** Whether the user's routine started this session, and for whom. Null: not by a tag. */
@@ -3134,8 +3213,8 @@ export class Store {
     const created = await this.db
       .prepare(
         `INSERT INTO scenes (chat_id, thread_id, owner, owner_name, session_id, agent, title, brief,
-           def, state, wake_limit, template_id, template_version, inline_id, messages, created, updated)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+           def, state, template_id, template_version, inline_id, messages, created, updated)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          ${claim ? GUARD : ""} RETURNING id`,
       )
       .bind(
@@ -3149,7 +3228,6 @@ export class Store {
         row.brief,
         row.def,
         row.state,
-        row.wake_limit,
         row.template_id ?? null,
         row.template_version ?? null,
         row.inline_id ?? null,
@@ -3401,27 +3479,11 @@ export class Store {
     return row?.n ?? 0;
   }
 
-  /** Wakes from this scene since `since` (its starts), and when the oldest of them was. */
-  async sceneWakes(
-    owner: number,
-    sceneId: number,
-    since: number,
-  ): Promise<{ n: number; oldest: number | null }> {
-    const row = await this.db
-      .prepare(
-        `SELECT COUNT(*) AS n, MIN(at) AS oldest FROM fires WHERE user_id = ? AND scene_id = ?
-         AND at >= ? AND status IN ('pending', 'started', 'relayed')`,
-      )
-      .bind(owner, sceneId, since)
-      .first<{ n: number; oldest: number | null }>();
-    return row ?? { n: 0, oldest: null };
-  }
-
   /** The oldest start that counts against the others' limit in a chat. */
   async oldestOthersStart(userId: number, chatId: number, since: number): Promise<number | null> {
     const row = await this.db
       .prepare(
-        `SELECT MIN(at) AS at FROM fires WHERE user_id = ? AND chat_id = ? AND by_other = 1
+        `SELECT MIN(at) AS at FROM fires WHERE user_id = ? AND chat_id = ? AND charged = 1
          AND at >= ? AND status IN ('pending', 'started', 'relayed')`,
       )
       .bind(userId, chatId, since)
@@ -3445,13 +3507,6 @@ export class Store {
     await this.db
       .prepare(`UPDATE scenes SET ${others ? "others_session_id" : "session_id"} = ? WHERE id = ?`)
       .bind(sessionId, id)
-      .run();
-  }
-
-  async setSceneWakeLimit(owner: number, id: number, limit: number): Promise<void> {
-    await this.db
-      .prepare("UPDATE scenes SET wake_limit = ? WHERE id = ? AND owner = ?")
-      .bind(limit, id, owner)
       .run();
   }
 

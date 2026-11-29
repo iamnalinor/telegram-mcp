@@ -375,6 +375,7 @@ async function openaiScreen(ctx: BotContext, user: User): Promise<Screen> {
   const set = typeof config !== "string";
   const since = set ? await ctx.store.agentConfigSince(user.id, "openai") : null;
   const here = (await ctx.store.getClaudeChat(user.id))?.user_id === user.id;
+  const transcribe = set && (await ctx.store.getUser(user.id))?.openai_transcription === 1;
   return {
     text: t.openaiScreen({
       state: set ? "set" : config,
@@ -390,6 +391,7 @@ async function openaiScreen(ctx: BotContext, user: User): Promise<Screen> {
           ? [
               [button(t.buttonChatModel(config.chatModel), "oam:chat")],
               [button(t.buttonTaskModel(config.taskModel), "oam:task")],
+              [button(t.buttonOpenAIAudio(transcribe), transcribe ? "oaudio:off" : "oaudio:on")],
               [button(t.buttonWebhook, "oawh")],
               [button(t.claudeHere(here), "oadm"), button(t.buttonTestRoutine, "oatest")],
               [button(t.buttonGuestChats, "gq")],
@@ -661,18 +663,14 @@ async function scenesScreen(ctx: BotContext, user: User, chatId: number): Promis
 
 async function sceneScreen(ctx: BotContext, user: User, scene: SceneRow): Promise<Screen> {
   const t = texts(user.language_code);
-  const wakes = await ctx.store.sceneWakes(scene.owner, scene.id, nowSeconds() - 3600);
   return {
     text: t.sceneScreen({
       title: scene.title,
       session: scene.session_id,
       events: await ctx.store.sceneEventCount(scene.id),
-      wakes: wakes.n,
-      limit: scene.wake_limit,
     }),
     reply_markup: {
       inline_keyboard: [
-        [button(t.buttonSceneWakes(scene.wake_limit), `sw:${scene.id}`)],
         [button(t.buttonStopScene, `ss:${scene.id}`)],
         [button(t.buttonBack, sceneBack(user, scene.chat_id))],
       ],
@@ -734,7 +732,11 @@ async function scenesHub(ctx: BotContext, user: User, page = 0): Promise<Screen>
         ...pager(user, at, last, (n) => `scn:${n}`),
         ...(total ? [[button(t.buttonStopAllScenes, "scx")]] : []),
         ...(saved ? [[button(t.buttonSavedScenes(saved), "sl:0")]] : []),
-        [button(t.gameButtons.ttt, "rg:ttt"), button(t.gameButtons.chk, "rg:chk")],
+        [
+          button(t.gameButtons.ttt, "rg:ttt"),
+          button(t.gameButtons.chk, "rg:chk"),
+          button(t.gameButtons.chs, "rg:chs"),
+        ],
         [button(t.buttonBack, "main")],
       ],
     },
@@ -1115,6 +1117,13 @@ async function render(
     };
   }
   if (name === "oa") return openaiScreen(ctx, user);
+  if (name === "oaudio:on" || name === "oaudio:off") {
+    const config = await loadOpenAI(ctx.store, ctx.config.secretKey, user.id);
+    if (typeof config !== "string") {
+      await ctx.store.setOpenAITranscription(user.id, name === "oaudio:on");
+    }
+    return openaiScreen(ctx, user);
+  }
   if (name === "oawh") {
     let config = await loadOpenAI(ctx.store, ctx.config.secretKey, user.id);
     if (typeof config === "string") return openaiScreen(ctx, user);
@@ -1317,7 +1326,7 @@ async function render(
     const stopped = await stopAllScenes(ctx, user.id);
     return { ...(await scenesHub(ctx, user)), note: t.allScenesStopped(stopped) };
   }
-  const game = /^(rg|rgo):(ttt|chk)(?::(\d{1,15}))?$/.exec(name);
+  const game = /^(rg|rgo):(ttt|chk|chs)(?::(\d{1,15}))?$/.exec(name);
   if (game) {
     const key = game[2] as GameKey;
     if (game[1] === "rg" || game[3] === undefined) return gameScreen(ctx, user, key);
@@ -1385,22 +1394,7 @@ async function render(
         note: t.sceneStopped,
       };
     }
-    if (sceneMenu[1] === "sw") {
-      return limitPicker(
-        t,
-        scene.title,
-        scene.wake_limit,
-        `sv:${scene.id}`,
-        (n) => `swn:${scene.id}:${n}`,
-        `swk:${scene.id}`,
-      );
-    }
-    if (sceneMenu[1] === "swk") await askLimit(ctx, user, `s:${scene.id}`, scene.title);
-    const preset = sceneMenu[1] === "swn" ? limitOf(sceneMenu[3] ?? "") : null;
-    if (preset !== null && LIMIT_PRESETS.includes(preset)) {
-      await ctx.store.setSceneWakeLimit(user.id, scene.id, preset);
-      return sceneScreen(ctx, user, { ...scene, wake_limit: preset });
-    }
+    // The wake limit's buttons (sw, swn, swk) are gone; on an old message they open the scene.
     return sceneScreen(ctx, user, scene);
   }
 
@@ -1596,15 +1590,9 @@ async function limitTarget(
   target: string,
   limit: number,
 ): Promise<Screen | null> {
-  const match = /^([gqs]):(-?\d+)$/.exec(target);
+  const match = /^([gq]):(-?\d+)$/.exec(target);
   if (!match) return null;
   const key = Number(match[2]);
-  if (match[1] === "s") {
-    const scene = await ctx.store.getScene(key);
-    if (!scene || scene.owner !== user.id || scene.status !== "active") return null;
-    await ctx.store.setSceneWakeLimit(user.id, key, limit);
-    return sceneScreen(ctx, user, { ...scene, wake_limit: limit });
-  }
   const claim = await ctx.store.getClaudeChat(key);
   if (claim?.user_id !== user.id) return null;
   await ctx.store.setClaudeOthersLimit(user.id, key, limit);

@@ -14,7 +14,7 @@ export interface Env {
   ALLOWED_USER_IDS?: string;
   /** Comma-separated extra usernames of the bot (a secondary "…agent" or a collectible one), without @. */
   BOT_USERNAMES?: string;
-  /** Days to keep messages. Default 14. */
+  /** Days to keep messages. Default 30. */
   RETENTION_DAYS?: string;
   /** "1" in `.dev.vars` lets local webhook tests in from 127.0.0.1. Never set in production. */
   DEV_SKIP_IP_CHECK?: string;
@@ -48,7 +48,7 @@ export interface Config {
   secretKey: CryptoKey;
 }
 
-const DEFAULT_RETENTION_DAYS = 14;
+const DEFAULT_RETENTION_DAYS = 30;
 
 export function parseAllowed(raw: string | undefined): Set<number> | null {
   const ids = (raw ?? "")

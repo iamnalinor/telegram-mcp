@@ -246,7 +246,6 @@ describe("limits and mistakes", () => {
     expect(definitionError({ ...base, rules: [{ on: "nonsense", do: [] }] }).where).toBe(
       "rules[0].on",
     );
-    expect(definitionError({ ...base, wake_limit: 11 }).where).toBe("wake_limit");
   });
 
   it("a state that outgrows 8 KB refuses the event and keeps the old state", () => {

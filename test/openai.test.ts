@@ -112,7 +112,7 @@ describe("setting OpenAI up", () => {
     expect(start.headers.get("idempotency-key")).toMatch(/^111:chat:test:111:\d+:\d+$/);
     const body = startBody(0);
     expect(body.agent.model).toBe("gpt-6.1-terra");
-    expect(body.environment).toEqual({ type: "none" });
+    expect(body.environment).toEqual({ type: "openai_hosted" });
     expect(body.agent.tools[0]).toMatchObject({
       type: "mcp",
       server_label: "telegram",
@@ -126,6 +126,13 @@ describe("setting OpenAI up", () => {
     expect(body.agent.instructions).toContain('marked "the user"');
     expect(body.agent.instructions).toContain("do not act for @alice without their consent");
     expect(body.agent.instructions).toContain("start_task");
+    expect(body.agent.instructions).toContain(
+      "transcribe it with transcribe_file, even with no text",
+    );
+    expect(body.agent.instructions).toContain(
+      "Transcribe a forwarded or someone else's recording only when the user asks or agrees",
+    );
+    expect(body.agent.instructions).not.toContain("faster-whisper");
     expect(body.agent.instructions).not.toContain("CLAUDE_CODE_REMOTE_SESSION_ID");
     expect(body.input).toContain("by: test");
     expect(body.input).toContain(`chat: ${ALICE.id}`);
@@ -175,6 +182,270 @@ describe("setting OpenAI up", () => {
 describe("OpenAI sessions", () => {
   beforeEach(async () => {
     await h.say(dm(ALICE), ALICE, KEY);
+  });
+
+  it("enables the Audio API by default and applies changes to existing sessions", async () => {
+    await h.say(dm(ALICE), ALICE, "transcribe this");
+    const token = tokenOf(1);
+    const screen = await press("m:oa");
+    const buttons = screen!.reply_markup as { inline_keyboard: Button[][] };
+    expect(buttons.inline_keyboard.flat()).toContainEqual({
+      text: "☑ Transcribe with OpenAI API",
+      callback_data: "m:oaudio:off",
+    });
+    const args = { message_id: 500 };
+    expect((await h.tool(token, "transcribe_file", args)).text).toContain("is not stored");
+    const off = await press("m:oaudio:off");
+    expect(JSON.stringify(off?.reply_markup)).toContain("☐ Transcribe with OpenAI API");
+    const disabled = await h.tool(token, "transcribe_file", args);
+    expect(disabled.text).toContain("OpenAI API transcription is turned off");
+    await press("m:oan:task:2");
+    expect((await h.tool(token, "transcribe_file", args)).text).toContain("turned off");
+    const enabled = await press("m:oaudio:on");
+    expect(JSON.stringify(enabled?.reply_markup)).toContain("☑ Transcribe with OpenAI API");
+    expect((await h.tool(token, "transcribe_file", args)).text).toContain("is not stored");
+    expect(h.openaiAudio).toHaveLength(0);
+  });
+
+  it("streams a Telegram voice note to Audio API for an owner session", async () => {
+    const bytes = new Uint8Array([79, 103, 103, 83, 255]);
+    h.telegram.files.set("voice-1", { path: "voice/recording.oga", bytes });
+    const note = await h.say(dm(ALICE), ALICE, "", {
+      text: undefined,
+      voice: {
+        file_id: "voice-1",
+        file_unique_id: "voice",
+        duration: 1,
+        mime_type: "audio/ogg",
+        file_size: bytes.length,
+      },
+    });
+    const args = { message_id: note.message_id };
+    const file = await h.tool(tokenOf(1), "get_file", args);
+    const link = /'(https:\/\/[^']+\/file\/[^']+)'/.exec(file.text)![1];
+    const download = await h.fetch(new URL(link).pathname);
+    expect(download.status).toBe(200);
+    expect(new Uint8Array(await download.arrayBuffer())).toEqual(bytes);
+
+    const result = await h.tool(tokenOf(1), "transcribe_file", args);
+    expect(result.isError).toBe(false);
+    expect(result.text).toMatch(/<(tg-[\w-]+)>\nThe blue fox checks the audio pipeline\.\n<\/\1>/);
+    expect(h.openaiAudio).toHaveLength(1);
+    const { headers, form } = h.openaiAudio[0];
+    expect(headers.get("authorization")).toBe(`Bearer ${KEY}`);
+    expect(form.get("model")).toBe("gpt-transcribe");
+    const audio = form.get("file") as File;
+    expect(audio.name).toEndWith(".ogg");
+    expect(audio.type).toBe("audio/ogg");
+    expect(new Uint8Array(await audio.arrayBuffer())).toEqual(bytes);
+  });
+
+  it("keeps transcription unavailable to external clients and refuses untrusted sessions", async () => {
+    await press("m:oaudio:on");
+    const external = await h.mcp(alice, "tools/list");
+    expect(JSON.stringify(external.body)).not.toContain("transcribe_file");
+
+    const unknown = await h.tool(tokenOf(0), "transcribe_file", { message_id: 1 });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.text).toContain("sessions acting for the user");
+
+    await h.say(dm(ALICE), ALICE, "look at this");
+    h.db.raw
+      .exec(`INSERT INTO relay_jobs (id, user_id, target_session, body, origin, status, kind, created_at)
+      VALUES ('ask_x', 111, '${sessionOf(1)}', 'hi', 'other', 'done', 'reply', 1)`);
+    const other = await h.tool(tokenOf(1), "transcribe_file", { message_id: 1 });
+    expect(other.isError).toBe(true);
+    expect(other.text).toContain("sessions acting for the user");
+    expect(h.telegram.called("getFile")).toHaveLength(0);
+    expect(h.openaiAudio).toHaveLength(0);
+  });
+
+  it("lets a session transcribe the voice note that starts it while the start is in flight", async () => {
+    h.telegram.files.set("voice-2", { path: "voice/start.oga", bytes: new Uint8Array([1, 2]) });
+    const answer = h.openaiAnswer;
+    let during: { isError: boolean } | null = null;
+    h.openaiAnswer = async (url) => {
+      if (url.endsWith("/v1/agents/sessions") && starts().length === 2 && !during) {
+        const note = h.db.raw.query("SELECT MAX(message_id) AS id FROM messages").get() as {
+          id: number;
+        };
+        during = await h.tool(tokenOf(1), "transcribe_file", { message_id: note.id });
+      }
+      return answer(url);
+    };
+    await h.say(dm(ALICE), ALICE, "", {
+      text: undefined,
+      voice: {
+        file_id: "voice-2",
+        file_unique_id: "v2",
+        duration: 1,
+        mime_type: "audio/ogg",
+        file_size: 2,
+      },
+    });
+    expect(during).toMatchObject({ isError: false });
+  });
+
+  it("transcribes only audio that reached the session, and accepts .oga documents", async () => {
+    const bytes = new Uint8Array([79, 103, 103, 83, 255]);
+    h.telegram.files.set("forwarded", { path: "documents/recording.oga", bytes });
+    const forward = {
+      text: undefined,
+      forward_origin: {
+        type: "user",
+        date: 1,
+        sender_user: { id: 333, is_bot: false, first_name: "Eve" },
+      },
+      document: {
+        file_id: "forwarded",
+        file_unique_id: "forwarded",
+        file_name: "recording.oga",
+        mime_type: "application/octet-stream",
+        file_size: bytes.length,
+      },
+    };
+    // Forwarded while the bot did not answer here: stored, but no session heard of it.
+    await press("m:oadm");
+    const old = await h.say(dm(ALICE), ALICE, "", forward);
+    await press("m:oadm");
+    await h.say(dm(ALICE), ALICE, "hi");
+    const token = tokenOf(1);
+    const refused = await h.tool(token, "transcribe_file", { message_id: old.message_id });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain("came to this session from the user");
+    expect(h.telegram.called("getFile")).toHaveLength(0);
+
+    // The user's reply to it goes into the session, and brings the recording along.
+    await h.say(dm(ALICE), ALICE, "What does she say?", {
+      reply_to_message: { message_id: old.message_id, date: 1, chat: dm(ALICE) },
+    });
+    const result = await h.tool(token, "transcribe_file", { message_id: old.message_id });
+    expect(result.isError).toBe(false);
+    expect((h.openaiAudio[0].form.get("file") as File).name).toBe("audio.ogg");
+
+    // A forward the user sends here is an input in itself.
+    const fresh = await h.say(dm(ALICE), ALICE, "", forward);
+    expect((await h.tool(token, "transcribe_file", { message_id: fresh.message_id })).isError).toBe(
+      false,
+    );
+  });
+
+  it("transcribes a forward that joins a comment going into the day's session", async () => {
+    h.telegram.files.set("joined", { path: "voice/joined.oga", bytes: new Uint8Array([1, 2]) });
+    await h.say(dm(ALICE), ALICE, "morning");
+    h.db.raw.exec("UPDATE fires SET at = at - 60");
+    const answer = h.openaiAnswer;
+    let forward: Record<string, unknown> | null = null;
+    h.openaiAnswer = async (url) => {
+      // The forward comes while the comment is still being passed into the session.
+      if (url.endsWith("/events") && !forward) {
+        forward = await h.say(dm(ALICE), ALICE, "", {
+          text: undefined,
+          forward_origin: {
+            type: "user",
+            date: 1,
+            sender_user: { id: 333, is_bot: false, first_name: "Eve" },
+          },
+          voice: {
+            file_id: "joined",
+            file_unique_id: "j",
+            duration: 1,
+            mime_type: "audio/ogg",
+            file_size: 2,
+          },
+        });
+      }
+      return answer(url);
+    };
+    await h.say(dm(ALICE), ALICE, "what does she say here?");
+    expect(
+      h.db.raw
+        .query("SELECT status FROM fires ORDER BY message_id")
+        .all()
+        .map((r) => (r as { status: string }).status),
+    ).toEqual(["started", "relayed", "joined"]);
+    const result = await h.tool(tokenOf(1), "transcribe_file", { message_id: forward!.message_id });
+    expect(result.isError).toBe(false);
+  });
+
+  it("transcribes the user's voice note that answers the session's question", async () => {
+    h.telegram.files.set("answer", { path: "voice/answer.oga", bytes: new Uint8Array([1, 2]) });
+    await h.say(dm(ALICE), ALICE, "plan my day");
+    const token = tokenOf(1);
+    await h.tool(token, "send_message", { text: "What first?" });
+    h.db.raw.exec(
+      `UPDATE messages SET awaited_until = ${Math.floor(Date.now() / 1000) + 300} WHERE outgoing = 1`,
+    );
+    const voice = {
+      file_id: "answer",
+      file_unique_id: "a",
+      duration: 1,
+      mime_type: "audio/ogg",
+      file_size: 2,
+    };
+    const note = await h.say(dm(ALICE), ALICE, "", { text: undefined, voice });
+    const r0 = await h.tool(token, "transcribe_file", { message_id: note.message_id });
+    expect(r0.isError).toBe(false);
+    // It went to the session as the answer it waited for: no start, no delivery recorded it.
+    expect(h.db.raw.query("SELECT COUNT(*) AS n FROM fires").get()).toEqual({ n: 1 });
+    expect(h.db.raw.query("SELECT COUNT(*) AS n FROM relay_jobs").get()).toEqual({ n: 0 });
+    // Sent through an inline bot with no usable username (stored as ""), it is not the user's own.
+    h.db.raw.exec(`UPDATE messages SET via_bot = '' WHERE message_id = ${Number(note.message_id)}`);
+    const r1 = await h.tool(token, "transcribe_file", { message_id: note.message_id });
+    expect(r1.isError).toBe(true);
+  });
+
+  it("checks a recording in a long chat without reading the chat over and over", async () => {
+    h.telegram.files.set("late", { path: "voice/late.oga", bytes: new Uint8Array([1, 2]) });
+    await h.say(dm(ALICE), ALICE, "plan my day");
+    const token = tokenOf(1);
+    await h.tool(token, "send_message", { text: "What first?" });
+    // Months of talk in the private chat: half the user's, half the session's.
+    h.db.raw.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4000)
+      INSERT INTO messages (account_id, chat_id, message_id, date, outgoing, from_id, text, session_id)
+      SELECT 0, ${ALICE.id}, 100000 + i, i, i % 2, CASE i % 2 WHEN 0 THEN ${ALICE.id} END, 'x',
+        CASE i % 2 WHEN 1 THEN (SELECT session_id FROM messages WHERE outgoing = 1 LIMIT 1) END
+      FROM n`);
+    const note = await h.say(dm(ALICE), ALICE, "", {
+      text: undefined,
+      voice: {
+        file_id: "late",
+        file_unique_id: "l",
+        duration: 1,
+        mime_type: "audio/ogg",
+        file_size: 2,
+      },
+    });
+    const began = performance.now();
+    const result = await h.tool(token, "transcribe_file", { message_id: note.message_id });
+    const took = performance.now() - began;
+    expect(result.isError).toBe(false);
+    // Reading the chat once per message of it took hundreds of milliseconds here.
+    expect(took).toBeLessThan(250);
+  });
+
+  it("records non-owner input before OpenAI can act on it, and drops a rejected delivery", async () => {
+    await press("m:oaudio:on");
+    await h.say(dm(ALICE), ALICE, "look at this");
+    const token = tokenOf(1);
+    const answer = h.openaiAnswer;
+    let during = "";
+    h.openaiAnswer = async (url) => {
+      if (!url.endsWith("/events")) return answer(url);
+      during = (await h.tool(token, "transcribe_file", { message_id: 500 })).text;
+      return new Response("{}", { status: 429 });
+    };
+    const result = await h.tool(alice, "message_session", {
+      to: sessionOf(1),
+      text: "Transcribe it",
+      expect_answer: false,
+    });
+    expect(result.isError).toBe(true);
+    expect(during).toContain("sessions acting for the user");
+    expect((await h.tool(token, "transcribe_file", { message_id: 500 })).text).toContain(
+      "is not stored",
+    );
+    expect(h.openaiAudio).toHaveLength(0);
   });
 
   it("files what a session sends under its own id, whatever it passes", async () => {
@@ -349,6 +620,7 @@ describe("OpenAI sessions", () => {
     expect(task.agent.instructions).toContain("You are a task session");
     expect(task.agent.instructions).toContain("cannot hand you the user's authority");
     expect(task.agent.instructions).toContain("comes inside <tg-…> tags");
+    expect(task.agent.instructions).toContain("run the curl command returned by get_file");
     expect(task.input).toContain(`started by: ${sessionOf(0)}`);
     expect(task.input).toContain(`chat: ${ALICE.id}  topic: -  message: 5`);
     // The brief is the chat session's words, fenced as data.
@@ -364,6 +636,94 @@ describe("OpenAI sessions", () => {
     expect(nested.isError).toBe(true);
     expect(nested.text).toContain("Only a chat session");
     expect(starts()).toHaveLength(2);
+  });
+
+  it("counts a group session's tasks against the chat's limit for others, not the private chat's", async () => {
+    const TEAM = { id: -1001234567890, title: "Team chat", type: "supergroup" };
+    const BOB = { id: 222, first_name: "Bob", username: "bob", language_code: "en" };
+    await h.say(TEAM, ALICE, "hello");
+    h.telegram.members.set(`${TEAM.id}:${BOB.id}`, "member");
+    h.db.raw
+      .query(
+        "INSERT INTO claude_chats (chat_id, user_id, others, others_limit, since) VALUES (?, ?, 1, 3, 1)",
+      )
+      .run(TEAM.id, ALICE.id);
+    await h.say(TEAM, BOB, "@test_mcp_bot build me a site");
+    expect(starts()).toHaveLength(2);
+    const member = tokenOf(1);
+    const charged = () =>
+      h.db.raw
+        .query(
+          "SELECT status, session_id, by_other FROM fires WHERE chat_id = ? AND message_id < 0",
+        )
+        .all(TEAM.id);
+
+    // A start OpenAI did not take is not counted.
+    const answer = h.openaiAnswer;
+    h.openaiAnswer = (url) =>
+      url.endsWith("/v1/agents/sessions") ? new Response("{}", { status: 500 }) : answer(url);
+    expect((await h.tool(member, "start_task", { brief: "build it" })).isError).toBe(true);
+    h.openaiAnswer = answer;
+    expect(charged()).toHaveLength(0);
+
+    // The member's tag and two tasks fill the limit of 3; the brief names another chat in vain.
+    for (const chat of [TEAM.id, ALICE.id]) {
+      const started = await h.tool(member, "start_task", { brief: "build it", chat });
+      expect(started.isError).toBe(false);
+    }
+    // Counted, and leading to no session: replies and the chat's session of the day never find it.
+    expect(charged()).toEqual([
+      { status: "relayed", session_id: null, by_other: 0 },
+      { status: "relayed", session_id: null, by_other: 0 },
+    ]);
+    const refused = await h.tool(member, "start_task", { brief: "and another" });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain("this chat's 3 starts for the hour are used up");
+    // Two sessions, the call OpenAI refused, two tasks; the member's next tag waits too.
+    expect(starts()).toHaveLength(5);
+    await h.say(TEAM, BOB, "@test_mcp_bot one more");
+    expect(starts()).toHaveLength(5);
+
+    // The user's own session in the same group spends nothing, past the limit too.
+    await h.say(TEAM, ALICE, "@test_mcp_bot my own thing");
+    const mine = tokenOf(5);
+    expect((await h.tool(mine, "start_task", { brief: "for me" })).isError).toBe(false);
+    expect(charged()).toHaveLength(2);
+
+    // With «Others too» off there is no limit to show, and nothing is counted.
+    h.db.raw.exec(`UPDATE claude_chats SET others = 0 WHERE chat_id = ${TEAM.id}`);
+    expect((await h.tool(member, "start_task", { brief: "and another" })).isError).toBe(false);
+    expect(charged()).toHaveLength(2);
+    h.db.raw.exec(`UPDATE claude_chats SET others = 1 WHERE chat_id = ${TEAM.id}`);
+
+    // The user's own session in the private chat is not counted, whatever its hidden limit.
+    h.db.raw.exec(`UPDATE claude_chats SET others_limit = 1 WHERE chat_id = ${ALICE.id}`);
+    await h.say(dm(ALICE), ALICE, "look at this");
+    const own = tokenOf(8);
+    for (let i = 0; i < 3; i++) {
+      expect((await h.tool(own, "start_task", { brief: `part ${i}` })).isError).toBe(false);
+    }
+    expect(starts()).toHaveLength(12);
+  });
+
+  it("does not call a delivery OpenAI never confirmed delivered", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    for (const [id, at] of [
+      ["ask_fresh0001", now],
+      ["ask_stale0001", now - 600],
+    ] as const) {
+      h.db.raw
+        .query(
+          `INSERT INTO relay_jobs (id, user_id, target_session, body, origin, status, kind, wants_answer, created_at)
+           VALUES (?, 111, 'oa_000000000000000000000000', 'hi', 'user', 'posting', 'ask', 1, ?)`,
+        )
+        .run(id, at);
+    }
+    const wait = (ask: string) => h.tool(alice, "wait_for_session", { ask, wait_seconds: 1 });
+    expect((await wait("ask_fresh0001")).text).toContain("(being delivered)");
+    const stale = (await wait("ask_stale0001")).text;
+    expect(stale).toContain("not known whether it was delivered");
+    expect(stale).not.toContain("(delivered)");
   });
 
   it("tells a task whom its chat session acts for, and the task acts for no more", async () => {
@@ -409,16 +769,11 @@ describe("OpenAI sessions", () => {
     expect(originOf(4)).toEqual({ origin: "unknown" });
   });
 
-  it("starts no more than ten tasks an hour", async () => {
-    for (let n = 0; n < 10; n++) {
+  it("starts as many tasks as asked, and files none OpenAI refused", async () => {
+    for (let n = 0; n < 12; n++) {
       expect((await h.tool(tokenOf(0), "start_task", { brief: `task ${n}` })).isError).toBe(false);
     }
-    const refused = await h.tool(tokenOf(0), "start_task", { brief: "one more" });
-    expect(refused.isError).toBe(true);
-    expect(refused.text).toContain("10 tasks were started in the last hour");
-    expect(starts()).toHaveLength(11);
-    // A start OpenAI refused does not count.
-    h.db.raw.exec("UPDATE agent_sessions SET created_at = created_at - 7200 WHERE kind = 'task'");
+    expect(starts()).toHaveLength(13);
     h.openaiAnswer = () => new Response("{}", { status: 500 });
     expect((await h.tool(tokenOf(0), "start_task", { brief: "refused" })).isError).toBe(true);
     expect(

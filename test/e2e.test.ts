@@ -86,6 +86,47 @@ describe("private chat", () => {
     const found = await h.tool(access_token, "search_messages", { query: "build", sent_by: "bot" });
     expect(found.text).toContain("**Build** finished");
   });
+
+  it("can search 30 days of messages when retention is unset", async () => {
+    h.env.RETENTION_DAYS = undefined;
+    await h.say(dm(ALICE), ALICE, "/start");
+    const { access_token } = await h.connect(ALICE);
+    const now = Math.floor(Date.now() / 1000);
+    await h.say(dm(ALICE), ALICE, "archive within retention", { date: now - 29 * 86_400 });
+    await h.say(dm(ALICE), ALICE, "archive past retention", { date: now - 31 * 86_400 });
+
+    const result = await h.tool(access_token, "search_messages", {
+      query: "archive",
+      since: "40d",
+    });
+    expect(result.text).toContain("archive within retention");
+    expect(result.text).not.toContain("archive past retention");
+  });
+});
+
+describe("file download guidance", () => {
+  it("explains how to recover from a blocked proxy in both MCP descriptions", async () => {
+    const { access_token } = await h.connect(ALICE);
+    const init = await h.mcp(access_token, "initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "t", version: "1" },
+    });
+    const { body } = await h.mcp(access_token, "tools/list");
+    const tools = (body as { result: { tools: { name: string; description: string }[] } }).result
+      .tools;
+    const { instructions } = (init.body as { result: { instructions: string } }).result;
+
+    for (const guidance of [
+      instructions,
+      tools.find((tool) => tool.name === "get_file")?.description,
+    ]) {
+      expect(guidance).toContain("CONNECT tunnel failed");
+      expect(guidance).toContain("tg.example.workers.dev");
+      expect(guidance).toContain("Cowork needs a new session after that");
+      expect(guidance).toContain("fresh link");
+    }
+  });
 });
 
 describe("groups", () => {

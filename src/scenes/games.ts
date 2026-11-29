@@ -586,6 +586,414 @@ export function checkers(lang: Lang = "en") {
   };
 }
 
+const CHESS_TEXT = {
+  en: {
+    title: "Chess",
+    brief:
+      "Chess for two; it never wakes me. The board is state.board (64 cells from a8, white in upper case at the bottom), the score state.score (id → wins).",
+    free: "free",
+    take: "take a seat",
+    move: "move",
+    wins: "wins",
+    won: (name: string) => `${name} + ' wins'`,
+    mate: " — checkmate! 🎉",
+    resigned: " (resigned) 🎉",
+    draw: "Draw 🤝",
+    draws: {
+      agreed: " by agreement",
+      stalemate: ": stalemate",
+      fifty: ": 50 moves without a capture or a pawn move",
+      material: ": neither side can mate",
+    },
+    turn: (name: string) => `${name} + ' to move'`,
+    tapToPlay: "tap a piece to play",
+    check: " — check!",
+    promoting: "choose what the pawn becomes",
+    offers: "offers a draw",
+    last: "Last",
+    offerDraw: "🤝 Draw?",
+    acceptDraw: "🤝 Accept the draw",
+    resign: "🏳 Resign",
+    rematch: "🔁 Rematch",
+    end: "■ End",
+    bad: "That is not on the board",
+    over: "The game is over: 🔁 for a rematch",
+    notYourTurn: "It is {seats[turn].name}'s turn",
+    bothSides: "Waiting for a second player. Take the other seat yourself to play both sides.",
+    seatTaken: "That seat is {seats[arg].name}'s",
+    playing: "You are playing: seats change at a rematch",
+    pickPromo: "Choose a piece for the pawn below, or tap the pawn to take the move back",
+    cannotMove: "That piece has no legal move",
+    pinned: "That piece cannot move: your king is in check",
+    pick: "Tap one of your pieces first",
+    illegal: "That move is not allowed",
+    exposes: "Not allowed: your king would be in check",
+    notPlayer: "Only the players can",
+    notYet: "Not yet: both players need a seat and a move",
+    offered: "Offered: waiting for the answer",
+    offerSent: "Draw offered",
+    tapAgain: "Tap 🏳 again to resign",
+    notOver: "The game is still on",
+  },
+  ru: {
+    title: "Шахматы",
+    brief:
+      "Шахматы на двоих; меня не будят. Доска — state.board (64 клетки от a8, белые заглавными, внизу), счёт — state.score (id → победы).",
+    free: "свободно",
+    take: "занять место",
+    move: "ход",
+    wins: "побед",
+    won: (name: string) => `'Победа: ' + ${name}`,
+    mate: " — мат! 🎉",
+    resigned: " (соперник сдался) 🎉",
+    draw: "Ничья 🤝",
+    draws: {
+      agreed: " по согласию",
+      stalemate: ": пат",
+      fifty: ": 50 ходов без взятий и ходов пешкой",
+      material: ": матовать нечем",
+    },
+    turn: (name: string) => `'Ходит ' + ${name}`,
+    tapToPlay: "нажми на фигуру, чтобы играть",
+    check: " — шах!",
+    promoting: "выбери, во что превратится пешка",
+    offers: "предлагает ничью",
+    last: "Последний ход",
+    offerDraw: "🤝 Ничья?",
+    acceptDraw: "🤝 Согласиться на ничью",
+    resign: "🏳 Сдаться",
+    rematch: "🔁 Реванш",
+    end: "■ Закончить",
+    bad: "Такой клетки нет",
+    over: "Игра окончена: 🔁 — реванш",
+    notYourTurn: "Сейчас ходит {seats[turn].name}",
+    bothSides: "Ждём второго игрока. Займи второе место сам, чтобы играть за обоих.",
+    seatTaken: "Это место занял {seats[arg].name}",
+    playing: "Ты уже играешь: места меняются на реванше",
+    pickPromo: "Выбери фигуру для пешки внизу или нажми на пешку, чтобы передумать",
+    cannotMove: "Этой фигуре некуда ходить",
+    pinned: "Этой фигурой не походить: королю шах",
+    pick: "Сначала выбери свою фигуру",
+    illegal: "Так ходить нельзя",
+    exposes: "Нельзя: король окажется под шахом",
+    notPlayer: "Это только для игроков",
+    notYet: "Пока рано: нужны оба игрока и хотя бы один ход",
+    offered: "Предложено: ждём ответа",
+    offerSent: "Ничья предложена",
+    tapAgain: "Нажми 🏳 ещё раз, чтобы сдаться",
+    notOver: "Игра ещё идёт",
+  },
+};
+
+/** The opening position, a8 first: black on top, white (upper case) at the bottom. */
+export const CHESS_START = [
+  ..."rnbqkbnr".split(""),
+  ...Array<string>(8).fill("p"),
+  ...Array<string>(32).fill(""),
+  ...Array<string>(8).fill("P"),
+  ..."RNBQKBNR".split(""),
+];
+
+/** What an empty square shows: a dot on the dark ones, so the board keeps its pattern. */
+const SHADES = Array.from({ length: 64 }, (_, i) =>
+  (Math.floor(i / 8) + (i % 8)) % 2 ? "·" : "⠀",
+).join("");
+
+/** Pieces as Unicode; the black pawn takes the text style, or some apps draw it as an emoji. */
+const CHESS_GLYPHS =
+  "{K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘', P: '♙', k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟︎'}";
+
+/**
+ * Chess. chess() (src/scenes/functions.ts) knows the legal moves, checked()
+ * whether a king is attacked; the rules here play them: a tap selects a
+ * piece (blue), its squares show green (red for a capture), a king in check
+ * shows red. A pawn reaching the last row waits for a choice of piece in a
+ * row of buttons. Mate and stalemate end the game at once, and so do fifty
+ * moves without a capture or a pawn move and a board where neither side can
+ * mate; repetition does not (a draw by agreement covers it).
+ */
+export function chess(lang: Lang = "en") {
+  const t = CHESS_TEXT[lang];
+  /** A square's name, a1 at the bottom left. */
+  const sq = (e: string) =>
+    `slice('abcdefgh', ${e} % 8, ${e} % 8 + 1) + (8 - (${e} - ${e} % 8) / 8)`;
+  const mark = (side: string) => `(${side} == 'w' ? '⚪' : '⚫')`;
+  const win = (side: string, why: string) => [
+    `winner = ${side}`,
+    `why = '${why}'`,
+    `score[seats[${side}].id] = (score[seats[${side}].id] ?? 0) + 1`,
+    "games += 1",
+  ];
+  const draw = (why: string) => [
+    "winner = 'draw'",
+    `why = '${why}'`,
+    "games += 1",
+    "offer = null",
+    "sel = null",
+    "promo = null",
+  ];
+  const seatButton = (side: "w" | "b") => ({
+    text: `${side === "w" ? "⚪" : "⚫"} {seats.${side} ? seats.${side}.name : ${q(t.take)}}`,
+    press: "seat",
+    arg: `'${side}'`,
+    style: `{over ? (winner == '${side}' ? 'success' : '') : turn == '${side}' ? 'primary' : ''}`,
+  });
+  const line = (side: "w" | "b") =>
+    `${side === "w" ? "⚪" : "⚫"} {seats.${side} ? seats.${side}.name : ${q(t.free)}}` +
+    `{len(taken.${side}) ? ' ' + each(taken.${side}, '{glyph[it]}') : ''}` +
+    `{games ? ' · ${t.wins}: ' + (score[seats.${side}.id] ?? 0) : ''}`;
+  const promoButton = (piece: string) => ({
+    text: `{glyph[turn == 'w' ? '${piece}' : '${piece.toLowerCase()}']}`,
+    press: "promo",
+    arg: `'${piece}'`,
+    show: "!over && promo != null",
+  });
+  /**
+   * Plays the selected piece to `to`, placing `placed` there (the piece
+   * itself, or what a pawn becomes), then passes the turn and sees whether
+   * the game is over.
+   */
+  const play = (placed: string) => [
+    "quit = null",
+    "pc = board[sel]",
+    "kind = dests[to]",
+    "cap = kind == 'ep' ? (turn == 'w' ? 'p' : 'P') : board[to]",
+    `board[to] = ${placed}`,
+    "board[sel] = ''",
+    { if: "kind == 'ep'", do: ["board[to + (turn == 'w' ? 8 : -8)] = ''"] },
+    {
+      if: "kind == 'castle'",
+      do: [
+        "rk = to > sel ? to + 1 : to - 2",
+        "board[(sel + to) / 2] = board[rk]",
+        "board[rk] = ''",
+      ],
+    },
+    // A king that moves loses both rights; a rook that moves or is taken, its own.
+    { if: "pc == 'K'", do: ["castle = without(without(castle, 'K'), 'Q')"] },
+    { if: "pc == 'k'", do: ["castle = without(without(castle, 'k'), 'q')"] },
+    { if: "sel == 63 || to == 63", do: ["castle = without(castle, 'K')"] },
+    { if: "sel == 56 || to == 56", do: ["castle = without(castle, 'Q')"] },
+    { if: "sel == 7 || to == 7", do: ["castle = without(castle, 'k')"] },
+    { if: "sel == 0 || to == 0", do: ["castle = without(castle, 'q')"] },
+    "ep = (pc == 'P' || pc == 'p') && (to - sel == 16 || sel - to == 16) ? (sel + to) / 2 : null",
+    "clock = pc == 'P' || pc == 'p' || cap != '' ? 0 : clock + 1",
+    { if: "cap != ''", do: ["taken[turn] = taken[turn] + [cap]"] },
+    `last = ${mark("turn")} + ' ' + (kind == 'castle' ? (to > sel ? 'O-O' : 'O-O-O') : ` +
+      `glyph[pc] + ${sq("sel")} + (cap != '' ? '×' : '–') + ${sq("to")} + (board[to] != pc ? glyph[board[to]] : ''))`,
+    "sel = null",
+    "promo = null",
+    // Moving instead of answering declines the other side's offer.
+    { if: "offer != turn", do: ["offer = null"] },
+    "plies += 1",
+    "turn = foe",
+    {
+      if: "len(moves) == 0",
+      do: [{ if: "checked(board, turn)", do: win("foe", "mate"), else: draw("stalemate") }],
+      else: [
+        {
+          if: "clock >= 100 || bare",
+          do: [...draw("material"), "why = bare ? 'material' : 'fifty'"],
+        },
+      ],
+    },
+    "last = last + (why == 'mate' ? '#' : checked(board, turn) ? '+' : '')",
+  ];
+  const drawReason = `{fifty: ${q(t.draws.fifty)}, stalemate: ${q(t.draws.stalemate)}, material: ${q(t.draws.material)}}[why] ?? ${q(t.draws.agreed)}`;
+  return {
+    title: t.title,
+    brief: t.brief,
+    state: {
+      board: CHESS_START,
+      seats: { w: null, b: null },
+      turn: "w",
+      sel: null,
+      promo: null,
+      castle: ["K", "Q", "k", "q"],
+      ep: null,
+      clock: 0,
+      winner: null,
+      why: null,
+      taken: { w: [], b: [] },
+      last: "",
+      offer: null,
+      quit: null,
+      plies: 0,
+      score: {},
+      games: 0,
+      to: null,
+      pc: "",
+      cap: "",
+      kind: null,
+      rk: null,
+    },
+    let: {
+      foe: "turn == 'w' ? 'b' : 'w'",
+      over: "winner != null",
+      moves: "winner != null ? {} : chess(board, turn, castle, ep)",
+      dests: "sel == null ? {} : moves[sel] ?? {}",
+      mine: "turn == 'w' ? ['K', 'Q', 'R', 'B', 'N', 'P'] : ['k', 'q', 'r', 'b', 'n', 'p']",
+      check: "checked(board, turn)",
+      king: "turn == 'w' ? 'K' : 'k'",
+      glyph: CHESS_GLYPHS,
+      // What is left besides the kings: nothing, or one bishop or knight, cannot mate.
+      rest: "without(without(without(board, ''), 'K'), 'k')",
+      bare: "len(rest) == 0 || (len(rest) == 1 && rest[0] in ['B', 'b', 'N', 'n'])",
+      // Who the presser plays for: the side to move first, for one person in both seats.
+      me: "seats[turn] != null && seats[turn].id == user.id ? turn : seats[foe] != null && seats[foe].id == user.id ? foe : null",
+    },
+    view: {
+      text:
+        `**${t.title}** · ${t.move} {(plies - plies % 2) / 2 + 1}\n` +
+        `${line("w")}\n${line("b")}\n\n` +
+        `{over ? (winner == 'draw' ? ${q(t.draw)} + (${drawReason}) : ${mark("winner")} + ' ' + ${t.won("seats[winner].name")} + (why == 'mate' ? ${q(t.mate)} : ${q(t.resigned)})) : ` +
+        `promo != null ? ${mark("turn")} + ' ' + seats[turn].name + ': ' + ${q(t.promoting)} : ` +
+        `${mark("turn")} + ' ' + (seats[turn] ? ${t.turn("seats[turn].name")} : ${q(t.tapToPlay)}) + (check ? ${q(t.check)} : '')}` +
+        `{offer != null && !over ? '\\n🤝 ' + seats[offer].name + ' ' + ${q(t.offers)} : ''}` +
+        `{last ? '\\n${t.last}: ' + last : ''}`,
+      buttons: [
+        {
+          grid: "board",
+          width: 8,
+          press: "sq",
+          text: `{it != '' ? glyph[it] ?? '?' : i in dests ? '•' : slice('${SHADES}', i, i + 1)}`,
+          style:
+            "{i == sel || i == promo ? 'primary' : i in dests ? (it == '' ? 'success' : 'danger') : check && it == king ? 'danger' : ''}",
+        },
+        [promoButton("Q"), promoButton("R"), promoButton("B"), promoButton("N")],
+        [seatButton("w"), seatButton("b")],
+        [
+          {
+            text: t.offerDraw,
+            press: "draw",
+            show: "!over && plies > 0 && offer == null && seats.b != null",
+          },
+          { text: t.acceptDraw, press: "draw", show: "!over && offer != null", style: "success" },
+          {
+            text: t.resign,
+            press: "resign",
+            show: "!over && plies > 0 && seats.b != null",
+            style: "{quit ? 'danger' : ''}",
+          },
+          { text: t.rematch, press: "again", show: "over", style: "primary" },
+          { text: t.end, press: "end", show: "over" },
+        ],
+      ],
+    },
+    rules: [
+      { on: "press:seat", when: "arg != 'w' && arg != 'b'", say: t.bad },
+      {
+        on: "press:seat",
+        when: "seats[arg] != null && seats[arg].id != user.id",
+        say: t.seatTaken,
+      },
+      { on: "press:seat", when: "seats[arg] != null && (plies > 0 || over)", say: t.playing },
+      { on: "press:seat", when: "seats[arg] != null", do: ["seats[arg] = null"] },
+      { on: "press:seat", do: ["seats[arg] = user"] },
+
+      { on: "press:sq", when: "!(arg >= 0 && arg <= 63) || arg % 1 != 0", say: t.bad },
+      { on: "press:sq", when: "over", say: t.over },
+      {
+        on: "press:sq",
+        when: "seats[turn] != null && seats[turn].id != user.id",
+        say: t.notYourTurn,
+      },
+      {
+        on: "press:sq",
+        when: "seats[turn] == null && seats[foe] != null && seats[foe].id == user.id",
+        say: t.bothSides,
+      },
+      { on: "press:sq", when: "arg == sel", do: ["sel = null", "promo = null"] },
+      { on: "press:sq", when: "promo != null", say: t.pickPromo },
+      {
+        on: "press:sq",
+        when: "board[arg] in mine && arg in moves",
+        do: ["seats[turn] = seats[turn] ?? user", "sel = arg"],
+      },
+      {
+        on: "press:sq",
+        when: "board[arg] in mine",
+        say: `{check ? ${q(t.pinned)} : ${q(t.cannotMove)}}`,
+      },
+      {
+        on: "press:sq",
+        when: "sel != null && arg in dests && dests[arg] == 'promo'",
+        do: ["promo = arg"],
+      },
+      { on: "press:sq", when: "sel != null && arg in dests", do: ["to = arg", ...play("pc")] },
+      { on: "press:sq", when: "sel == null", say: t.pick },
+      { on: "press:sq", say: `{check ? ${q(t.exposes)} : ${q(t.illegal)}}` },
+
+      { on: "press:promo", when: "over", say: t.over },
+      {
+        on: "press:promo",
+        when: "seats[turn] != null && seats[turn].id != user.id",
+        say: t.notYourTurn,
+      },
+      {
+        on: "press:promo",
+        when: "promo == null || !(arg in ['Q', 'R', 'B', 'N'])",
+        say: t.bad,
+      },
+      {
+        on: "press:promo",
+        do: ["to = promo", ...play("turn == 'w' ? arg : {Q: 'q', R: 'r', B: 'b', N: 'n'}[arg]")],
+      },
+
+      { on: "press:draw", when: "over", say: t.over },
+      { on: "press:draw", when: "me == null", say: t.notPlayer },
+      { on: "press:draw", when: "plies == 0 || seats.w == null || seats.b == null", say: t.notYet },
+      { on: "press:draw", when: "offer != null && offer != me", do: draw("agreed") },
+      { on: "press:draw", when: "offer == me", say: t.offered },
+      { on: "press:draw", do: ["offer = me", `toast(${q(t.offerSent)})`] },
+
+      { on: "press:resign", when: "over", say: t.over },
+      { on: "press:resign", when: "me == null", say: t.notPlayer },
+      {
+        on: "press:resign",
+        when: "plies == 0 || seats.w == null || seats.b == null",
+        say: t.notYet,
+      },
+      { on: "press:resign", when: "quit != me", do: ["quit = me", `toast(${q(t.tapAgain)})`] },
+      {
+        on: "press:resign",
+        do: [
+          "quit = null",
+          "sel = null",
+          "promo = null",
+          ...win("me == 'w' ? 'b' : 'w'", "resign"),
+        ],
+      },
+
+      { on: "press:again", when: "!over", say: t.notOver },
+      { on: "press:again", when: "me == null", say: t.notPlayer },
+      {
+        on: "press:again",
+        do: [
+          `board = ${JSON.stringify(CHESS_START).replaceAll('"', "'")}`,
+          // The other side has white, and so the first move, next time.
+          "seats = {w: seats.b, b: seats.w}",
+          "turn = 'w'",
+          "sel = null",
+          "promo = null",
+          "castle = ['K', 'Q', 'k', 'q']",
+          "ep = null",
+          "clock = 0",
+          "winner = null",
+          "why = null",
+          "taken = {w: [], b: []}",
+          "last = ''",
+          "offer = null",
+          "quit = null",
+          "plies = 0",
+        ],
+      },
+      { on: "press:end", when: "me == null && user.id != owner.id", say: t.notPlayer },
+      { on: "press:end", do: ["finish()"] },
+    ],
+  };
+}
+
 /** The games 🎬 Scenes offers, by the key its buttons carry. */
-export const GAMES = { ttt: ticTacToe, chk: checkers } as const;
+export const GAMES = { ttt: ticTacToe, chk: checkers, chs: chess } as const;
 export type GameKey = keyof typeof GAMES;

@@ -175,7 +175,8 @@ async function accessReport(
   const members = waking.filter((rule) => !rule.on.startsWith("act:"));
   const actLine = acts.length
     ? ` ${[...new Set(acts.map((rule) => rule.on))].join(", ")} wake you only through update_scene act, ` +
-      "from this session (pass it as `session`)."
+      "from this session (pass it as `session`); while you act for others, those wakes count against " +
+      "the chat's limit for them."
     : "";
   if (!members.length) return `Wakes you:${actLine}`;
   const events = [...new Set(members.map((rule) => rule.on))].join(", ");
@@ -197,7 +198,8 @@ async function accessReport(
     : "";
   return (
     `Wakes you: ${events}. Other members can trigger it too${conditional}, up to ` +
-    `${claim.others_limit} an hour for the chat and ${scene.wakeLimit} an hour for this scene; their ` +
+    `${claim.others_limit} an hour for the chat, their tags and wakes together (and your act ` +
+    "wakes and tasks while you act for them); their " +
     `wakes go to a session of their own, not this one.${actLine}`
   );
 }
@@ -485,8 +487,7 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
           ...contents,
         ]);
         return text(
-          `Scene ${row.id} — ${row.status}, version ${row.version}, chat ${row.chat_id}, view ${row.view}, ` +
-            `wakes at most ${row.wake_limit} an hour.\n${fence.note()}\n${fence.wrap(body)}`,
+          `Scene ${row.id} — ${row.status}, version ${row.version}, chat ${row.chat_id}, view ${row.view}.\n${fence.note()}\n${fence.wrap(body)}`,
         );
       } catch (error) {
         return toolError(error, ctx);

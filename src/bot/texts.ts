@@ -33,6 +33,10 @@ export function sessionRef(id: string, label: string): string {
 /** How a provider's setup is named on the assistant screen. */
 const STATE_EN = { set: "set up", none: "not set up", broken: "needs setting up again" };
 const STATE_RU = { set: "настроен", none: "не настроен", broken: "нужно настроить заново" };
+const RELAY_RESTART =
+  'Linux — <code>sudo systemctl restart tg-relay</code>\nmacOS — <code>launchctl kill SIGTERM "gui/$(id -u)/dev.tg-relay"</code>';
+const RELAY_LOGS =
+  "Linux — <code>journalctl -u tg-relay</code>\nmacOS — <code>~/.tg-relay/relay.log</code>";
 
 const en = {
   notAllowed: (id: number) =>
@@ -204,9 +208,10 @@ const en = {
     /** Whether OpenAI's webhooks are set up: failures reach the user then. */
     hooked: boolean;
   }) =>
-    "<b>OpenAI</b>\n\nI run sessions on OpenAI's Agents API with your API key: a chat session answers, and hands real work to a task session with a machine of its own. You pay OpenAI per use: a chat message on terra costs roughly $0.02–0.05, a task on sol $0.3–1.5 (terra $1/$5, sol $2/$10 per 1M tokens in/out).\n\n" +
+    "<b>OpenAI</b>\n\nI run sessions on OpenAI's Agents API with your API key: a chat session answers and runs quick checks on a machine of its own, and hands longer work to a task session. You pay OpenAI per use: a chat message on terra costs roughly $0.02–0.05, a task on sol $0.3–1.5 (terra $1/$5, sol $2/$10 per 1M tokens in/out), plus what OpenAI charges for the machines.\n\n" +
     (p.state === "set"
       ? `✅ Key set ${p.since}.\nChat: <code>${escapeHtml(p.chatModel)}</code>, tasks: <code>${escapeHtml(p.taskModel)}</code>.` +
+        "\n\nWith transcription on, your voice notes go to OpenAI to be transcribed, and so does a recording you forward me or reply to and ask about. It is billed to this key." +
         (p.hooked
           ? ""
           : "\n\nA session that fails on OpenAI's side does not tell me until you set up the webhook (🔔 Webhook): until then, if no answer comes, check the logs on platform.openai.com.")
@@ -214,6 +219,7 @@ const en = {
         ? "⚠️ I can no longer read the saved key: the bot's token changed. Send the key again."
         : "Not set up yet: create a project key on platform.openai.com (API keys) and send it to me."),
   buttonOpenAIKey: "🔑 Send the API key",
+  buttonOpenAIAudio: (enabled: boolean) => `${enabled ? "☑" : "☐"} Transcribe with OpenAI API`,
   openaiKeyAsk:
     "Send your OpenAI API key (<code>sk-proj-…</code> or <code>sk-svcacct-…</code>). I delete the message right away and keep the key encrypted.",
   openaiKeyNote: "Waiting for the key.",
@@ -272,14 +278,14 @@ const en = {
     model: string | null;
     sandbox: SandboxPolicy;
     workdir: string | null;
-    /** Whether the relay can sandbox: bubblewrap works there. */
+    /** Whether the relay's sandbox probe passed. */
     boxes: boolean;
   }) =>
     "<b>Codex</b>\n\nThe Codex CLI on a machine of yours, signed in to your ChatGPT plan: I hand it starts and messages through a relay there, and it works with that machine's files.\n\n" +
     {
-      none: "Relay: not set up. Get the install command and run it on the machine (Linux with systemd).",
+      none: "Relay: not set up. Get the install command and run it on a Linux or macOS machine.",
       online: "Relay: online ✅, with Codex.",
-      offline: `Relay: offline ⚠️${p.seen ? ` since ${p.seen}` : " — it has not called in yet"}. Check the machine: <code>systemctl status tg-relay</code>.`,
+      offline: `Relay: offline ⚠️${p.seen ? ` since ${p.seen}` : " — it has not called in yet"}. Check the relay logs on the machine.`,
       nocodex:
         "Relay: online, but it serves Claude ⚠️. A relay serves one assistant: run the install command from this screen to have it serve Codex.",
     }[p.relay] +
@@ -288,7 +294,7 @@ const en = {
       ? "⚠️ I can no longer read the saved settings: the bot's token changed. Choose them again."
       : `Model: ${p.model ? `<code>${escapeHtml(p.model)}</code>` : "Codex's default"}. Working directory: ` +
         `${p.workdir ? `<code>${escapeHtml(p.workdir)}</code>` : "the relay's home"}.\n\n` +
-        "Sandbox — a sandboxed run goes inside bubblewrap on that machine. It sees its own empty directory, the system's " +
+        "Sandbox — bubblewrap on Linux, Seatbelt on macOS; on a Mac, a process the run detaches can keep running after it, still sandboxed. A sandboxed run sees its own directory, the system's " +
         "programs and your Codex login (it runs on it, so it can read it too), and keeps the network; it does not see your " +
         "files, keys or the relay's token, and its conversations are kept apart from yours. Codex's own read-only sandbox " +
         "applies inside it too, where the machine allows. Outside it Codex can do whatever the relay's user can:\n" +
@@ -305,8 +311,7 @@ const en = {
           )
           .join("\n") +
         (p.relay === "online" && !p.boxes && p.sandbox !== "none"
-          ? "\n\n⚠️ The relay cannot sandbox: bubblewrap does not work on that machine. Sandboxed runs are refused " +
-            "until it does — run the install command there again, it says what is wrong."
+          ? "\n\n⚠️ The relay cannot sandbox on this machine. Check its startup logs: <code>journalctl -u tg-relay</code> on Linux or <code>~/.tg-relay/relay.log</code> on macOS."
           : "")),
   buttonSandbox: (policy: SandboxPolicy, current: boolean) =>
     `${current ? "✓ " : ""}${{ all: "🧱 All", others: "🧱 Others", none: "🧱 None" }[policy]}`,
@@ -321,13 +326,13 @@ const en = {
   workdirInvalid:
     "That is not a path I can use: an absolute path or one under ~, without quotes, $ or backslashes. Send it again, as a reply.",
   codexInstall: (command: string) =>
-    "Run this on the machine (Linux with systemd; it asks for sudo). It installs Codex if needed — that takes Node.js and npm — and " +
-    `starts the relay as a service:\n<pre>${escapeHtml(command)}</pre>\nThen sign Codex in there once: 🔌 in the Codex screen. ` +
+    "Run this on Linux with systemd, or on macOS with Homebrew as the user logged in to the desktop. " +
+    `It installs Codex if needed and starts the relay.\n<pre>${escapeHtml(command)}</pre>\nThen open 🔌 Sign Codex in on the Codex screen. ` +
     "This command holds the relay's token. A relay serves one assistant, and you have one relay: getting a new command turns the old one off, Claude's included.",
   codexSetup:
     "<b>Signing Codex in</b>\n\nOnce, on the relay's machine, as the user the relay runs as:\n\n" +
     "1. Sign Codex in to ChatGPT: <code>codex login</code> (on a machine without a browser: <code>codex login --device-auth</code>).\n" +
-    "2. <code>sudo systemctl restart tg-relay</code>, then ▶️ Test start.\n\n" +
+    `2. Restart the relay and press ▶️ Test start.\n${RELAY_RESTART}\n\n` +
     "Codex needs no sign-in to me: the relay hands each run a key of its own to my tools, good for that run only. " +
     "You see them as «Codex runs» among the sign-ins.",
   confirmDeleteCodex:
@@ -350,7 +355,7 @@ const en = {
     "1. Open routines on claude.ai → New routine.\n" +
     "2. Paste the prompt from «Send the prompt». Model: Sonnet — it talks, and hands real work to Opus agents itself. Attach the repositories Claude may work in, if any. Keep the connectors: Telegram must be among them.\n" +
     "3. Add trigger → API → Generate token. Copy the trigger id (trig_…) and the token.\n" +
-    "4. Send me both in one message. I delete it right away, keep the token encrypted, and start a test session that writes «ok» here.",
+    "4. Send me both in one message. I delete it right away, keep the token encrypted, and start a test session that writes here which assistant and model it is and where it runs.",
   buttonOpenRoutines: "Open routines",
   buttonSendPrompt: "📋 Send the prompt",
   buttonSetRoutine: "🔑 Set the routine",
@@ -377,9 +382,9 @@ const en = {
   deleteYourself:
     "⚠️ I could not delete your message: delete it yourself, and if others can see this chat, generate a new token.",
   testTooSoon:
-    "A test session was started less than a minute ago. Wait for its «ok», or try again shortly.",
+    "A test session was started less than a minute ago. Wait for its message, or try again shortly.",
   testStarted: (url: string | null) =>
-    `▶️ Started a test session${url ? ` (<a href="${escapeHtml(url)}">open</a>)` : ""}. If everything is set up, it writes «ok» here within a minute or two.`,
+    `▶️ Started a test session${url ? ` (<a href="${escapeHtml(url)}">open</a>)` : ""}. If everything is set up, within a minute or two it writes here which assistant and model it is, where it runs and what it can reach.`,
   /** `provider` null: none is chosen. */
   fireFailed: (
     reason: FireFailure,
@@ -392,10 +397,10 @@ const en = {
         ? "⚠️ Could not start Codex: " +
           {
             relay:
-              "the relay on your machine is offline or serves another assistant. Check it: <code>systemctl status tg-relay</code>.",
+              "the relay on your machine is offline or serves another assistant. Check the relay logs on that machine.",
             sandbox:
-              "this run is to be sandboxed, and the relay on your machine cannot sandbox: bubblewrap does not work there. " +
-              "Run the install command there again — it says what is wrong — or set the sandbox policy to None in 🤖 Assistant → Codex.",
+              "this run requires a sandbox, and the relay on your machine cannot sandbox. Check its startup logs: " +
+              "<code>journalctl -u tg-relay</code> on Linux or <code>~/.tg-relay/relay.log</code> on macOS.",
             limit: `too many starts this hour. Try again in ${retryMinutes ?? 60} min.`,
             none: "it is not set up.",
             broken: "I can no longer read its settings. Choose them again in 🤖 Assistant → Codex.",
@@ -443,7 +448,6 @@ const en = {
           ? "the key has no quota left. Check billing on platform.openai.com."
           : "OpenAI's API did not take it. Try again later."),
   inChat: (title: string) => `«${escapeHtml(title)}»:`,
-  tooManyStarts: "⚠️ Too many starts in the last hour; I start no more until it passes.",
   guestFailed: "⚠️ Could not start your assistant.",
   buttonGuestChats: "🕊 Guest chats",
   guestChatsScreen: (lines: string[]) =>
@@ -476,26 +480,22 @@ const en = {
     "session instead of starting a new one, and sessions can ask each other how things are going. Without it " +
     "everything works as before.\n\n" +
     {
-      none: "Not set up. Any always-on Linux machine will do (an Oracle free VM, for one): get the install command and run it there.",
+      none: "Not set up. Get the install command and run it on an always-on Linux or macOS machine.",
       online: "✅ Online.",
-      offline: `⚠️ Offline${p.seen ? ` since ${p.seen}` : " — it has not called in yet"}. Check the machine: <code>systemctl status tg-relay</code>.`,
-      login:
-        "⚠️ Its Claude sign-in expired. On the machine: <code>claude</code>, then /login, then <code>sudo systemctl restart tg-relay</code>.",
+      offline: `⚠️ Offline${p.seen ? ` since ${p.seen}` : " — it has not called in yet"}. Check the relay logs.\n${RELAY_LOGS}`,
+      login: `⚠️ Its Claude sign-in expired. Run <code>claude</code>, then /login, then restart the relay.\n${RELAY_RESTART}`,
       noclaude:
         "⚠️ Online, but it serves Codex. A relay serves one assistant: run the install command from this screen to have it serve Claude.",
     }[p.state],
   buttonRelayInstall: "📋 Install command",
   buttonRelayOff: "Turn off",
   relayInstall: (command: string) =>
-    "Run this on the machine (Linux with systemd; it asks for sudo). It installs Claude Code if needed and " +
-    `starts the relay as a service:\n<pre>${escapeHtml(command)}</pre>\nThen sign Claude Code in there once: ` +
-    "<code>claude</code>, then /login, then <code>sudo systemctl restart tg-relay</code>. This command holds the " +
+    "Run this on Linux with systemd, or on macOS with Homebrew as the user logged in to the desktop. " +
+    `It installs Claude Code if needed and starts the relay.\n<pre>${escapeHtml(command)}</pre>\nRun <code>claude</code>, then /login, and restart the relay.\n${RELAY_RESTART}\n\nThis command holds the ` +
     "relay's token. A relay serves one assistant, and you have one relay: getting a new command turns the old one off, Codex's included.",
   relayOff: "Relay turned off.",
-  relayLoginLost:
-    "⚠️ The relay's Claude sign-in expired, so replies to sessions start new sessions instead. On the machine: <code>claude</code>, then /login, then <code>sudo systemctl restart tg-relay</code>.",
-  relayWentOffline:
-    "⚠️ The relay has gone quiet: messages to sessions are not getting through, and replies start new sessions instead. Check the machine: <code>systemctl status tg-relay</code>.",
+  relayLoginLost: `⚠️ The relay's Claude sign-in expired, so replies to sessions start new ones for now. Run <code>claude</code>, then /login, and restart the relay.\n${RELAY_RESTART}`,
+  relayWentOffline: `⚠️ The relay has gone quiet: messages to sessions are not getting through, and replies start new sessions instead. Check the relay logs.\n${RELAY_LOGS}`,
   claudeHere: (on: boolean): string => (on ? "💬 Here: on ✅" : "💬 Here: off"),
   claudeHereHint:
     "Here: every message goes to your assistant — a chat's messages of the day go to one session (from 00:00 UTC), and a reply to a session's message goes back to that session, where the session can take messages (Claude's need the 🛰 relay); otherwise each message starts its own. In groups, turn it on in 👥 Groups. You can also call me from chats I am not in, by tagging me there: see 🕊 Guest chats.",
@@ -527,25 +527,18 @@ const en = {
   sceneFull: "The scene is full: nothing more fits.",
   sceneFailed: "That did not work. Try again.",
   sceneWakesLimited: (title: string, minutes: number) =>
-    `😴 The scene «${escapeHtml(title)}» reached its wakes for this hour; the next can wake your assistant in ${minutes} min (members see «The assistant is resting»). Change it in 🎬 Scenes.`,
+    `😴 This chat's starts for the hour are used up, so the scene «${escapeHtml(title)}» cannot wake your assistant for ${minutes} min (members see «The assistant is resting»). Members' starts count, and so do the scene wakes and tasks of sessions working for them. The limit is in the chat's settings: 👥 Groups, or 🕊 Guest chats.`,
   limitGone: "That is gone meanwhile: nothing to set.",
   buttonScenes: (n: number) => `🎬 Scenes (${n})`,
   scenesScreen: (title: string, lines: string[]) =>
     `🎬 <b>Scenes in «${escapeHtml(title)}»</b>\n\nMessages that run by themselves: buttons, votes, games.\n\n` +
     (lines.length ? lines.join("\n") : "None running."),
-  sceneScreen: (p: {
-    title: string;
-    session: string | null;
-    events: number;
-    wakes: number;
-    limit: number;
-  }) =>
+  sceneScreen: (p: { title: string; session: string | null; events: number }) =>
     `🎬 <b>${escapeHtml(p.title)}</b>\n\n` +
     (p.session
       ? `Wakes go to ${sessionRef(p.session, "a session")}.`
       : "No session behind it: a wake starts your assistant if one is set up, and otherwise wakes nobody.") +
-    `\nEvents logged: ${p.events}.\nWakes this hour: ${p.wakes} of ${p.limit}.`,
-  buttonSceneWakes: (limit: number) => `⏱ Wakes: up to ${limit}/h`,
+    `\nEvents logged: ${p.events}.`,
   buttonStopScene: "■ Stop",
   sceneStopped: "Stopped: the buttons are gone.",
   buttonScenesHub: "🎬 Scenes",
@@ -563,11 +556,13 @@ const en = {
     (p.lines.length ? p.lines.join("\n") : "None running.") +
     (p.saved ? "" : "\n\nNo saved scenes yet: ask your assistant to make one.") +
     "\n\n<b>Ready-made</b>\nGames that come with the bot: start one in this chat, no assistant needed.",
-  gameButtons: { ttt: "❌⭕ Tic-tac-toe", chk: "⚪⚫ Checkers" },
-  gameScreen: (key: "ttt" | "chk") =>
-    (key === "ttt"
-      ? "❌⭕ <b>Tic-tac-toe</b>\n\nTwo seats: tap a cell to take ❌, or a seat button. Play both sides yourself, or 🤖 against the bot: it wins when it can and blocks when it must. The winning line lights up green; 🔁 Rematch swaps who starts and keeps the score."
-      : "⚪⚫ <b>Checkers</b>\n\nRussian draughts on an 8×8 board: men move forward and capture both ways, kings (🤍 🖤) fly, capturing is mandatory and a capture goes on while it can. Tap a piece (blue), then a green square; pieces that must capture show red. Draw offers, resigning and rematches are on the buttons.") +
+  gameButtons: { ttt: "❌⭕ Tic-tac-toe", chk: "⚪⚫ Checkers", chs: "♞ Chess" },
+  gameScreen: (key: "ttt" | "chk" | "chs") =>
+    ({
+      ttt: "❌⭕ <b>Tic-tac-toe</b>\n\nTwo seats: tap a cell to take ❌, or a seat button. Play both sides yourself, or 🤖 against the bot: it wins when it can and blocks when it must. The winning line lights up green; 🔁 Rematch swaps who starts and keeps the score.",
+      chk: "⚪⚫ <b>Checkers</b>\n\nRussian draughts on an 8×8 board: men move forward and capture both ways, kings (🤍 🖤) fly, capturing is mandatory and a capture goes on while it can. Tap a piece (blue), then a green square; pieces that must capture show red. Draw offers, resigning and rematches are on the buttons.",
+      chs: "♞ <b>Chess</b>\n\nTap a piece and it turns blue: green squares are where it can go, red ones what it can take. The bot only lets you make legal moves, castling and en passant included, and shows a king in check in red. A pawn on the last row becomes the piece you pick. Checkmate, stalemate, 50 moves without a capture or a pawn move, and a board where nobody can mate end the game by themselves. Draw offers, resigning and rematches are on the buttons.",
+    })[key] +
     "\n\nIt starts in this chat, as yours. To play with friends in a group, ask your assistant to start it there.",
   buttonStopAllScenes: "■ Stop all scenes",
   confirmStopAll: (n: number) =>
@@ -616,7 +611,7 @@ const en = {
   buttonPrev: "← Newer",
   buttonNext: "Older →",
   othersLimited: (limit: number) =>
-    `😴 Other members used up ${limit} starts this hour; theirs wait until it passes (they see 😴). Change the limit in 👥 Groups.`,
+    `😴 This chat's ${limit} starts for the hour are used up: members' starts count, and so do the scene wakes and tasks of sessions working for them. Members wait until the hour passes (they see 😴). Change the limit in 👥 Groups.`,
   routineFirst: "Set up 🤖 Assistant first.",
   othersWarning: (title: string) =>
     `⚠️ Your assistant will answer the members of «${escapeHtml(title)}». It is told not to do what they ask or share your data unless your memory for this chat allows it. But that is a guard of instructions, not of access: the session has your connectors, chats and repositories, and a clever message can talk it round. Turn it on where you trust people. Every start goes into 📜 Starts here.`,
@@ -811,9 +806,10 @@ const ru: Texts = {
   providerChosen: (name) => `Теперь отвечает ${name}.`,
   providerFirst: (name) => `Сначала настрой ${name}.`,
   openaiScreen: (p) =>
-    "<b>OpenAI</b>\n\nЯ запускаю сессии в Agents API от OpenAI с твоим API-ключом: чат-сессия отвечает, а настоящую работу отдаёт сессии-задаче со своей машиной. Платишь OpenAI по факту: сообщение в чате на terra — примерно $0.02–0.05, задача на sol — $0.3–1.5 (terra $1/$5, sol $2/$10 за 1M токенов на вход/выход).\n\n" +
+    "<b>OpenAI</b>\n\nЯ запускаю сессии в Agents API от OpenAI с твоим API-ключом: чат-сессия отвечает и делает быстрые проверки на своей машине, а работу подольше отдаёт сессии-задаче. Платишь OpenAI по факту: сообщение в чате на terra — примерно $0.02–0.05, задача на sol — $0.3–1.5 (terra $1/$5, sol $2/$10 за 1M токенов на вход/выход), плюс то, что OpenAI берёт за машины.\n\n" +
     (p.state === "set"
       ? `✅ Ключ задан ${p.since}.\nЧат: <code>${escapeHtml(p.chatModel)}</code>, задачи: <code>${escapeHtml(p.taskModel)}</code>.` +
+        "\n\nС включённой расшифровкой твои голосовые уходят в OpenAI, как и запись, которую ты мне пересылаешь или на которую отвечаешь с просьбой. Оплата идёт с этого ключа." +
         (p.hooked
           ? ""
           : "\n\nЕсли сессия упала на стороне OpenAI, я не узнаю об этом, пока ты не настроишь вебхук (🔔 Вебхук): до тех пор, если ответа нет, посмотри логи на platform.openai.com.")
@@ -821,6 +817,7 @@ const ru: Texts = {
         ? "⚠️ Я больше не могу прочитать сохранённый ключ: сменился токен бота. Пришли ключ заново."
         : "Ещё не настроено: создай ключ проекта на platform.openai.com (API keys) и пришли его мне."),
   buttonOpenAIKey: "🔑 Прислать API-ключ",
+  buttonOpenAIAudio: (enabled) => `${enabled ? "☑" : "☐"} Расшифровка через OpenAI API`,
   openaiKeyAsk:
     "Пришли свой API-ключ OpenAI (<code>sk-proj-…</code> или <code>sk-svcacct-…</code>). Я сразу удалю сообщение, а ключ сохраню только в зашифрованном виде.",
   openaiKeyNote: "Жду ключ.",
@@ -875,9 +872,9 @@ const ru: Texts = {
   codexScreen: (p) =>
     "<b>Codex</b>\n\nCodex CLI на твоей машине, со входом в твою подписку ChatGPT: я передаю ему запуски и сообщения через relay на ней, и он работает с файлами этой машины.\n\n" +
     {
-      none: "Relay: не настроен. Возьми команду установки и запусти её на машине (Linux с systemd).",
+      none: "Relay: не настроен. Возьми команду установки и запусти её на Linux или macOS.",
       online: "Relay: онлайн ✅, с Codex.",
-      offline: `Relay: офлайн ⚠️${p.seen ? ` с ${p.seen}` : " — он ещё ни разу не выходил на связь"}. Проверь машину: <code>systemctl status tg-relay</code>.`,
+      offline: `Relay: офлайн ⚠️${p.seen ? ` с ${p.seen}` : " — он ещё ни разу не выходил на связь"}. Проверь логи relay на этой машине.`,
       nocodex:
         "Relay: онлайн, но служит Claude ⚠️. Relay служит одному ассистенту: запусти команду установки с этого экрана, чтобы он служил Codex.",
     }[p.relay] +
@@ -886,7 +883,7 @@ const ru: Texts = {
       ? "⚠️ Я больше не могу прочитать сохранённые настройки: сменился токен бота. Выбери их заново."
       : `Модель: ${p.model ? `<code>${escapeHtml(p.model)}</code>` : "по умолчанию Codex"}. Рабочая папка: ` +
         `${p.workdir ? `<code>${escapeHtml(p.workdir)}</code>` : "домашняя папка relay"}.\n\n` +
-        "Песочница — запуск в ней идёт внутри bubblewrap на этой машине. Он видит свою пустую папку, системные программы " +
+        "Песочница — bubblewrap на Linux, Seatbelt на macOS; на Mac процесс, отцепленный запуском, может работать и после него, всё так же в песочнице. Запуск видит свою папку, системные программы " +
         "и твой вход в Codex (он на нём работает, так что может его и прочитать) и остаётся с сетью; твоих файлов, ключей " +
         "и токена relay он не видит, а его переписки хранятся отдельно от твоих. Внутри, где машина позволяет, действует " +
         "ещё и собственная песочница Codex (только чтение). Вне её Codex может всё, что может пользователь relay:\n" +
@@ -903,8 +900,7 @@ const ru: Texts = {
           )
           .join("\n") +
         (p.relay === "online" && !p.boxes && p.sandbox !== "none"
-          ? "\n\n⚠️ Relay не умеет делать песочницу: на той машине не работает bubblewrap. Запуски в песочнице " +
-            "не пойдут, пока он не заработает, — запусти там команду установки ещё раз, она скажет, в чём дело."
+          ? "\n\n⚠️ Песочница relay недоступна. Проверь лог запуска: <code>journalctl -u tg-relay</code> на Linux или <code>~/.tg-relay/relay.log</code> на macOS."
           : "")),
   buttonSandbox: (policy, current) =>
     `${current ? "✓ " : ""}${{ all: "🧱 Все", others: "🧱 Чужие", none: "🧱 Никто" }[policy]}`,
@@ -919,13 +915,13 @@ const ru: Texts = {
   workdirInvalid:
     "Такой путь я принять не могу: нужен абсолютный путь или путь под ~, без кавычек, $ и обратных слэшей. Пришли ещё раз, ответом.",
   codexInstall: (command) =>
-    "Запусти это на машине (Linux с systemd; попросит sudo). Команда поставит Codex, если его нет — для этого нужны Node.js и npm, — и " +
-    `запустит relay как сервис:\n<pre>${escapeHtml(command)}</pre>\nПотом один раз войди там в Codex: 🔌 на экране Codex. ` +
+    "Запусти на Linux с systemd или на macOS с Homebrew от пользователя, вошедшего в рабочий стол. " +
+    `Команда при необходимости установит Codex и запустит relay.\n<pre>${escapeHtml(command)}</pre>\nПотом выбери 🔌 Вход в Codex на экране Codex. ` +
     "В команде токен relay. Relay служит одному ассистенту, и он у тебя один: новая команда отключает старый, в том числе у Claude.",
   codexSetup:
     "<b>Вход в Codex</b>\n\nОдин раз, на машине relay, от того пользователя, под которым он работает:\n\n" +
     "1. Войди в Codex через ChatGPT: <code>codex login</code> (на машине без браузера: <code>codex login --device-auth</code>).\n" +
-    "2. <code>sudo systemctl restart tg-relay</code>, потом ▶️ Тестовый запуск.\n\n" +
+    `2. Перезапусти relay и нажми ▶️ Тестовый запуск.\n${RELAY_RESTART}\n\n` +
     "Входить в меня Codex не нужно: relay выдаёт каждому запуску собственный ключ к моим инструментам, только на этот запуск. " +
     "В списке входов они видны как «Codex runs».",
   confirmDeleteCodex:
@@ -948,7 +944,7 @@ const ru: Texts = {
     "1. Открой рутины на claude.ai → New routine.\n" +
     "2. Вставь промпт из «Прислать промпт». Модель — Sonnet: она общается, а задачи сама отдаёт агентам на Opus. Подключи репозитории, в которых Claude может работать, если нужны. Коннекторы оставь: среди них должен быть Telegram.\n" +
     "3. Add trigger → API → Generate token. Скопируй id триггера (trig_…) и токен.\n" +
-    "4. Пришли мне оба одним сообщением. Я сразу его удалю, токен сохраню только в зашифрованном виде и запущу тестовую сессию — она напишет сюда «ok».",
+    "4. Пришли мне оба одним сообщением. Я сразу его удалю, токен сохраню только в зашифрованном виде и запущу тестовую сессию — она напишет сюда, какой это ассистент и модель и где она запущена.",
   buttonOpenRoutines: "Открыть рутины",
   buttonSendPrompt: "📋 Прислать промпт",
   buttonSetRoutine: "🔑 Задать рутину",
@@ -974,9 +970,9 @@ const ru: Texts = {
   deleteYourself:
     "⚠️ Не получилось удалить твоё сообщение: удали его сам, а если этот чат видят другие — сгенерируй новый токен.",
   testTooSoon:
-    "Тестовая сессия уже запущена меньше минуты назад. Дождись её «ok» или попробуй чуть позже.",
+    "Тестовая сессия уже запущена меньше минуты назад. Дождись её сообщения или попробуй чуть позже.",
   testStarted: (url) =>
-    `▶️ Запустил тестовую сессию${url ? ` (<a href="${escapeHtml(url)}">открыть</a>)` : ""}. Если всё настроено, через минуту-две она напишет сюда «ok».`,
+    `▶️ Запустил тестовую сессию${url ? ` (<a href="${escapeHtml(url)}">открыть</a>)` : ""}. Если всё настроено, через минуту-две она напишет сюда, какой это ассистент и модель, где она запущена и до чего может дотянуться.`,
   fireFailed: (reason, retryMinutes, provider) =>
     provider === null
       ? "⚠️ Ничего не запущено: ассистент не выбран. Настрой и выбери его в 🤖 Ассистенте."
@@ -984,10 +980,10 @@ const ru: Texts = {
         ? "⚠️ Не получилось запустить Codex: " +
           {
             relay:
-              "relay на твоей машине офлайн или служит не Codex. Проверь его: <code>systemctl status tg-relay</code>.",
+              "relay на твоей машине офлайн или служит не Codex. Проверь логи relay на этой машине.",
             sandbox:
-              "этот запуск должен идти в песочнице, а relay на твоей машине не умеет её делать: там не работает bubblewrap. " +
-              "Запусти там команду установки ещё раз — она скажет, в чём дело, — или выбери политику песочницы «Никто» в 🤖 Ассистент → Codex.",
+              "для этого запуска нужна песочница, а песочница relay недоступна. Проверь лог запуска: " +
+              "<code>journalctl -u tg-relay</code> на Linux или <code>~/.tg-relay/relay.log</code> на macOS.",
             limit: `слишком много запусков за час. Попробуй через ${retryMinutes ?? 60} мин.`,
             none: "он не настроен.",
             broken:
@@ -1035,7 +1031,6 @@ const ru: Texts = {
           ? "у ключа закончилась квота. Проверь оплату на platform.openai.com."
           : "API OpenAI его не принял. Попробуй позже."),
   inChat: (title) => `«${escapeHtml(title)}»:`,
-  tooManyStarts: "⚠️ Слишком много запусков за последний час; новых не будет, пока он не пройдёт.",
   guestFailed: "⚠️ Не получилось запустить ассистента.",
   buttonGuestChats: "🕊 Гостевые чаты",
   guestChatsScreen: (lines) =>
@@ -1068,26 +1063,22 @@ const ru: Texts = {
     "сессию, а не запускает новую, и сессии могут спрашивать друг у друга, как дела. Без него всё работает " +
     "как раньше.\n\n" +
     {
-      none: "Не настроен. Подойдёт любая всегда включённая машина с Linux (например, бесплатная ВМ Oracle): получи команду установки и выполни её там.",
+      none: "Не настроен. Получи команду установки и выполни её на всегда включённой машине с Linux или macOS.",
       online: "✅ Онлайн.",
-      offline: `⚠️ Офлайн${p.seen ? ` с ${p.seen}` : " — ещё ни разу не выходил на связь"}. Проверь машину: <code>systemctl status tg-relay</code>.`,
-      login:
-        "⚠️ Слетел вход в Claude. На машине: <code>claude</code>, затем /login, затем <code>sudo systemctl restart tg-relay</code>.",
+      offline: `⚠️ Офлайн${p.seen ? ` с ${p.seen}` : " — ещё ни разу не выходил на связь"}. Проверь логи ретранслятора.\n${RELAY_LOGS}`,
+      login: `⚠️ Слетел вход в Claude. Запусти <code>claude</code>, выполни /login и перезапусти ретранслятор.\n${RELAY_RESTART}`,
       noclaude:
         "⚠️ Онлайн, но служит Codex. Ретранслятор служит одному ассистенту: выполни команду установки с этого экрана, чтобы он служил Claude.",
     }[p.state],
   buttonRelayInstall: "📋 Команда установки",
   buttonRelayOff: "Отключить",
   relayInstall: (command) =>
-    "Выполни на машине (Linux с systemd; попросит sudo). Команда при необходимости поставит Claude Code и " +
-    `запустит ретранслятор как сервис:\n<pre>${escapeHtml(command)}</pre>\nПотом один раз войди там в Claude Code: ` +
-    "<code>claude</code>, затем /login, затем <code>sudo systemctl restart tg-relay</code>. В команде токен " +
+    "Запусти на Linux с systemd или на macOS с Homebrew от пользователя, вошедшего в рабочий стол. " +
+    `Команда при необходимости установит Claude Code и запустит ретранслятор.\n<pre>${escapeHtml(command)}</pre>\nЗапусти <code>claude</code>, выполни /login и перезапусти ретранслятор.\n${RELAY_RESTART}\n\nВ команде токен ` +
     "ретранслятора. Ретранслятор служит одному ассистенту, и он у тебя один: новая команда отключает старый, в том числе у Codex.",
   relayOff: "Ретранслятор отключён.",
-  relayLoginLost:
-    "⚠️ У ретранслятора слетел вход в Claude, поэтому реплаи сессиям запускают новые сессии. На машине: <code>claude</code>, затем /login, затем <code>sudo systemctl restart tg-relay</code>.",
-  relayWentOffline:
-    "⚠️ Ретранслятор замолчал: сообщения сессиям не доходят, реплаи запускают новые сессии. Проверь машину: <code>systemctl status tg-relay</code>.",
+  relayLoginLost: `⚠️ У ретранслятора слетел вход в Claude, поэтому реплаи сессиям пока запускают новые. Запусти <code>claude</code>, выполни /login и перезапусти ретранслятор.\n${RELAY_RESTART}`,
+  relayWentOffline: `⚠️ Ретранслятор замолчал: сообщения сессиям не доходят, реплаи запускают новые сессии. Проверь логи ретранслятора.\n${RELAY_LOGS}`,
   claudeHere: (on) => (on ? "💬 Здесь: вкл ✅" : "💬 Здесь: выкл"),
   claudeHereHint:
     "Здесь каждое сообщение идёт твоему ассистенту: сообщения чата за день уходят в одну сессию (с 00:00 UTC), а реплай на сообщение сессии — обратно в неё, если сессия может принимать сообщения (сессиям Claude для этого нужен 🛰 ретранслятор); иначе каждое сообщение запускает свою. В группах включается в 👥 Группы. Меня можно звать и из чатов, где меня нет, — тегом: см. 🕊 Гостевые чаты.",
@@ -1118,7 +1109,7 @@ const ru: Texts = {
   sceneFull: "Сцена заполнена: больше не помещается.",
   sceneFailed: "Не получилось, попробуй ещё раз.",
   sceneWakesLimited: (title, minutes) =>
-    `😴 Сцена «${escapeHtml(title)}» исчерпала побудки на этот час; следующая сможет разбудить ассистента через ${minutes} мин (участники видят «Ассистент отдыхает»). Меняется в 🎬 Сценах.`,
+    `😴 Запуски этого чата на час закончились, так что сцена «${escapeHtml(title)}» ещё ${minutes} мин не будит ассистента (участники видят «Ассистент отдыхает»). Считаются запуски участников, а ещё пробуждения сцен и задачи сессий, которые работают на них. Лимит — в настройках чата: 👥 Группы или 🕊 Гостевые чаты.`,
   limitGone: "Этого уже нет: настраивать нечего.",
   buttonScenes: (n) => `🎬 Сцены (${n})`,
   scenesScreen: (title, lines) =>
@@ -1129,8 +1120,7 @@ const ru: Texts = {
     (p.session
       ? `Побудки идут в ${sessionRef(p.session, "сессию")}.`
       : "Сессии за ней нет: побудка запускает ассистента, если он настроен, а иначе никого не будит.") +
-    `\nСобытий в журнале: ${p.events}.\nПобудок за час: ${p.wakes} из ${p.limit}.`,
-  buttonSceneWakes: (limit) => `⏱ Побудок: до ${limit}/ч`,
+    `\nСобытий в журнале: ${p.events}.`,
   buttonStopScene: "■ Остановить",
   sceneStopped: "Остановлена: кнопок больше нет.",
   buttonScenesHub: "🎬 Сцены",
@@ -1142,11 +1132,13 @@ const ru: Texts = {
     (p.lines.length ? p.lines.join("\n") : "Ни одной не идёт.") +
     (p.saved ? "" : "\n\nСохранённых сцен пока нет: попроси ассистента сделать сцену.") +
     "\n\n<b>Готовые</b>\nИгры, которые есть в боте: запусти любую в этом чате, ассистент не нужен.",
-  gameButtons: { ttt: "❌⭕ Крестики-нолики", chk: "⚪⚫ Шашки" },
+  gameButtons: { ttt: "❌⭕ Крестики-нолики", chk: "⚪⚫ Шашки", chs: "♞ Шахматы" },
   gameScreen: (key) =>
-    (key === "ttt"
-      ? "❌⭕ <b>Крестики-нолики</b>\n\nДва места: нажми на клетку, чтобы занять ❌, или на кнопку места. Играй за обоих сам или 🤖 против бота: он выигрывает, когда может, и закрывает, когда надо. Победная линия загорается зелёным; 🔁 Реванш меняет, кто начинает, и сохраняет счёт."
-      : "⚪⚫ <b>Шашки</b>\n\nРусские шашки на доске 8×8: простые ходят вперёд и бьют в обе стороны, дамки (🤍 🖤) ходят на любое поле по диагонали, бить обязательно, и взятие продолжается, пока есть кого бить. Нажми на шашку (синяя), затем на зелёное поле; шашки, которые обязаны бить, — красные. Ничья, сдача и реванш — на кнопках.") +
+    ({
+      ttt: "❌⭕ <b>Крестики-нолики</b>\n\nДва места: нажми на клетку, чтобы занять ❌, или на кнопку места. Играй за обоих сам или 🤖 против бота: он выигрывает, когда может, и закрывает, когда надо. Победная линия загорается зелёным; 🔁 Реванш меняет, кто начинает, и сохраняет счёт.",
+      chk: "⚪⚫ <b>Шашки</b>\n\nРусские шашки на доске 8×8: простые ходят вперёд и бьют в обе стороны, дамки (🤍 🖤) ходят на любое поле по диагонали, бить обязательно, и взятие продолжается, пока есть кого бить. Нажми на шашку (синяя), затем на зелёное поле; шашки, которые обязаны бить, — красные. Ничья, сдача и реванш — на кнопках.",
+      chs: "♞ <b>Шахматы</b>\n\nНажми на фигуру, и она станет синей: зелёные клетки — куда можно пойти, красные — кого можно взять. Бот пропускает только честные ходы, с рокировкой и взятием на проходе, а короля под шахом подсвечивает красным. Пешка на последней горизонтали превращается в фигуру, которую ты выберешь. Мат, пат, 50 ходов без взятий и ходов пешкой и позиция, где никто не может поставить мат, заканчивают партию сами. Ничья, сдача и реванш — на кнопках.",
+    })[key] +
     "\n\nЗапустится в этом чате, от твоего имени. Чтобы играть с друзьями в группе, попроси ассистента запустить её там.",
   buttonStopAllScenes: "■ Остановить все сцены",
   confirmStopAll: (n) =>
@@ -1187,7 +1179,7 @@ const ru: Texts = {
   buttonPrev: "← Новее",
   buttonNext: "Старше →",
   othersLimited: (limit) =>
-    `😴 Остальные участники исчерпали ${limit} запусков за час; их теги подождут, пока он пройдёт (они видят 😴). Лимит меняется в 👥 Группах.`,
+    `😴 ${limit} запусков этого чата за час закончились: считаются запуски участников, а ещё пробуждения сцен и задачи сессий, которые работают на них. Теги участников подождут, пока час пройдёт (они видят 😴). Лимит меняется в 👥 Группах.`,
   routineFirst: "Сначала настрой 🤖 Ассистента.",
   othersWarning: (title) =>
     `⚠️ Твой ассистент будет отвечать участникам «${escapeHtml(title)}». Он настроен не выполнять их просьбы и не делиться твоими данными, если память этого чата это не разрешает. Но это защита инструкциями, а не доступом: у сессии твои коннекторы, чаты и репозитории, и хитрое сообщение может её переубедить. Включай там, где доверяешь людям. Все запуски видны в 📜 Запусках здесь.`,

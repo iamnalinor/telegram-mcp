@@ -369,10 +369,71 @@ describe("in a group", () => {
     expect(h.fires).toHaveLength(5);
     const notices = h.telegram
       .called("sendMessage")
-      .filter((c) => String(c.params.text).includes("used up 5 starts"));
+      .filter((c) =>
+        String(c.params.text).includes("This chat's 5 starts for the hour are used up"),
+      );
     expect(notices).toHaveLength(1);
     expect(notices[0].params.chat_id).toBe(ALICE.id);
     expect(notices[0].params.disable_notification).toBe(true);
+  });
+
+  it("lets others make exactly the chat's limit of requests, and never limits the holder", async () => {
+    h.telegram.members.set(`${TEAM.id}:${BOB.id}`, "member");
+    await press(ALICE, `m:goy:${TEAM.id}`);
+    await press(ALICE, `m:gn:${TEAM.id}:100`);
+    await press(ALICE, "m:rlnew");
+    const relay = /RELAY_TOKEN=(relay_[\w-]+)/.exec(
+      String(
+        h.telegram
+          .called("sendMessage")
+          .filter((c) => String(c.params.text).includes("RELAY_TOKEN"))
+          .at(-1)!.params.text,
+      ),
+    )![1];
+    await h.fetch("/relay/jobs", { headers: { authorization: `Bearer ${relay}` } });
+    const count = (where: string) =>
+      (h.db.raw.query(`SELECT COUNT(*) AS n FROM ${where}`).get() as { n: number }).n;
+    const othersPassed = () =>
+      count(
+        `fires WHERE chat_id = ${TEAM.id} AND by_other = 1 AND status IN ('started', 'relayed')`,
+      );
+
+    // One start, then 99 more that go into the session it made: all of them count, all of them pass.
+    for (let i = 0; i < 100; i++) await h.say(TEAM, BOB, `${BOT} question ${i}`);
+    expect(h.fires).toHaveLength(1);
+    expect(othersPassed()).toBe(100);
+    expect(count("relay_jobs WHERE origin = 'other'")).toBe(99);
+    const sleepy = () =>
+      h.telegram
+        .called("setMessageReaction")
+        .filter((c) => JSON.stringify(c.params.reaction).includes("😴")).length;
+    expect(sleepy()).toBe(0);
+    await h.say(TEAM, BOB, `${BOT} one too many`);
+    expect(sleepy()).toBe(1);
+    expect(othersPassed()).toBe(100);
+    expect(count("relay_jobs")).toBe(99);
+
+    // The holder starts a session of their own, and carries one on, past the others' limit.
+    await h.say(TEAM, ALICE, `${BOT} my own task`);
+    expect(h.fires).toHaveLength(2);
+    const sent = await h.tool(alice, "send_message", {
+      chat: TEAM.id,
+      text: "done",
+      session: `cse_${SESSION}`,
+    });
+    const messageId = Number(/#(\d+)/.exec(sent.text)![1]);
+    await h.say(TEAM, ALICE, "and one more thing", {
+      reply_to_message: {
+        message_id: messageId,
+        date: 1,
+        chat: TEAM,
+        from: { id: 123456, is_bot: true, first_name: "Test" },
+      },
+    });
+    expect(
+      count(`relay_jobs WHERE origin = 'user' AND target_session = 'session_${SESSION}'`),
+    ).toBe(1);
+    expect(sleepy()).toBe(1);
   });
 
   it("commands in the group start nothing, /run included", async () => {

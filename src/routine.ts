@@ -127,13 +127,23 @@ export function firePayload(p: {
   agent?: string | null;
   /** Why the reply did not go to the session it answers. */
   relay?: "login" | "offline" | "failed" | null;
+  /** A test start's: the user's language, as Telegram reports it. */
+  language?: string | null;
 }): string {
   // A test start says what to do itself: the routine's prompt need not spend a line on it.
   if (p.by === "test") {
+    const language =
+      p.language && /^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/.test(p.language) ? p.language : null;
     return (
       `chat: ${p.chat}  message: ${p.message}  by: test\n` +
-      'A test start from the bot\'s menu: send "ok" to the user\'s chat with the bot ("me") with the ' +
-      "Telegram tools, passing your session id as `session`, and stop."
+      "A test start from the bot's menu, to check the setup. Send one short message to the user's " +
+      'chat with the bot ("me") with the Telegram tools, passing your session id as `session`. In two ' +
+      "to four lines say which assistant and model you are, where you run (a Claude Code routine, " +
+      "Codex on the user's relay, an OpenAI session), what you can reach from there (a repository, " +
+      "connectors, a machine of your own), and that the bot reached you and its tools work. Name " +
+      "nothing secret: no keys or tokens. " +
+      (language ? `Write it in the user's language (Telegram says "${language}"). ` : "") +
+      "Then stop."
     );
   }
   return (

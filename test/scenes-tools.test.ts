@@ -146,7 +146,7 @@ describe("the access report", () => {
       .run(TEAM.id, ALICE.id);
     const panel = { ...COUNTER, rules: [{ on: "press:add", do: ["wake('add')"] }] };
     expect((await create(panel, { dry_run: true })).text).toContain(
-      "Other members can trigger it too, up to 20 an hour for the chat and 10 an hour for this scene; " +
+      "Other members can trigger it too, up to 20 an hour for the chat, their tags and wakes together (and your act wakes and tasks while you act for them); " +
         "their wakes go to a session of their own, not this one.",
     );
   });
@@ -248,6 +248,7 @@ describe("the guide", () => {
       instructions({
         retentionDays: 14,
         botUsername: "bot",
+        fileHost: "tg.example.workers.dev",
         user: { id: ALICE.id, username: null, name: null },
       }),
       (await h.tool(alice, "scene_guide", {})).text,
@@ -258,7 +259,7 @@ describe("the guide", () => {
     told.push(tools.find((tool) => tool.name === "create_scene")!.description);
     for (const text of told) {
       expect(text).toContain("A game is a scene by default");
-      expect(text).toContain("tictactoe, checkers, quiz, mafia");
+      expect(text).toContain("tictactoe, checkers, chess, quiz, mafia");
       expect(text).toContain("🎬 Scenes → Ready-made");
       expect(text).toContain("an HTML artifact, a text game in the chat");
     }

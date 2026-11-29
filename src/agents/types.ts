@@ -82,8 +82,8 @@ export type StartRequest =
     }
   | { kind: "guest"; call: number; by: "user" | "other"; continues: string | null }
   | { kind: "scene"; scene: number; seq: number; by: "user" | "other" | "session" }
-  /** A start from the bot's menu, to check the setup: it answers "ok" in the private chat. */
-  | { kind: "test"; chat: number; message: number };
+  /** A start from the bot's menu, to check the setup: it says in the private chat what it is. */
+  | { kind: "test"; chat: number; message: number; language?: string | null };
 
 /** `relay`: the relay that would run it is not there; `sandbox`: it cannot sandbox it (Codex). */
 export type StartFailure =
@@ -129,8 +129,6 @@ type Delivered =
 
 export interface Provider {
   readonly kind: ProviderKind;
-  /** Starts per user per hour, all chats together. */
-  readonly limits: { startsPerHour: number };
   status(ctx: AgentContext, holder: number): Promise<ProviderStatus>;
   start(ctx: AgentContext, holder: number, request: StartRequest): Promise<StartResult>;
   deliver(ctx: AgentContext, holder: number, delivery: Delivery): Promise<Delivered>;

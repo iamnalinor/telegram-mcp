@@ -15,6 +15,7 @@ import { z } from "zod";
 import { sessionEnvelope } from "../agents/envelopes";
 import { route } from "../agents/route";
 import { parseSession, providerOf, sessionLink } from "../agents/types";
+import { nowSeconds } from "../crypto";
 import { Fence, formatTime } from "../format";
 import { relayProblem, relayState } from "../relay";
 import { isGuestKey, type KnownSession, type RelayOrigin } from "../store";
@@ -332,6 +333,9 @@ export async function originOf(
   return (await ctx.store.sessionHeardOthers(ctx.userId, from)) ? "other" : "user";
 }
 
+/** Seconds past which a delivery to OpenAI still not confirmed is not going to be. */
+const POSTING_UNSURE = 120;
+
 async function waitAnswer(ctx: ToolContext, ask: string, seconds: number): Promise<string> {
   const deadline = Date.now() + seconds * 1000;
   for (;;) {
@@ -354,7 +358,12 @@ async function waitAnswer(ctx: ToolContext, ask: string, seconds: number): Promi
           ? "still waiting for the relay"
           : job.status === "taken"
             ? "being delivered"
-            : "delivered";
+            : job.status === "posting"
+              ? // The Worker stopped before OpenAI said it took it: the session may or may not have it.
+                nowSeconds() - job.created_at > POSTING_UNSURE
+                ? "not known whether it was delivered: OpenAI never confirmed it"
+                : "being delivered"
+              : "delivered";
       return `No answer within ${seconds} s (${where}). Call wait_for_session again, or carry on without it — do not assume an answer.`;
     }
     await sleep(WAIT_POLL_MS);

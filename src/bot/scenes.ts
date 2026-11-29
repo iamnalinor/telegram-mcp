@@ -255,7 +255,6 @@ export async function startScene(
     brief: p.compiled.brief,
     def: JSON.stringify(p.compiled),
     state: JSON.stringify(p.state),
-    wake_limit: p.compiled.wakeLimit,
     template_id: p.template?.id ?? null,
     template_version: p.template?.version ?? null,
   };
@@ -325,7 +324,6 @@ export async function startGuestScene(
     brief: p.compiled.brief,
     def: JSON.stringify(p.compiled),
     state: JSON.stringify(p.state),
-    wake_limit: p.compiled.wakeLimit,
     template_id: p.template?.id ?? null,
     template_version: p.template?.version ?? null,
     inline_id: p.inlineId,
@@ -558,6 +556,7 @@ async function attempt(
         if (gate.answer === "not_for_you") return { text: t.sceneNotForYou(owner.name) };
         if (gate.answer === "session") return { text: SESSION_REFUSAL };
         if (gate.answer === "unreachable") return { text: t.sceneUnreachable };
+        if (wake.source) return { text: sessionResting(gate.minutes ?? 60) };
         return { text: t.sceneResting(gate.minutes ?? 60) };
       }
     }
@@ -710,6 +709,10 @@ const SESSION_REFUSAL =
   "This scene was set up by a session, and a rule with wake() through act runs only from that " +
   "session: pass its id as `session`. (On a scene with no session, act runs the rule and its wake() " +
   "only logs.)";
+
+const sessionResting = (minutes: number) =>
+  "Not run: this chat's starts for others are used up for the hour, and a wake by a session that " +
+  `acts for them counts as theirs. Try again in ${minutes} min, or go on without the wake.`;
 
 /** Posts a minute per scene; a die counts as one. */
 const POSTS_PER_MINUTE = 5;

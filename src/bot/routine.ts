@@ -55,7 +55,7 @@ async function testAllowed(
   return true;
 }
 
-/** Start the routine once, as a check: the session answers "ok" in the private chat. */
+/** Start the routine once, as a check: the session says in the private chat what it is. */
 export async function testRoutine(
   ctx: BotContext,
   user: User,
@@ -71,7 +71,7 @@ export async function testRoutine(
   const result = await fire(
     routine.triggerId,
     routine.token,
-    firePayload({ chat: user.id, message: messageId, by: "test" }),
+    firePayload({ chat: user.id, message: messageId, by: "test", language: user.language_code }),
   );
   if (result.ok) {
     await ctx.store.setRoutineTest(user.id, result.sessionId);
@@ -100,6 +100,7 @@ export async function testOpenAI(ctx: BotContext, user: User, messageId: number)
     kind: "test",
     chat: user.id,
     message: messageId,
+    language: user.language_code,
   });
   if (result.ok) {
     await say(ctx, user.id, t.testStarted(null));
@@ -119,6 +120,7 @@ export async function testCodex(ctx: BotContext, user: User, messageId: number):
     kind: "test",
     chat: user.id,
     message: messageId,
+    language: user.language_code,
   });
   if (result.ok) {
     await say(ctx, user.id, t.testStarted(null));

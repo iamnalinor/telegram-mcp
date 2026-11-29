@@ -25,6 +25,7 @@ function userLabel(user: UserRef): string {
 export function instructions(p: {
   retentionDays: number;
   botUsername: string;
+  fileHost: string;
   user: UserRef;
 }): string {
   return `A Telegram bot (@${p.botUsername}) that connects you to the user — ${userLabel(p.user)} in Telegram. Use it to reach them when they are away from this conversation, and to read what they — or groups they connected — sent to the bot.
@@ -42,7 +43,8 @@ Decisions while the user is away
 Files
 - Built a file and have a shell (Claude Code, a sandbox with network)? create_upload_url, then run the curl command it returns. No base64 needed, up to 50 MB.
 - No shell: send_file with the text, or base64 for small binaries (≤1 MB).
-- A file the user sent: get_file. It returns a download link (for curl) and the content itself when small.
+- A file the user sent: get_file. It returns the content when small, and a download link for curl that works for 15 minutes. The connector and your shell reach the network separately, so get_file can work while curl is blocked.
+- If curl gets a proxy 403 (CONNECT tunnel failed), the session's network settings block ${p.fileHost}: do not retry or work around it. Ask the user to allow all domains for the session, or ${p.fileHost} on its allowlist (Cowork needs a new session after that), then call get_file again for a fresh link.
 
 Reading
 - The bot only knows what it received: its private chat with the user, groups from list_chats from the time the bot joined or the user connected them, and personal chats (below). Messages older than ${p.retentionDays} days are deleted and gone for good. Deleted messages may still show; edits show the latest text.
@@ -103,9 +105,9 @@ export function untrustedNote(tag: string, user: UserRef): string {
 /** Where a game goes: said in the instructions, create_scene and scene_guide alike. */
 export const GAMES_NOTE =
   "A game is a scene by default: when the user asks for a game or to play something (a board, quiz or " +
-  "party game), make it a scene — scene_guide has presets: tictactoe, checkers, quiz, mafia — unless they " +
+  "party game), make it a scene — scene_guide has presets: tictactoe, checkers, chess, quiz, mafia — unless they " +
   "ask for something else: an HTML artifact, a text game in the chat, an outside app. The user can also " +
-  "start tic-tac-toe and checkers themselves from the bot's menu (🎬 Scenes → Ready-made); those cannot " +
+  "start tic-tac-toe, checkers and chess themselves from the bot's menu (🎬 Scenes → Ready-made); those cannot " +
   "be deleted there.";
 
 /** Appended to every tool that posts to a chat. */

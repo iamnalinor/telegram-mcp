@@ -12,7 +12,12 @@ import { sessionLink, type Provider, type StartRequest } from "./types";
 export function payloadOf(request: StartRequest): string {
   switch (request.kind) {
     case "test":
-      return firePayload({ chat: request.chat, message: request.message, by: "test" });
+      return firePayload({
+        chat: request.chat,
+        message: request.message,
+        by: "test",
+        language: request.language,
+      });
     case "message":
       return firePayload(request);
     case "guest":
@@ -30,8 +35,6 @@ function reachOf(row: RelayRow | null) {
 
 export const claude: Provider = {
   kind: "claude",
-  // Anthropic allows a routine about 30 starts an hour.
-  limits: { startsPerHour: 30 },
 
   async status(ctx, holder) {
     const routine = await loadRoutine(ctx.store, ctx.config.secretKey, holder);
