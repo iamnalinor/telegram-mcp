@@ -711,8 +711,8 @@ const SESSION_REFUSAL =
   "only logs.)";
 
 const sessionResting = (minutes: number) =>
-  "Not run: this chat's starts for the hour are used up, and a session's own wakes count against " +
-  `them as members' do. Try again in ${minutes} min, or go on without the wake.`;
+  "Not run: this chat's starts for others are used up for the hour, and a wake by a session that " +
+  `acts for them counts as theirs. Try again in ${minutes} min, or go on without the wake.`;
 
 /** Posts a minute per scene; a die counts as one. */
 const POSTS_PER_MINUTE = 5;

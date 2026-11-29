@@ -212,8 +212,9 @@ describe("B2: a wake caused by the session's own act", () => {
       h.tool(alice, "update_scene", { scene: at.id, act: { name: "go" }, session: SESSION });
     expect((await act()).isError).toBe(false);
     expect((await act()).isError).toBe(false);
+    // Nothing says whom this session works for: its wakes spend the others' limit.
     const third = await act();
-    expect(third.text).toContain("this chat's starts for the hour are used up");
+    expect(third.text).toContain("this chat's starts for others are used up");
     expect((await jobs(token)).length).toBeGreaterThan(0);
     const charged = h.db.raw
       .query("SELECT COUNT(*) AS n FROM fires WHERE chat_id = ? AND charged = 1 AND by_other = 0")
@@ -222,6 +223,19 @@ describe("B2: a wake caused by the session's own act", () => {
     // A member waits as well; the user's own press still wakes.
     expect((await press(BOB, at)).text).toStartWith("The assistant is resting");
     expect((await press(ALICE, at)).text).not.toStartWith("The assistant is resting");
+
+    // Once the bot's records show the user started it, it spends nothing: only others do.
+    h.db.raw
+      .query(
+        "INSERT INTO fires (chat_id, message_id, user_id, by_other, status, session_id, at) VALUES (?, 1, ?, 0, 'started', ?, 1)",
+      )
+      .run(TEAM.id, ALICE.id, SESSION);
+    for (let i = 0; i < 3; i++) {
+      const result = await act();
+      expect(result.isError).toBe(false);
+      expect(result.text).not.toContain("used up");
+    }
+    h.db.raw.exec(`DELETE FROM fires WHERE message_id = 1`);
 
     // With «Others too» off there is no limit to show: the session's acts go uncounted.
     h.db.raw.exec(`UPDATE claude_chats SET others = 0 WHERE chat_id = ${TEAM.id}`);

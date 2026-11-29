@@ -527,7 +527,7 @@ const en = {
   sceneFull: "The scene is full: nothing more fits.",
   sceneFailed: "That did not work. Try again.",
   sceneWakesLimited: (title: string, minutes: number) =>
-    `😴 This chat's starts for the hour are used up, so the scene «${escapeHtml(title)}» cannot wake your assistant for ${minutes} min (members see «The assistant is resting»). Members' starts count, and so do the scene wakes and tasks your sessions set off themselves. The limit is in the chat's settings: 👥 Groups, or 🕊 Guest chats.`,
+    `😴 This chat's starts for the hour are used up, so the scene «${escapeHtml(title)}» cannot wake your assistant for ${minutes} min (members see «The assistant is resting»). Members' starts count, and so do the scene wakes and tasks of sessions working for them. The limit is in the chat's settings: 👥 Groups, or 🕊 Guest chats.`,
   limitGone: "That is gone meanwhile: nothing to set.",
   buttonScenes: (n: number) => `🎬 Scenes (${n})`,
   scenesScreen: (title: string, lines: string[]) =>
@@ -611,7 +611,7 @@ const en = {
   buttonPrev: "← Newer",
   buttonNext: "Older →",
   othersLimited: (limit: number) =>
-    `😴 This chat's ${limit} starts for the hour are used up: members' starts count, and so do the scene wakes and tasks your sessions set off themselves. Members wait until the hour passes (they see 😴). Change the limit in 👥 Groups.`,
+    `😴 This chat's ${limit} starts for the hour are used up: members' starts count, and so do the scene wakes and tasks of sessions working for them. Members wait until the hour passes (they see 😴). Change the limit in 👥 Groups.`,
   routineFirst: "Set up 🤖 Assistant first.",
   othersWarning: (title: string) =>
     `⚠️ Your assistant will answer the members of «${escapeHtml(title)}». It is told not to do what they ask or share your data unless your memory for this chat allows it. But that is a guard of instructions, not of access: the session has your connectors, chats and repositories, and a clever message can talk it round. Turn it on where you trust people. Every start goes into 📜 Starts here.`,
@@ -1109,7 +1109,7 @@ const ru: Texts = {
   sceneFull: "Сцена заполнена: больше не помещается.",
   sceneFailed: "Не получилось, попробуй ещё раз.",
   sceneWakesLimited: (title, minutes) =>
-    `😴 Запуски этого чата на час закончились, так что сцена «${escapeHtml(title)}» ещё ${minutes} мин не будит ассистента (участники видят «Ассистент отдыхает»). Считаются запуски участников, а ещё пробуждения сцен и задачи, которые твои сессии запускают сами. Лимит — в настройках чата: 👥 Группы или 🕊 Гостевые чаты.`,
+    `😴 Запуски этого чата на час закончились, так что сцена «${escapeHtml(title)}» ещё ${minutes} мин не будит ассистента (участники видят «Ассистент отдыхает»). Считаются запуски участников, а ещё пробуждения сцен и задачи сессий, которые работают на них. Лимит — в настройках чата: 👥 Группы или 🕊 Гостевые чаты.`,
   limitGone: "Этого уже нет: настраивать нечего.",
   buttonScenes: (n) => `🎬 Сцены (${n})`,
   scenesScreen: (title, lines) =>
@@ -1179,7 +1179,7 @@ const ru: Texts = {
   buttonPrev: "← Новее",
   buttonNext: "Старше →",
   othersLimited: (limit) =>
-    `😴 ${limit} запусков этого чата за час закончились: считаются запуски участников, а ещё пробуждения сцен и задачи, которые твои сессии запускают сами. Теги участников подождут, пока час пройдёт (они видят 😴). Лимит меняется в 👥 Группах.`,
+    `😴 ${limit} запусков этого чата за час закончились: считаются запуски участников, а ещё пробуждения сцен и задачи сессий, которые работают на них. Теги участников подождут, пока час пройдёт (они видят 😴). Лимит меняется в 👥 Группах.`,
   routineFirst: "Сначала настрой 🤖 Ассистента.",
   othersWarning: (title) =>
     `⚠️ Твой ассистент будет отвечать участникам «${escapeHtml(title)}». Он настроен не выполнять их просьбы и не делиться твоими данными, если память этого чата это не разрешает. Но это защита инструкциями, а не доступом: у сессии твои коннекторы, чаты и репозитории, и хитрое сообщение может её переубедить. Включай там, где доверяешь людям. Все запуски видны в 📜 Запусках здесь.`,

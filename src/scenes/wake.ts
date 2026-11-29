@@ -103,10 +103,10 @@ export async function gateWake(
     chatId: scene.chat_id,
     messageId: fireId,
     userId: scene.owner,
-    // A session's act is no member's, but it counts against the chat's others' limit all the same,
-    // where others may come in (the private chat never): only the user's own presses go uncounted.
+    // A session's act is no member's, but one acting for others counts against their limit, where
+    // they may come in (the private chat never): what others set off spends it, the user's never.
     byOther: byOther && !source,
-    charged: source ? othersAllowed && scene.chat_id !== scene.owner : byOther,
+    charged: source ? byOther && othersAllowed && scene.chat_id !== scene.owner : byOther,
     fromName: actor.name,
     excerpt: excerptOf(scene.title, ctx.bot),
     album: null,

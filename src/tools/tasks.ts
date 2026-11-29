@@ -52,13 +52,15 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
         if (own?.kind !== "chat") {
           throw new ToolError("Only a chat session can start a task: do the work yourself.");
         }
-        const charge = await chargeTask(ctx, from, args.brief);
+        // Whom this session acts for is the bot's to say, not the brief's: the task inherits it.
+        const origin = await originOf(ctx, from, undefined);
+        // Only others spend the chat's limit: a task for the user is never counted.
+        const charge = origin === "user" ? null : await chargeTask(ctx, from, args.brief);
         let result: Awaited<ReturnType<typeof startTask>> | undefined;
         try {
           result = await startTask(ctx, ctx.userId, ctx.user, {
             from,
-            // Whom this session acts for is the bot's to say, not the brief's: the task inherits it.
-            origin: await originOf(ctx, from, undefined),
+            origin,
             brief: args.brief,
             chat: args.chat ?? null,
             topic: args.topic ?? null,
@@ -89,8 +91,8 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
 }
 
 /**
- * A task counts against the hourly limit for others of the group or guest
- * chat its session was started in, where others may come in: the chat by the
+ * A task for others counts against their hourly limit in the group or guest
+ * chat its session was started in, where they may come in: the chat by the
  * bot's records, not the one the brief names. Throws when the limit is spent.
  */
 async function chargeTask(

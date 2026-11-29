@@ -146,7 +146,7 @@ describe("the access report", () => {
       .run(TEAM.id, ALICE.id);
     const panel = { ...COUNTER, rules: [{ on: "press:add", do: ["wake('add')"] }] };
     expect((await create(panel, { dry_run: true })).text).toContain(
-      "Other members can trigger it too, up to 20 an hour for the chat, their tags and wakes together (your own act wakes and tasks count too); " +
+      "Other members can trigger it too, up to 20 an hour for the chat, their tags and wakes together (and your act wakes and tasks while you act for them); " +
         "their wakes go to a session of their own, not this one.",
     );
   });
