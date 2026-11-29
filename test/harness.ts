@@ -260,7 +260,10 @@ export class Harness {
     });
   /** Calls to OpenAI's Agents API, and how the fake API answers the next one. */
   openai: { url: string; headers: Headers; body: Record<string, unknown> }[] = [];
-  openaiAnswer: (url: string) => Response = (url) =>
+  openaiAudio: { headers: Headers; form: FormData }[] = [];
+  openaiAudioAnswer: () => Response = () =>
+    Response.json({ text: "The blue fox checks the audio pipeline." });
+  openaiAnswer: (url: string) => Response | Promise<Response> = (url) =>
     url.endsWith("/sessions")
       ? Response.json({
           id: `sess_${this.openai.filter((call) => call.url === url).length - 1}`,
@@ -288,6 +291,12 @@ export class Harness {
             body: body as { text: string },
           });
           return this.fireAnswer();
+        });
+      }
+      if (request.url === "https://api.openai.com/v1/audio/transcriptions") {
+        return request.formData().then((form) => {
+          this.openaiAudio.push({ headers: request.headers, form });
+          return this.openaiAudioAnswer();
         });
       }
       if (host === "api.openai.com") {

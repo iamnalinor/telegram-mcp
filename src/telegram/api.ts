@@ -4,6 +4,7 @@
  * adds methods faster than any wrapper would.
  */
 
+import { postMultipartStream } from "../multipart";
 import type { TgFile, User } from "./types";
 
 const API = "https://api.telegram.org";
@@ -92,52 +93,14 @@ export class TelegramApi {
     field: string,
     file: { body: ReadableStream<Uint8Array>; size: number; name: string; type: string },
   ): Promise<T> {
-    const boundary = `----telegram-mcp-${crypto.randomUUID()}`;
-    const encoder = new TextEncoder();
-    const quote = (value: string) => value.replace(/["\r\n\\]/g, "_");
-
-    let head = "";
-    for (const [key, value] of Object.entries(params)) {
-      if (value === undefined || value === null) continue;
-      const text = typeof value === "string" ? value : JSON.stringify(value);
-      head += `--${boundary}\r\nContent-Disposition: form-data; name="${key}"\r\n\r\n${text}\r\n`;
-    }
-    head +=
-      `--${boundary}\r\nContent-Disposition: form-data; name="${field}"; filename="${quote(file.name)}"\r\n` +
-      `Content-Type: ${quote(file.type)}\r\n\r\n`;
-    const preamble = encoder.encode(head);
-    const closing = encoder.encode(`\r\n--${boundary}--\r\n`);
-    const total = preamble.byteLength + file.size + closing.byteLength;
-
-    const { readable, writable } = new FixedLengthStream(total);
-    const pump = (async () => {
-      const writer = writable.getWriter();
-      try {
-        await writer.write(preamble);
-        const reader = file.body.getReader();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          await writer.write(value);
-        }
-        await writer.write(closing);
-        await writer.close();
-      } catch (error) {
-        await writer.abort(error).catch(() => undefined);
-        throw error;
-      }
-    })();
-
-    const [response] = await Promise.all([
-      this.fetcher(`${API}/bot${this.token}/${method}`, {
-        method: "POST",
-        headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
-        body: readable,
-        // Required by Node-style fetch implementations for a streamed body; Workers ignore it.
-        duplex: "half",
-      }),
-      pump,
-    ]);
+    const response = await postMultipartStream(
+      `${API}/bot${this.token}/${method}`,
+      params,
+      field,
+      file,
+      undefined,
+      this.fetcher,
+    );
     return this.unwrap<T>(method, response);
   }
 

@@ -14,7 +14,7 @@
  *   - Small, rarely written tables (grants, presses) get the indexes they need.
  */
 
-const SCHEMA_VERSION = 25;
+const SCHEMA_VERSION = 26;
 
 const MESSAGES_COLUMNS = `
     account_id INTEGER NOT NULL DEFAULT 0,
@@ -78,7 +78,8 @@ const SCHEMA: string[] = [
     -- When the user first signed an assistant in. Only such users may link groups.
     connected_at INTEGER,
     -- Whose sessions new starts go to (src/agents/route.ts); null: none chosen, nothing starts.
-    active_provider TEXT
+    active_provider TEXT,
+    openai_transcription INTEGER NOT NULL DEFAULT 1
   )`,
 
   `CREATE TABLE IF NOT EXISTS chats (
@@ -607,6 +608,10 @@ const UPGRADES: { target: number; alter?: string[]; rebuild?: string[] }[] = [
       "ALTER TABLE guest_calls ADD COLUMN scene_id INTEGER",
       "ALTER TABLE scenes ADD COLUMN inline_id TEXT",
     ],
+  },
+  {
+    target: 26,
+    alter: ["ALTER TABLE users ADD COLUMN openai_transcription INTEGER NOT NULL DEFAULT 1"],
   },
 ];
 

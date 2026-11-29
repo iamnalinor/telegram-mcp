@@ -293,6 +293,7 @@ export const openai: Provider = {
       kind: "chat",
       key: requestKey(request),
       instructions: assistantPrompt(await username(ctx, holder), OPENAI_PREAMBLE),
+      origin: request.kind === "test" || request.by === "session" ? "unknown" : request.by,
       input: (id) => `${payloadOf(request)}\nsession: ${id}`,
     });
     if (result === CAPPED) return { ok: false, reason: "limit", detail: CAPPED };
@@ -327,15 +328,20 @@ export const openai: Provider = {
     const ask = `ask_${randomId(9)}`;
     // The id is said again: a long session may have lost its payload to compaction.
     const body = `Your session id: ${row.id}\n${await delivery.envelope(ask)}`;
+    // The running agent may call MCP before the events request returns.
+    await ctx.store.enqueueJob(
+      { ...delivery.job, id: ask, user_id: holder, target_session: row.id, body },
+      "posting",
+    );
     const posted = await call(config.key, `${path}/events`, inputEvent(body));
+    await ctx.store.settleOpenAIDelivery(
+      holder,
+      ask,
+      posted.ok ? "done" : posted.reason === "other" ? "failed" : "rejected",
+    );
     if (!posted.ok) return missed(posted);
     // It goes on: an action it waits for later is news again.
     if (row.told === "action") await ctx.store.clearTold(row.id);
-    // Filed like a relay job already done: answer_session and the session's origin read it.
-    await ctx.store.enqueueJob(
-      { ...delivery.job, id: ask, user_id: holder, target_session: row.id, body },
-      "done",
-    );
     return { ok: true, ask };
   },
 

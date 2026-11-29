@@ -160,7 +160,7 @@ export interface RelayJob {
   chat_id: number | null;
   message_id: number | null;
   thread_id: number | null;
-  status: "queued" | "taken" | "done" | "failed";
+  status: "queued" | "taken" | "posting" | "done" | "failed";
   error: string | null;
   /**
    * reply: a Telegram reply to the session's message; day: a message for the
@@ -330,6 +330,7 @@ export interface UserRow {
   connected_at: number | null;
   /** Whose sessions new starts go to; null: none chosen, and nothing starts. */
   active_provider: string | null;
+  openai_transcription: number;
 }
 
 export interface ChatRow {
@@ -1956,6 +1957,13 @@ export class Store {
       .run();
   }
 
+  async setOpenAITranscription(userId: number, enabled: boolean): Promise<void> {
+    await this.db
+      .prepare("UPDATE users SET openai_transcription = ? WHERE user_id = ?")
+      .bind(enabled ? 1 : 0, userId)
+      .run();
+  }
+
   /** Whether any assistant is set up to start for the user: a routine or another provider. */
   async hasAssistant(userId: number): Promise<boolean> {
     const row = await this.db
@@ -2497,8 +2505,8 @@ export class Store {
       | "kind"
     > &
       Partial<Pick<RelayJob, "runner" | "params">>,
-    /** `done`: passed on already, by a provider that needs no relay (src/agents/openai.ts). */
-    status: "queued" | "done" = "queued",
+    /** `posting`: OpenAI sees the provenance before the direct delivery can start a turn. */
+    status: "queued" | "posting" = "queued",
   ): Promise<void> {
     await this.db
       .prepare(
@@ -2523,6 +2531,27 @@ export class Store {
         job.runner ?? "claude-continue",
         job.params ?? null,
       )
+      .run();
+  }
+
+  /** Keep provenance for an uncertain delivery since the agent might have seen it. */
+  async settleOpenAIDelivery(
+    userId: number,
+    id: string,
+    status: "done" | "failed" | "rejected",
+  ): Promise<void> {
+    if (status === "rejected") {
+      await this.db
+        .prepare("DELETE FROM relay_jobs WHERE user_id = ? AND id = ? AND status = 'posting'")
+        .bind(userId, id)
+        .run();
+      return;
+    }
+    await this.db
+      .prepare(
+        "UPDATE relay_jobs SET status = ? WHERE user_id = ? AND id = ? AND status = 'posting'",
+      )
+      .bind(status, userId, id)
       .run();
   }
 

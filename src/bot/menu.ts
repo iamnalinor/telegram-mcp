@@ -375,6 +375,7 @@ async function openaiScreen(ctx: BotContext, user: User): Promise<Screen> {
   const set = typeof config !== "string";
   const since = set ? await ctx.store.agentConfigSince(user.id, "openai") : null;
   const here = (await ctx.store.getClaudeChat(user.id))?.user_id === user.id;
+  const transcribe = set && (await ctx.store.getUser(user.id))?.openai_transcription === 1;
   return {
     text: t.openaiScreen({
       state: set ? "set" : config,
@@ -390,6 +391,7 @@ async function openaiScreen(ctx: BotContext, user: User): Promise<Screen> {
           ? [
               [button(t.buttonChatModel(config.chatModel), "oam:chat")],
               [button(t.buttonTaskModel(config.taskModel), "oam:task")],
+              [button(t.buttonOpenAIAudio(transcribe), transcribe ? "oaudio:off" : "oaudio:on")],
               [button(t.buttonWebhook, "oawh")],
               [button(t.claudeHere(here), "oadm"), button(t.buttonTestRoutine, "oatest")],
               [button(t.buttonGuestChats, "gq")],
@@ -1115,6 +1117,13 @@ async function render(
     };
   }
   if (name === "oa") return openaiScreen(ctx, user);
+  if (name === "oaudio:on" || name === "oaudio:off") {
+    const config = await loadOpenAI(ctx.store, ctx.config.secretKey, user.id);
+    if (typeof config !== "string") {
+      await ctx.store.setOpenAITranscription(user.id, name === "oaudio:on");
+    }
+    return openaiScreen(ctx, user);
+  }
   if (name === "oawh") {
     let config = await loadOpenAI(ctx.store, ctx.config.secretKey, user.id);
     if (typeof config === "string") return openaiScreen(ctx, user);

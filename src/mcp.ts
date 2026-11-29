@@ -3,14 +3,14 @@
  *
  * A fresh server is built per request, for that request's user, so nothing is
  * shared between users. Tools live in src/tools/: sending, changing what was
- * sent, and reading — and start_task, for the Worker's own chat sessions
- * only. The instructions in src/prompts.ts tell the model when to reach for
- * each.
+ * sent, and reading. Worker's OpenAI sessions also get task and audio tools.
+ * The prompts tell the model when to reach for each.
  */
 
 import { McpServer } from "@modelcontextprotocol/server";
 
 import { instructions } from "./prompts";
+import { registerAudioTools } from "./tools/audio";
 import type { ToolContext } from "./tools/common";
 import { registerEditTools } from "./tools/edit";
 import { registerGuestTools } from "./tools/guest";
@@ -41,6 +41,7 @@ export function createServer(ctx: ToolContext): McpServer {
   registerMemoryTools(server, ctx);
   registerSessionTools(server, ctx);
   registerTaskTools(server, ctx);
+  registerAudioTools(server, ctx);
   registerGuestTools(server, ctx);
   registerSceneTools(server, ctx);
   return server;

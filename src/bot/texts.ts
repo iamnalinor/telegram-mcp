@@ -211,6 +211,7 @@ const en = {
     "<b>OpenAI</b>\n\nI run sessions on OpenAI's Agents API with your API key: a chat session answers, and hands real work to a task session with a machine of its own. You pay OpenAI per use: a chat message on terra costs roughly $0.02–0.05, a task on sol $0.3–1.5 (terra $1/$5, sol $2/$10 per 1M tokens in/out).\n\n" +
     (p.state === "set"
       ? `✅ Key set ${p.since}.\nChat: <code>${escapeHtml(p.chatModel)}</code>, tasks: <code>${escapeHtml(p.taskModel)}</code>.` +
+        "\n\nWhen transcription is on, I send your voice notes and audio you ask me to transcribe to OpenAI. Transcription is billed to this key." +
         (p.hooked
           ? ""
           : "\n\nA session that fails on OpenAI's side does not tell me until you set up the webhook (🔔 Webhook): until then, if no answer comes, check the logs on platform.openai.com.")
@@ -218,6 +219,7 @@ const en = {
         ? "⚠️ I can no longer read the saved key: the bot's token changed. Send the key again."
         : "Not set up yet: create a project key on platform.openai.com (API keys) and send it to me."),
   buttonOpenAIKey: "🔑 Send the API key",
+  buttonOpenAIAudio: (enabled: boolean) => `${enabled ? "☑" : "☐"} Transcribe with OpenAI API`,
   openaiKeyAsk:
     "Send your OpenAI API key (<code>sk-proj-…</code> or <code>sk-svcacct-…</code>). I delete the message right away and keep the key encrypted.",
   openaiKeyNote: "Waiting for the key.",
@@ -813,6 +815,7 @@ const ru: Texts = {
     "<b>OpenAI</b>\n\nЯ запускаю сессии в Agents API от OpenAI с твоим API-ключом: чат-сессия отвечает, а настоящую работу отдаёт сессии-задаче со своей машиной. Платишь OpenAI по факту: сообщение в чате на terra — примерно $0.02–0.05, задача на sol — $0.3–1.5 (terra $1/$5, sol $2/$10 за 1M токенов на вход/выход).\n\n" +
     (p.state === "set"
       ? `✅ Ключ задан ${p.since}.\nЧат: <code>${escapeHtml(p.chatModel)}</code>, задачи: <code>${escapeHtml(p.taskModel)}</code>.` +
+        "\n\nКогда расшифровка включена, я отправляю в OpenAI твои голосовые и аудио, которое ты просишь расшифровать. Расшифровка оплачивается по этому ключу." +
         (p.hooked
           ? ""
           : "\n\nЕсли сессия упала на стороне OpenAI, я не узнаю об этом, пока ты не настроишь вебхук (🔔 Вебхук): до тех пор, если ответа нет, посмотри логи на platform.openai.com.")
@@ -820,6 +823,7 @@ const ru: Texts = {
         ? "⚠️ Я больше не могу прочитать сохранённый ключ: сменился токен бота. Пришли ключ заново."
         : "Ещё не настроено: создай ключ проекта на platform.openai.com (API keys) и пришли его мне."),
   buttonOpenAIKey: "🔑 Прислать API-ключ",
+  buttonOpenAIAudio: (enabled) => `${enabled ? "☑" : "☐"} Расшифровка через OpenAI API`,
   openaiKeyAsk:
     "Пришли свой API-ключ OpenAI (<code>sk-proj-…</code> или <code>sk-svcacct-…</code>). Я сразу удалю сообщение, а ключ сохраню только в зашифрованном виде.",
   openaiKeyNote: "Жду ключ.",

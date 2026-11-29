@@ -159,7 +159,11 @@ Assistant**, set up a provider, then select it to answer new messages.
   ChatGPT account. Follow the [Codex setup below](#codex-on-your-machine).
 - **OpenAI** — open **Assistant → OpenAI** and send a project API key when prompted in the
   private chat. You can choose the models there. Set up **Webhook** if you want failed
-  sessions reported in Telegram. Sessions use your provider's account and quota.
+  sessions reported in Telegram. **Transcribe with OpenAI API** is on by default. Send your
+  own voice note or audio to the bot to have it understood automatically. For someone else's audio,
+  reply to it and tag the bot, or forward it to the bot and ask in the next message.
+  Recordings up to 20 MB go to OpenAI for transcription and use your API account.
+  You can turn transcription off in the same menu.
 
 Choose where the assistant can reply.
 
