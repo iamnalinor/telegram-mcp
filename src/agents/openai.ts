@@ -208,6 +208,8 @@ async function open(
     input: (id: string) => string;
     origin?: RelayOrigin;
     cap?: number;
+    /** The message that started it, filed as its input before OpenAI can act on it. */
+    fire?: { chat: number; message: number };
   },
 ): Promise<StartResult | typeof CAPPED> {
   const origin = await ctx.store.getMeta("public_origin");
@@ -230,6 +232,7 @@ async function open(
     p.cap ?? null,
   );
   if (!reserved) return CAPPED;
+  if (p.fire) await ctx.store.bindFire(p.fire.chat, p.fire.message, id);
   const answer = await call(
     config.key,
     "",
@@ -294,6 +297,8 @@ export const openai: Provider = {
       key: requestKey(request),
       instructions: assistantPrompt(await username(ctx, holder), OPENAI_PREAMBLE),
       origin: request.kind === "test" || request.by === "session" ? "unknown" : request.by,
+      fire:
+        request.kind === "message" ? { chat: request.chat, message: request.message } : undefined,
       input: (id) => `${payloadOf(request)}\nsession: ${id}`,
     });
     if (result === CAPPED) return { ok: false, reason: "limit", detail: CAPPED };

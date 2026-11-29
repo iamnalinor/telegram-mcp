@@ -3,10 +3,10 @@ import { z } from "zod";
 
 import { loadOpenAI } from "../agents/openai";
 import { providerOf } from "../agents/types";
+import { BURST_SECONDS } from "../bot/triggers";
 import { attachment, INLINE_TEXT_CHARS } from "../files";
 import { Fence } from "../format";
 import { postMultipartStream } from "../multipart";
-import type { StoredMessage } from "../store";
 import { MAX_DOWNLOAD_BYTES } from "../telegram/api";
 import { chatArg, messageIdArg, text, ToolError, toolError, type ToolContext } from "./common";
 import { originOf } from "./sessions";
@@ -33,16 +33,6 @@ function audioFormat(name: string | null, mime: string | null) {
   return formats.find((format) => format.types.includes(type)) ?? named;
 }
 
-function fromOwner(message: StoredMessage, userId: number): boolean {
-  return (
-    message.from_id === userId &&
-    message.sent_by === null &&
-    !message.as_chat &&
-    !message.forwarded_from &&
-    !message.via_bot
-  );
-}
-
 export function registerAudioTools(server: McpServer, ctx: ToolContext): void {
   const session = ctx.session;
   if (!session || providerOf(session) !== "openai") return;
@@ -51,24 +41,20 @@ export function registerAudioTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Transcribe a Telegram audio attachment",
       description:
-        "Transcribe the user's own incoming audio, or audio the user asked or allowed you to transcribe. " +
-        "Sends the attachment to OpenAI Audio API using the user's configured API key when transcription is " +
-        "enabled. Returns a transcript in the original language. Telegram's 20 MB download limit applies. " +
-        "This is a paid call.",
-      inputSchema: z.object({
-        message_id: messageIdArg,
-        chat: chatArg,
-        permission_message_id: messageIdArg
-          .optional()
-          .describe(
-            "For forwarded or third-party audio, the owner's message in the same chat asking or " +
-              "giving permission. The owner can reply to the audio or ask immediately after it in the private bot chat.",
-          ),
-      }),
+        "Transcribe an audio attachment that came to this session from the user: their voice note or audio, " +
+        "a recording they forwarded to it, or one their message replies to. Sends it to OpenAI's Audio API " +
+        "with the user's API key, when transcription is on. Returns the transcript in the original language. " +
+        "Telegram lets bots download up to 20 MB. This is a paid call.",
+      inputSchema: z.object({ message_id: messageIdArg, chat: chatArg }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
     async (args) => {
       try {
+        if ((await ctx.store.getAgentSession(ctx.userId, session))?.kind !== "chat") {
+          throw new ToolError(
+            "Only the chat session transcribes: pass the transcript in the brief.",
+          );
+        }
         if ((await originOf(ctx, session, undefined)) !== "user") {
           throw new ToolError("Only sessions acting for the user can transcribe attachments.");
         }
@@ -81,28 +67,11 @@ export function registerAudioTools(server: McpServer, ctx: ToolContext): void {
         }
         const chat = await ctx.access.resolve(args.chat);
         const message = await attachment(ctx, chat.chat_id, args.message_id);
-        if (!fromOwner(message, ctx.userId)) {
-          const permission = args.permission_message_id
-            ? await ctx.store.getMessage(chat, args.permission_message_id)
-            : null;
-          const linked =
-            permission &&
-            (permission.reply_to_id === message.message_id ||
-              (chat.chat_id === ctx.userId &&
-                (await ctx.store.answerTo(chat, message.message_id, ctx.userId))?.message_id ===
-                  permission.message_id));
-          if (
-            !permission ||
-            !linked ||
-            !fromOwner(permission, ctx.userId) ||
-            permission.file_id !== null ||
-            !permission.text.trim() ||
-            permission.date < chat.visible_from
-          ) {
-            throw new ToolError(
-              "Find the owner's request or permission linked to this audio before transcribing it.",
-            );
-          }
+        if (!(await ctx.store.reachedSession(ctx.userId, session, message, BURST_SECONDS))) {
+          throw new ToolError(
+            "Only audio that came to this session from the user can be transcribed: their own, one " +
+              "they forwarded here, or one their message replies to. Ask the user to reply to it.",
+          );
         }
         const format = audioFormat(message.file_name, message.file_mime);
         if (!format) throw new ToolError("This attachment is not in a supported audio format.");
@@ -110,10 +79,6 @@ export function registerAudioTools(server: McpServer, ctx: ToolContext): void {
           throw new ToolError("Telegram lets bots download files up to 20 MB.");
         }
         const { file, response } = await ctx.api.download(message.file_id!);
-        if ((await ctx.store.getUser(ctx.userId))?.openai_transcription !== 1) {
-          await response.body?.cancel();
-          throw new ToolError("OpenAI API transcription is turned off in Assistant → OpenAI.");
-        }
         const size = file.file_size ?? Number(response.headers.get("content-length"));
         if (
           !response.body ||

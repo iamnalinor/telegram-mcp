@@ -2740,6 +2740,57 @@ export class Store {
   }
 
   /** Whether the user's routine started this session, and for whom. Null: not by a tag. */
+  /** The start's message names its session before the provider can act on it. */
+  async bindFire(chatId: number, messageId: number, sessionId: string): Promise<void> {
+    await this.db
+      .prepare(
+        "UPDATE fires SET session_id = ? WHERE chat_id = ? AND message_id = ? AND status = 'pending'",
+      )
+      .bind(sessionId, chatId, messageId)
+      .run();
+  }
+
+  /**
+   * Whether a message came to the session as its input, or with one: an input
+   * replies to it or shares its album, or it came within `burst` seconds after
+   * the start in the start's chat (a comment, then the forwards it is about).
+   */
+  async reachedSession(
+    userId: number,
+    sessionId: string,
+    message: StoredMessage,
+    burst: number,
+  ): Promise<boolean> {
+    const row = await this.db
+      .prepare(
+        `WITH inputs (chat_id, message_id) AS (
+           SELECT chat_id, message_id FROM fires WHERE user_id = ?1 AND session_id = ?2
+           UNION SELECT joined.chat_id, joined.message_id FROM fires start
+             JOIN fires joined ON joined.chat_id = start.chat_id AND joined.message_id > start.message_id
+               AND joined.status = 'joined' AND joined.at <= start.at + ?7
+             WHERE start.user_id = ?1 AND start.session_id = ?2 AND start.status IN ('pending', 'started')
+           UNION SELECT chat_id, message_id FROM relay_jobs
+             WHERE user_id = ?1 AND target_session = ?2 AND message_id IS NOT NULL
+         )
+         SELECT 1 FROM inputs JOIN messages m ON m.account_id = ?3 AND m.chat_id = inputs.chat_id
+           AND m.message_id = inputs.message_id
+         WHERE inputs.chat_id = ?4
+           AND (m.message_id = ?5 OR m.reply_to_id = ?5 OR (m.album IS NOT NULL AND m.album = ?6))
+         LIMIT 1`,
+      )
+      .bind(
+        userId,
+        sessionId,
+        message.account_id,
+        message.chat_id,
+        message.message_id,
+        message.album ?? null,
+        burst,
+      )
+      .first();
+    return row !== null;
+  }
+
   async sessionStart(userId: number, sessionId: string): Promise<{ by_other: boolean } | null> {
     const row = await this.db
       .prepare(
