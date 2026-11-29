@@ -148,8 +148,7 @@ rule runs all the same, its `wake()` is only logged, and the presser hears that 
 Something set up that cannot be reached right now (the relay that carries the scene's session
 offline with no routine to start another, settings that no longer read, an owner taken off
 `ALLOWED_USER_IDS`) refuses the press like a limit does ("Nobody can answer right now"), so it can be
-tried again. The scene's own limit starts afresh if a scene is finished and created again; the shared
-limits do not.
+tried again.
 
 Like a group's sessions of the day, a scene keeps two audiences apart. Your wakes go into the
 session that made the scene, where it can take messages, or start a new one. Other members' wakes never go

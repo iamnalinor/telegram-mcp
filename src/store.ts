@@ -2733,30 +2733,30 @@ export class Store {
   ): Promise<boolean> {
     const row = await this.db
       .prepare(
-        `WITH inputs (chat_id, message_id) AS (
-           SELECT chat_id, message_id FROM fires WHERE user_id = ?1 AND session_id = ?2
-           UNION SELECT joined.chat_id, joined.message_id FROM fires start
-             JOIN fires joined ON joined.chat_id = start.chat_id AND joined.message_id > start.message_id
-               AND joined.status = 'joined' AND joined.at <= start.at + ?7
-             WHERE start.user_id = ?1 AND start.session_id = ?2
-               AND start.status IN ('pending', 'started', 'relayed')
-           -- A scene's wake files its scene and event there, not a chat and message.
-           UNION SELECT chat_id, message_id FROM relay_jobs
-             WHERE user_id = ?1 AND target_session = ?2 AND message_id IS NOT NULL AND kind != 'scene'
-           UNION SELECT answer.chat_id, answer.message_id FROM messages asked
-             JOIN messages answer ON answer.account_id = asked.account_id AND answer.chat_id = asked.chat_id
-               AND answer.outgoing = 0 AND answer.from_id = ?1
-               AND answer.sent_by IS NULL AND answer.as_chat = 0 AND answer.forwarded_from IS NULL
-               AND answer.via_bot IS NULL
-               AND (answer.reply_to_id = asked.message_id
-                 OR (asked.chat_id = ?1 AND answer.date BETWEEN asked.date AND asked.awaited_until))
-             WHERE asked.account_id = ?3 AND asked.chat_id = ?4 AND asked.outgoing = 1
-               AND asked.session_id = ?2
-         )
-         SELECT 1 FROM inputs JOIN messages m ON m.account_id = ?3 AND m.chat_id = inputs.chat_id
-           AND m.message_id = inputs.message_id
-         WHERE inputs.chat_id = ?4
+        // From the message itself: the few that carry it (itself, a reply to it, its album),
+        // each looked up where it would have reached the session, never the chat as a whole.
+        `SELECT 1 FROM messages m
+         WHERE m.account_id = ?3 AND m.chat_id = ?4
            AND (m.message_id = ?5 OR m.reply_to_id = ?5 OR (m.album IS NOT NULL AND m.album = ?6))
+           AND (
+             EXISTS (SELECT 1 FROM fires f WHERE f.chat_id = m.chat_id AND f.message_id = m.message_id
+               AND f.user_id = ?1 AND f.session_id = ?2)
+             OR EXISTS (SELECT 1 FROM fires joined JOIN fires start ON start.chat_id = joined.chat_id
+                 AND start.message_id < joined.message_id AND joined.at <= start.at + ?7
+                 AND start.user_id = ?1 AND start.session_id = ?2
+                 AND start.status IN ('pending', 'started', 'relayed')
+               WHERE joined.chat_id = m.chat_id AND joined.message_id = m.message_id
+                 AND joined.status = 'joined')
+             -- A scene's wake files its scene and event there, not a chat and message.
+             OR EXISTS (SELECT 1 FROM relay_jobs r WHERE r.user_id = ?1 AND r.target_session = ?2
+               AND r.chat_id = m.chat_id AND r.message_id = m.message_id AND r.kind != 'scene')
+             OR (m.outgoing = 0 AND m.from_id = ?1 AND m.sent_by IS NULL AND m.as_chat = 0
+               AND m.forwarded_from IS NULL AND m.via_bot IS NULL
+               AND EXISTS (SELECT 1 FROM messages asked WHERE asked.account_id = m.account_id
+                 AND asked.chat_id = m.chat_id AND asked.outgoing = 1 AND asked.session_id = ?2
+                 AND (asked.message_id = m.reply_to_id
+                   OR (m.chat_id = ?1 AND m.date BETWEEN asked.date AND asked.awaited_until))))
+           )
          LIMIT 1`,
       )
       .bind(

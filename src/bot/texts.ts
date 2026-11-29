@@ -208,7 +208,7 @@ const en = {
     /** Whether OpenAI's webhooks are set up: failures reach the user then. */
     hooked: boolean;
   }) =>
-    "<b>OpenAI</b>\n\nI run sessions on OpenAI's Agents API with your API key: a chat session answers, and hands real work to a task session with a machine of its own. You pay OpenAI per use: a chat message on terra costs roughly $0.02–0.05, a task on sol $0.3–1.5 (terra $1/$5, sol $2/$10 per 1M tokens in/out).\n\n" +
+    "<b>OpenAI</b>\n\nI run sessions on OpenAI's Agents API with your API key: a chat session answers and runs quick checks on a machine of its own, and hands longer work to a task session. You pay OpenAI per use: a chat message on terra costs roughly $0.02–0.05, a task on sol $0.3–1.5 (terra $1/$5, sol $2/$10 per 1M tokens in/out), plus what OpenAI charges for the machines.\n\n" +
     (p.state === "set"
       ? `✅ Key set ${p.since}.\nChat: <code>${escapeHtml(p.chatModel)}</code>, tasks: <code>${escapeHtml(p.taskModel)}</code>.` +
         "\n\nWith transcription on, your voice notes go to OpenAI to be transcribed, and so does a recording you forward me or reply to and ask about. It is billed to this key." +
@@ -527,7 +527,7 @@ const en = {
   sceneFull: "The scene is full: nothing more fits.",
   sceneFailed: "That did not work. Try again.",
   sceneWakesLimited: (title: string, minutes: number) =>
-    `😴 Members used up this chat's starts for the hour, so the scene «${escapeHtml(title)}» cannot wake your assistant for them for ${minutes} min (they see «The assistant is resting»). Change the limit in 👥 Groups.`,
+    `😴 Members used up this chat's starts for the hour, so the scene «${escapeHtml(title)}» cannot wake your assistant for them for ${minutes} min (they see «The assistant is resting»). The limit is in the chat's settings: 👥 Groups, or 🕊 Guest chats.`,
   limitGone: "That is gone meanwhile: nothing to set.",
   buttonScenes: (n: number) => `🎬 Scenes (${n})`,
   scenesScreen: (title: string, lines: string[]) =>
@@ -806,7 +806,7 @@ const ru: Texts = {
   providerChosen: (name) => `Теперь отвечает ${name}.`,
   providerFirst: (name) => `Сначала настрой ${name}.`,
   openaiScreen: (p) =>
-    "<b>OpenAI</b>\n\nЯ запускаю сессии в Agents API от OpenAI с твоим API-ключом: чат-сессия отвечает, а настоящую работу отдаёт сессии-задаче со своей машиной. Платишь OpenAI по факту: сообщение в чате на terra — примерно $0.02–0.05, задача на sol — $0.3–1.5 (terra $1/$5, sol $2/$10 за 1M токенов на вход/выход).\n\n" +
+    "<b>OpenAI</b>\n\nЯ запускаю сессии в Agents API от OpenAI с твоим API-ключом: чат-сессия отвечает и делает быстрые проверки на своей машине, а работу подольше отдаёт сессии-задаче. Платишь OpenAI по факту: сообщение в чате на terra — примерно $0.02–0.05, задача на sol — $0.3–1.5 (terra $1/$5, sol $2/$10 за 1M токенов на вход/выход), плюс то, что OpenAI берёт за машины.\n\n" +
     (p.state === "set"
       ? `✅ Ключ задан ${p.since}.\nЧат: <code>${escapeHtml(p.chatModel)}</code>, задачи: <code>${escapeHtml(p.taskModel)}</code>.` +
         "\n\nС включённой расшифровкой твои голосовые уходят в OpenAI, как и запись, которую ты мне пересылаешь или на которую отвечаешь с просьбой. Оплата идёт с этого ключа." +
@@ -1109,7 +1109,7 @@ const ru: Texts = {
   sceneFull: "Сцена заполнена: больше не помещается.",
   sceneFailed: "Не получилось, попробуй ещё раз.",
   sceneWakesLimited: (title, minutes) =>
-    `😴 Участники исчерпали запуски этого чата на час, так что сцена «${escapeHtml(title)}» ещё ${minutes} мин не будит для них ассистента (они видят «Ассистент отдыхает»). Лимит меняется в 👥 Группах.`,
+    `😴 Участники исчерпали запуски этого чата на час, так что сцена «${escapeHtml(title)}» ещё ${minutes} мин не будит для них ассистента (они видят «Ассистент отдыхает»). Лимит — в настройках чата: 👥 Группы или 🕊 Гостевые чаты.`,
   limitGone: "Этого уже нет: настраивать нечего.",
   buttonScenes: (n) => `🎬 Сцены (${n})`,
   scenesScreen: (title, lines) =>

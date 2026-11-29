@@ -395,6 +395,35 @@ describe("OpenAI sessions", () => {
     expect(r1.isError).toBe(true);
   });
 
+  it("checks a recording in a long chat without reading the chat over and over", async () => {
+    h.telegram.files.set("late", { path: "voice/late.oga", bytes: new Uint8Array([1, 2]) });
+    await h.say(dm(ALICE), ALICE, "plan my day");
+    const token = tokenOf(1);
+    await h.tool(token, "send_message", { text: "What first?" });
+    // Months of talk in the private chat: half the user's, half the session's.
+    h.db.raw.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4000)
+      INSERT INTO messages (account_id, chat_id, message_id, date, outgoing, from_id, text, session_id)
+      SELECT 0, ${ALICE.id}, 100000 + i, i, i % 2, CASE i % 2 WHEN 0 THEN ${ALICE.id} END, 'x',
+        CASE i % 2 WHEN 1 THEN (SELECT session_id FROM messages WHERE outgoing = 1 LIMIT 1) END
+      FROM n`);
+    const note = await h.say(dm(ALICE), ALICE, "", {
+      text: undefined,
+      voice: {
+        file_id: "late",
+        file_unique_id: "l",
+        duration: 1,
+        mime_type: "audio/ogg",
+        file_size: 2,
+      },
+    });
+    const began = performance.now();
+    const result = await h.tool(token, "transcribe_file", { message_id: note.message_id });
+    const took = performance.now() - began;
+    expect(result.isError).toBe(false);
+    // Reading the chat once per message of it took hundreds of milliseconds here.
+    expect(took).toBeLessThan(100);
+  });
+
   it("records non-owner input before OpenAI can act on it, and drops a rejected delivery", async () => {
     await press("m:oaudio:on");
     await h.say(dm(ALICE), ALICE, "look at this");
