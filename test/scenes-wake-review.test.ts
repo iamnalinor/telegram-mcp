@@ -223,6 +223,12 @@ describe("B2: a wake caused by the session's own act", () => {
     expect((await press(BOB, at)).text).toStartWith("The assistant is resting");
     expect((await press(ALICE, at)).text).not.toStartWith("The assistant is resting");
 
+    // With «Others too» off there is no limit to show: the session's acts go uncounted.
+    h.db.raw.exec(`UPDATE claude_chats SET others = 0 WHERE chat_id = ${TEAM.id}`);
+    const quiet = await act();
+    expect(quiet.isError).toBe(false);
+    expect(quiet.text).not.toContain("used up");
+
     h.db.raw.exec(`UPDATE claude_chats SET others_limit = 1 WHERE chat_id = ${ALICE.id}`);
     const own = await create(PANEL, { session: SESSION }, ALICE.id);
     for (let i = 0; i < 3; i++) {

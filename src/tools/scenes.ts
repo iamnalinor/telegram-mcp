@@ -175,8 +175,8 @@ async function accessReport(
   const members = waking.filter((rule) => !rule.on.startsWith("act:"));
   const actLine = acts.length
     ? ` ${[...new Set(acts.map((rule) => rule.on))].join(", ")} wake you only through update_scene act, ` +
-      "from this session (pass it as `session`); in a chat with a limit for others, those wakes count " +
-      "against it too."
+      "from this session (pass it as `session`); where others may come in, those wakes count against " +
+      "the chat's limit for them too."
     : "";
   if (!members.length) return `Wakes you:${actLine}`;
   const events = [...new Set(members.map((rule) => rule.on))].join(", ");

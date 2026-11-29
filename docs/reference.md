@@ -141,11 +141,12 @@ seconds per person).
 
 **Waking the assistant.** A rule with `wake()` runs only if the wake may happen: it is your press,
 or the chat is a group where your assistant answers with «Others too» on; and a member's wake fits
-in the chat's hourly limit for others, which their tags and replies share. A session's own
-`update_scene` act that wakes it counts against that limit too, in a group or guest chat. Your own
-presses are never limited. Otherwise the press is refused and nothing changes. When there is simply nobody to wake —
-no assistant set up and chosen, and no session behind the scene that anything set up reaches — the
-rule runs all the same, its `wake()` is only logged, and the presser hears that nobody was woken.
+in the chat's hourly limit for others, which their tags and replies share. Where «Others too» is on,
+a session's own `update_scene` act that wakes it counts against that limit too. Your own presses are
+never limited. Otherwise the press is refused and nothing changes. When there is simply nobody to
+wake — no assistant set up and chosen, and no session behind the scene that anything set up
+reaches — the rule runs all the same, its `wake()` is only logged, and the presser hears that nobody
+was woken.
 Something set up that cannot be reached right now (the relay that carries the scene's session
 offline with no routine to start another, settings that no longer read, an owner taken off
 `ALLOWED_USER_IDS`) refuses the press like a limit does ("Nobody can answer right now"), so it can be
@@ -255,7 +256,7 @@ What starts a session:
   uses for them only where your memory for the chat explicitly allows it; it declines the rest and
   tells you only on signs of abuse. It runs with your connectors, and with OpenAI a container with network, so that is a guard of
   instructions, not of access. Others are limited per chat: their new starts, their messages into sessions that run, and
-  their scene wakes all count, 20 an hour by default; the group's screen takes any limit from 1 to 500. What sessions set off themselves there counts too: a scene's wake through `update_scene` act, and an OpenAI chat session's `start_task`, whoever the session works for. Past it the bot reacts 😴 and tells you quietly, once an hour. Your own starts and messages
+  their scene wakes all count, 20 an hour by default; the group's screen takes any limit from 1 to 500. Where «Others too» is on, what sessions set off themselves counts too: a scene's wake through `update_scene` act, and an OpenAI chat session's `start_task`, whoever the session works for. Past it the bot reacts 😴 and tells you quietly, once an hour. Your own starts and messages
   are never limited, and nothing is counted in your private chat with the bot (the provider's own limits still apply, and its 429 is reported as before).
   A reply of theirs to your assistant's message starts a new session too, told which session wrote
   it — under the same rules.

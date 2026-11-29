@@ -684,14 +684,20 @@ describe("OpenAI sessions", () => {
     await h.say(TEAM, BOB, "@test_mcp_bot one more");
     expect(starts()).toHaveLength(5);
 
+    // With «Others too» off there is no limit to show, and nothing is counted.
+    h.db.raw.exec(`UPDATE claude_chats SET others = 0 WHERE chat_id = ${TEAM.id}`);
+    expect((await h.tool(member, "start_task", { brief: "and another" })).isError).toBe(false);
+    expect(charged()).toHaveLength(2);
+    h.db.raw.exec(`UPDATE claude_chats SET others = 1 WHERE chat_id = ${TEAM.id}`);
+
     // The user's own session in the private chat is not counted, whatever its hidden limit.
     h.db.raw.exec(`UPDATE claude_chats SET others_limit = 1 WHERE chat_id = ${ALICE.id}`);
     await h.say(dm(ALICE), ALICE, "look at this");
-    const own = tokenOf(5);
+    const own = tokenOf(6);
     for (let i = 0; i < 3; i++) {
       expect((await h.tool(own, "start_task", { brief: `part ${i}` })).isError).toBe(false);
     }
-    expect(starts()).toHaveLength(9);
+    expect(starts()).toHaveLength(10);
   });
 
   it("does not call a delivery OpenAI never confirmed delivered", async () => {

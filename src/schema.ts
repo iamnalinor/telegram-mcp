@@ -621,7 +621,8 @@ const UPGRADES: { target: number; alter?: string[]; rebuild?: string[] }[] = [
     target: 27,
     alter: [
       "ALTER TABLE fires ADD COLUMN charged INTEGER NOT NULL DEFAULT 0",
-      "UPDATE fires SET charged = by_other",
+      // Safe to run again: it only adds members' starts to the count.
+      "UPDATE fires SET charged = 1 WHERE by_other = 1 AND charged = 0",
     ],
   },
 ];
