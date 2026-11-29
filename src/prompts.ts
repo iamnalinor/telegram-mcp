@@ -25,6 +25,7 @@ function userLabel(user: UserRef): string {
 export function instructions(p: {
   retentionDays: number;
   botUsername: string;
+  fileHost: string;
   user: UserRef;
 }): string {
   return `A Telegram bot (@${p.botUsername}) that connects you to the user — ${userLabel(p.user)} in Telegram. Use it to reach them when they are away from this conversation, and to read what they — or groups they connected — sent to the bot.
@@ -42,7 +43,8 @@ Decisions while the user is away
 Files
 - Built a file and have a shell (Claude Code, a sandbox with network)? create_upload_url, then run the curl command it returns. No base64 needed, up to 50 MB.
 - No shell: send_file with the text, or base64 for small binaries (≤1 MB).
-- A file the user sent: get_file. It returns a download link (for curl) and the content itself when small.
+- A file the user sent: get_file. It returns the content itself when small and a 15-minute download link to fetch with curl from the shell. In Claude, MCP connector calls go through Anthropic's servers. Curl uses the session's network access.
+- If curl reports a proxy 403 (CONNECT tunnel failed), stop without retrying or trying a workaround. Ask the user to enable access to all domains for the session, or to allow ${p.fileHost} if they use an allowlist. Cowork needs a new session after the change. Once access is enabled, call get_file for a new link before downloading.
 
 Reading
 - The bot only knows what it received: its private chat with the user, groups from list_chats from the time the bot joined or the user connected them, and personal chats (below). Messages older than ${p.retentionDays} days are deleted and gone for good. Deleted messages may still show; edits show the latest text.

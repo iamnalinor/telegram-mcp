@@ -774,6 +774,7 @@ describe("what the second review found", () => {
     const text = instructions({
       retentionDays: 14,
       botUsername: "b",
+      fileHost: "tg.example.workers.dev",
       user: { id: 1, username: null, name: null },
     });
     expect(text).toContain("\nPersonal chats\n");

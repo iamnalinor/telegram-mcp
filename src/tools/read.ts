@@ -471,8 +471,11 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
       title: "Read or download an attachment",
       description:
         "An attachment from a stored message. Returns a download link (15 min) to fetch with curl when you have a " +
-        "shell, and the content itself for images up to 1.5 MB and the start of text files up to 1 MB. Telegram lets bots fetch " +
-        "files up to 20 MB.",
+        "shell, and the content itself for images up to 1.5 MB and the start of text files up to 1 MB. Bots can fetch files up to 20 MB. " +
+        "On a proxy 403 (CONNECT tunnel failed), stop without retrying or bypassing the block. Ask the user to allow " +
+        `all domains for the session, or allow ${new URL(ctx.origin).hostname} if they use an allowlist. ` +
+        "Cowork needs a new session after the change. " +
+        "Once access is enabled, call get_file for a new link.",
       inputSchema: z.object({ message_id: messageIdArg, chat: chatArg }),
       annotations: { readOnlyHint: true },
     },

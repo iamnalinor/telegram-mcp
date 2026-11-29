@@ -272,14 +272,14 @@ const en = {
     model: string | null;
     sandbox: SandboxPolicy;
     workdir: string | null;
-    /** Whether the relay can sandbox: bubblewrap works there. */
+    /** Whether the relay's sandbox probe passed. */
     boxes: boolean;
   }) =>
     "<b>Codex</b>\n\nThe Codex CLI on a machine of yours, signed in to your ChatGPT plan: I hand it starts and messages through a relay there, and it works with that machine's files.\n\n" +
     {
-      none: "Relay: not set up. Get the install command and run it on the machine (Linux with systemd).",
+      none: "Relay: not set up. Get the install command and run it on a Linux or macOS machine.",
       online: "Relay: online ✅, with Codex.",
-      offline: `Relay: offline ⚠️${p.seen ? ` since ${p.seen}` : " — it has not called in yet"}. Check the machine: <code>systemctl status tg-relay</code>.`,
+      offline: `Relay: offline ⚠️${p.seen ? ` since ${p.seen}` : " — it has not called in yet"}. Check the relay logs on the machine.`,
       nocodex:
         "Relay: online, but it serves Claude ⚠️. A relay serves one assistant: run the install command from this screen to have it serve Codex.",
     }[p.relay] +
@@ -288,7 +288,7 @@ const en = {
       ? "⚠️ I can no longer read the saved settings: the bot's token changed. Choose them again."
       : `Model: ${p.model ? `<code>${escapeHtml(p.model)}</code>` : "Codex's default"}. Working directory: ` +
         `${p.workdir ? `<code>${escapeHtml(p.workdir)}</code>` : "the relay's home"}.\n\n` +
-        "Sandbox — a sandboxed run goes inside bubblewrap on that machine. It sees its own empty directory, the system's " +
+        "Sandbox — a sandboxed run uses bubblewrap on Linux or Seatbelt on macOS. It sees its own directory, the system's " +
         "programs and your Codex login (it runs on it, so it can read it too), and keeps the network; it does not see your " +
         "files, keys or the relay's token, and its conversations are kept apart from yours. Codex's own read-only sandbox " +
         "applies inside it too, where the machine allows. Outside it Codex can do whatever the relay's user can:\n" +
@@ -305,8 +305,7 @@ const en = {
           )
           .join("\n") +
         (p.relay === "online" && !p.boxes && p.sandbox !== "none"
-          ? "\n\n⚠️ The relay cannot sandbox: bubblewrap does not work on that machine. Sandboxed runs are refused " +
-            "until it does — run the install command there again, it says what is wrong."
+          ? "\n\n⚠️ The relay cannot sandbox on this machine. Check its startup logs: <code>journalctl -u tg-relay</code> on Linux or <code>~/.tg-relay/relay.log</code> on macOS."
           : "")),
   buttonSandbox: (policy: SandboxPolicy, current: boolean) =>
     `${current ? "✓ " : ""}${{ all: "🧱 All", others: "🧱 Others", none: "🧱 None" }[policy]}`,
@@ -392,10 +391,10 @@ const en = {
         ? "⚠️ Could not start Codex: " +
           {
             relay:
-              "the relay on your machine is offline or serves another assistant. Check it: <code>systemctl status tg-relay</code>.",
+              "the relay on your machine is offline or serves another assistant. Check the relay logs on that machine.",
             sandbox:
-              "this run is to be sandboxed, and the relay on your machine cannot sandbox: bubblewrap does not work there. " +
-              "Run the install command there again — it says what is wrong — or set the sandbox policy to None in 🤖 Assistant → Codex.",
+              "this run requires a sandbox, and the relay on your machine cannot sandbox. Check its startup logs: " +
+              "<code>journalctl -u tg-relay</code> on Linux or <code>~/.tg-relay/relay.log</code> on macOS.",
             limit: `too many starts this hour. Try again in ${retryMinutes ?? 60} min.`,
             none: "it is not set up.",
             broken: "I can no longer read its settings. Choose them again in 🤖 Assistant → Codex.",
@@ -875,9 +874,9 @@ const ru: Texts = {
   codexScreen: (p) =>
     "<b>Codex</b>\n\nCodex CLI на твоей машине, со входом в твою подписку ChatGPT: я передаю ему запуски и сообщения через relay на ней, и он работает с файлами этой машины.\n\n" +
     {
-      none: "Relay: не настроен. Возьми команду установки и запусти её на машине (Linux с systemd).",
+      none: "Relay: не настроен. Возьми команду установки и запусти её на Linux или macOS.",
       online: "Relay: онлайн ✅, с Codex.",
-      offline: `Relay: офлайн ⚠️${p.seen ? ` с ${p.seen}` : " — он ещё ни разу не выходил на связь"}. Проверь машину: <code>systemctl status tg-relay</code>.`,
+      offline: `Relay: офлайн ⚠️${p.seen ? ` с ${p.seen}` : " — он ещё ни разу не выходил на связь"}. Проверь логи relay на этой машине.`,
       nocodex:
         "Relay: онлайн, но служит Claude ⚠️. Relay служит одному ассистенту: запусти команду установки с этого экрана, чтобы он служил Codex.",
     }[p.relay] +
@@ -886,7 +885,7 @@ const ru: Texts = {
       ? "⚠️ Я больше не могу прочитать сохранённые настройки: сменился токен бота. Выбери их заново."
       : `Модель: ${p.model ? `<code>${escapeHtml(p.model)}</code>` : "по умолчанию Codex"}. Рабочая папка: ` +
         `${p.workdir ? `<code>${escapeHtml(p.workdir)}</code>` : "домашняя папка relay"}.\n\n` +
-        "Песочница — запуск в ней идёт внутри bubblewrap на этой машине. Он видит свою пустую папку, системные программы " +
+        "Песочница использует bubblewrap на Linux и Seatbelt на macOS. Запуск видит свою папку, системные программы " +
         "и твой вход в Codex (он на нём работает, так что может его и прочитать) и остаётся с сетью; твоих файлов, ключей " +
         "и токена relay он не видит, а его переписки хранятся отдельно от твоих. Внутри, где машина позволяет, действует " +
         "ещё и собственная песочница Codex (только чтение). Вне её Codex может всё, что может пользователь relay:\n" +
@@ -903,8 +902,7 @@ const ru: Texts = {
           )
           .join("\n") +
         (p.relay === "online" && !p.boxes && p.sandbox !== "none"
-          ? "\n\n⚠️ Relay не умеет делать песочницу: на той машине не работает bubblewrap. Запуски в песочнице " +
-            "не пойдут, пока он не заработает, — запусти там команду установки ещё раз, она скажет, в чём дело."
+          ? "\n\n⚠️ Песочница relay недоступна. Проверь лог запуска: <code>journalctl -u tg-relay</code> на Linux или <code>~/.tg-relay/relay.log</code> на macOS."
           : "")),
   buttonSandbox: (policy, current) =>
     `${current ? "✓ " : ""}${{ all: "🧱 Все", others: "🧱 Чужие", none: "🧱 Никто" }[policy]}`,
@@ -984,10 +982,10 @@ const ru: Texts = {
         ? "⚠️ Не получилось запустить Codex: " +
           {
             relay:
-              "relay на твоей машине офлайн или служит не Codex. Проверь его: <code>systemctl status tg-relay</code>.",
+              "relay на твоей машине офлайн или служит не Codex. Проверь логи relay на этой машине.",
             sandbox:
-              "этот запуск должен идти в песочнице, а relay на твоей машине не умеет её делать: там не работает bubblewrap. " +
-              "Запусти там команду установки ещё раз — она скажет, в чём дело, — или выбери политику песочницы «Никто» в 🤖 Ассистент → Codex.",
+              "для этого запуска нужна песочница, а песочница relay недоступна. Проверь лог запуска: " +
+              "<code>journalctl -u tg-relay</code> на Linux или <code>~/.tg-relay/relay.log</code> на macOS.",
             limit: `слишком много запусков за час. Попробуй через ${retryMinutes ?? 60} мин.`,
             none: "он не настроен.",
             broken:

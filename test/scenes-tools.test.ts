@@ -248,6 +248,7 @@ describe("the guide", () => {
       instructions({
         retentionDays: 14,
         botUsername: "bot",
+        fileHost: "tg.example.workers.dev",
         user: { id: ALICE.id, username: null, name: null },
       }),
       (await h.tool(alice, "scene_guide", {})).text,

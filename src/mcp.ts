@@ -29,6 +29,7 @@ export function createServer(ctx: ToolContext): McpServer {
       instructions: instructions({
         retentionDays: ctx.config.retentionDays,
         botUsername: ctx.bot.username,
+        fileHost: new URL(ctx.origin).hostname,
         user: ctx.user,
       }),
     },

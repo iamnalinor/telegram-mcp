@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
-import { lstat, mkdir, mkdtemp, readFile, stat, symlink } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, stat, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 
 import worker from "../src/index";
-import { BOX_LOGIN } from "../src/relayScript";
+import { BOX_LOGIN, MAC_SUPERVISOR } from "../src/relayScript";
 import { Harness } from "./harness";
 
 const ALICE = { id: 111, first_name: "Alice", username: "alice", language_code: "en" };
@@ -561,6 +561,8 @@ describe("runners", () => {
     const told = said.filter((text) => text.includes("cannot sandbox Codex"));
     expect(told).toHaveLength(1);
     expect(told[0]).toContain("Codex could not start");
+    expect(told[0]).toContain("journalctl -u tg-relay");
+    expect(told[0]).toContain("~/.tg-relay/relay.log");
     // One that can takes them.
     codexQueue2();
     const [start] = await pollWith(token, "codex,codex-sandbox");
@@ -626,6 +628,59 @@ describe("runners", () => {
 });
 
 describe("the installer", () => {
+  it("keeps inactive sandbox state for the Worker's configured retention", async () => {
+    h.env.RETENTION_DAYS = "90";
+    const home = await mkdtemp(`${tmpdir()}/relay-retention-`);
+    const dir = `${home}/.tg-relay`;
+    const keep = `${dir}/sandbox/cx_keep`;
+    const expire = `${dir}/sandbox/cx_expire`;
+    await mkdir(keep, { recursive: true });
+    await mkdir(expire);
+    await mkdir(`${dir}/locks`);
+    const now = Date.now() / 1000;
+    await utimes(keep, now, now - 45 * 86_400);
+    await utimes(expire, now, now - 92 * 86_400);
+
+    const script = await (await h.fetch("/relay/install.sh")).text();
+    const sweep = /^BOX_DAYS=.*\nbox_sweep\(\) \{[\s\S]*?^\}/m.exec(script)![0];
+    const result = Bun.spawnSync(["bash", "-c", `DIR=$1\n${sweep}\nbox_sweep`, "bash", dir]);
+    expect(result.exitCode).toBe(0);
+    expect(existsSync(keep)).toBe(true);
+    expect(existsSync(expire)).toBe(false);
+  });
+
+  it("checks canonical runtime paths before mounting them at a sandbox alias", async () => {
+    const home = await mkdtemp(`${tmpdir()}/relay-runtime-`);
+    const codex = `${home}/.codex`;
+    const runtime = `${codex}/packages/standalone/releases/release/bin`;
+    await mkdir(runtime, { recursive: true });
+    await mkdir(`${home}/.tg-relay`);
+    await Bun.write(`${codex}/auth.json`, "{}");
+    await symlink(home, `${runtime}/unsafe`);
+    const script = await (await h.fetch("/relay/install.sh")).text();
+    const pathGuard = /\n(box_runtime_path\(\) \{[\s\S]*?)\n\nbox_runtime\(\)/.exec(script)![1];
+    const check = Bun.spawnSync(
+      [
+        "bash",
+        "-c",
+        `RELAY_OS=Linux
+         DIR="$HOME/.tg-relay"
+         CODEX_AUTH="$HOME/.codex/auth.json"
+         BOX_BINDS=()
+         ${pathGuard}
+         for path in "$HOME" "$DIR" "$CODEX_AUTH" "$1/unsafe"; do
+           if box_runtime_path "$path" /opt/codex subpath; then exit 1; fi
+         done
+         box_runtime_path "$1" /opt/codex subpath &&
+           [ "\${#BOX_BINDS[@]}" -eq 3 ]`,
+        "bash",
+        runtime,
+      ],
+      { env: { ...Bun.env, HOME: home } },
+    );
+    expect(check.exitCode).toBe(0);
+  });
+
   it("is valid bash, and so is the relay it writes", async () => {
     const dir = await mkdtemp(`${tmpdir()}/relay-`);
     const script = await (await h.fetch("/relay/install.sh")).text();
@@ -684,6 +739,104 @@ describe("the installer", () => {
     expect(relay.exitCode).toBe(1);
     expect(relay.stderr.toString()).toContain("RELAY_AGENT=codex");
   });
+});
+
+describe("the macOS job supervisor", () => {
+  it("stops the Claude CLI when its relay job receives SIGTERM", async () => {
+    const dir = await mkdtemp(`${tmpdir()}/relay-claude-shutdown-`);
+    const marker = `${dir}/started`;
+    await Bun.write(`${dir}/claude`, '#!/bin/sh\nprintf "%s" "$$" > "$MARKER"\nexec sleep 30\n');
+    await chmod(`${dir}/claude`, 0o700);
+    const script = await (await h.fetch("/relay/install.sh")).text();
+    const continuation = /\n(claude_continue\(\) \{[\s\S]*?\n\})\n/.exec(script)![1];
+    const supervisor = /\n(mac_timed\(\) \{[\s\S]*?\n\})\n/.exec(script)![1];
+    const runner = Bun.spawn(
+      [
+        "bash",
+        "-c",
+        `DIR=$1
+         RELAY_OS=Darwin
+         report() { :; }
+         ${supervisor}
+         ${continuation}
+         claude_continue '{"id":"ask_example","session":"example","text":"test"}'`,
+        "bash",
+        dir,
+      ],
+      {
+        env: { ...Bun.env, PATH: `${dir}:${Bun.env.PATH}`, MARKER: marker },
+        stdout: "ignore",
+        stderr: "ignore",
+      },
+    );
+    let pid = "";
+    let stopped = false;
+    try {
+      for (let attempt = 0; attempt < 100 && !pid; attempt++) {
+        pid = (await readFile(marker, "utf8").catch(() => "")).trim();
+        if (!pid) await Bun.sleep(10);
+      }
+      expect(pid).toMatch(/^\d+$/);
+      runner.kill("SIGTERM");
+      await runner.exited;
+      const state = Bun.spawnSync(["ps", "-o", "stat=", "-p", pid]).stdout.toString().trim();
+      expect(state).toMatch(/^(?:Z.*)?$/);
+      stopped = true;
+    } finally {
+      if (runner.exitCode === null) runner.kill("SIGKILL");
+      if (!stopped && /^\d+$/.test(pid))
+        Bun.spawnSync(["kill", "-KILL", pid], { stderr: "ignore" });
+    }
+  });
+
+  for (const mode of ["completion", "timeout", "shutdown"] as const) {
+    it(`cleans up a child in a separate process group on ${mode}`, async () => {
+      const dir = await mkdtemp(`${tmpdir()}/relay-process-`);
+      const pidFile = `${dir}/child`;
+      const program = `import os, subprocess, sys, time
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], preexec_fn=os.setpgrp)
+with open(sys.argv[1], "w") as marker:
+    print(child.pid, file=marker)
+if sys.argv[2] != "completion":
+    time.sleep(30)
+`;
+      const supervisor = Bun.spawn(
+        [
+          "python3",
+          "-I",
+          "-c",
+          MAC_SUPERVISOR,
+          mode === "timeout" ? "1" : "10",
+          "python3",
+          "-c",
+          program,
+          pidFile,
+          mode,
+        ],
+        { stderr: "pipe" },
+      );
+      let pid = "";
+      let cleanedUp = false;
+      try {
+        for (let attempt = 0; attempt < 100 && !pid; attempt++) {
+          pid = (await readFile(pidFile, "utf8").catch(() => "")).trim();
+          if (!pid) await Bun.sleep(10);
+        }
+        expect(pid).toMatch(/^\d+$/);
+        if (mode === "shutdown") supervisor.kill("SIGTERM");
+        expect(await supervisor.exited).toBe({ completion: 0, timeout: 124, shutdown: 143 }[mode]);
+        const state = Bun.spawnSync(["ps", "-o", "stat=", "-p", pid]).stdout.toString().trim();
+        expect(state).toMatch(/^(?:Z.*)?$/);
+        cleanedUp = true;
+      } finally {
+        if (supervisor.exitCode === null) supervisor.kill("SIGTERM");
+        if (!cleanedUp && /^\d+$/.test(pid)) {
+          // Avoid leaving the fixture alive when a regression breaks the cleanup assertion.
+          Bun.spawnSync(["kill", "-KILL", pid], { stderr: "ignore" });
+        }
+      }
+    });
+  }
 });
 
 describe("a Codex login in a box", () => {

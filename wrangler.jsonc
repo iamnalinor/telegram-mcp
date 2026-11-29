@@ -18,7 +18,7 @@
 
   "vars": {
     // Messages older than this are deleted by the daily cron.
-    "RETENTION_DAYS": "14",
+    "RETENTION_DAYS": "30",
   },
 
   // Created on first deploy and found by name afterwards; no id to copy anywhere.
@@ -45,7 +45,7 @@
   // BOT_TOKEN`) and its own D1 database here.
   "previews": {
     "vars": {
-      "RETENTION_DAYS": "14",
+      "RETENTION_DAYS": "30",
     },
   },
 
