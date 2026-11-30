@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
+import worker from "../src/index";
 import { Harness } from "./harness";
 
 const ALICE = { id: 111, first_name: "Alice", username: "alice", language_code: "en" };
@@ -221,7 +222,7 @@ describe("memory in the menu and lifecycle", () => {
     expect(h.telegram.called("sendDocument")).toHaveLength(1);
   });
 
-  it("forgets a group's memory when access to it goes, and follows a supergroup migration", async () => {
+  it("keeps a disconnected group's memory until its history goes, and follows a supergroup migration", async () => {
     await h.addBot({ id: -555, title: "Old", type: "group" }, ALICE);
     await memory({ command: "create", chat: "Old", text: "kept" });
     await h.say({ id: -555, title: "Old", type: "group" }, ALICE, "", {
@@ -235,6 +236,13 @@ describe("memory in the menu and lifecycle", () => {
     await h.update({
       callback_query: { id: "r", from: { ...ALICE, is_bot: false }, data: "rv:-1009999" },
     });
+    // Disconnected: the notes stay with the history, and go with it once retention has passed.
+    const kept = h.db.raw
+      .query("SELECT COUNT(*) AS n FROM memory_docs WHERE chat_id = -1009999")
+      .get() as { n: number };
+    expect(kept.n).toBe(1);
+    h.db.raw.exec("UPDATE grants SET left_at = 1");
+    await worker.scheduled({ cron: "17 3 * * *", scheduledTime: Date.now(), noRetry() {} }, h.env);
     const left = h.db.raw
       .query("SELECT COUNT(*) AS n FROM memory_docs WHERE chat_id = -1009999")
       .get() as {

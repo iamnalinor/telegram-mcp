@@ -239,6 +239,10 @@ export default {
     const purged = await core.store.purge(cutoff);
     console.log(JSON.stringify({ event: "retention_purge", purged, cutoff }));
 
+    // Groups the bot left at the owner's request keep their history for retention, then go.
+    const dropped = await core.store.dropLeftGrants(cutoff);
+    if (dropped) console.log(JSON.stringify({ event: "left_groups_dropped", dropped }));
+
     // What other accounts left behind from before the deployment had one owner.
     if (core.owner) {
       const swept = await core.store.sweepForeignAccounts(core.owner.id, FOREIGN_SWEEP);

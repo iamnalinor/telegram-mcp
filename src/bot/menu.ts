@@ -5,7 +5,9 @@
  *   m:main        what this is, and the user's Telegram ID
  *   m:groups      connected groups, a button each
  *   m:g:<id>      one group: what the assistant sees there, revoke
- *   m:rv:<id>     revoke that group, back to the list
+ *   m:rv:<id>     leave and disconnect that group, back to the list
+ *   m:sa          what to do when someone else adds the bot to a group: tell the
+ *                 owner, or leave silently (a switch at the foot of m:groups)
  *   m:mem         memory: the chats that have one
  *   m:mv:<id>     one chat's memory (sent as a file when long)
  *   m:md:<id>     delete it: asks first; m:mdy:<id> does it
@@ -143,6 +145,8 @@ export function mainScreen(ctx: BotContext, user: User): Screen {
 
 async function groupsScreen(ctx: BotContext, user: User): Promise<Screen> {
   const t = texts(user.language_code);
+  const leave = (await ctx.store.getOwner())?.stranger_adds === "leave";
+  const strangers = [button(t.strangerToggle(leave), "sa")];
   const back = [button(t.buttonBack, "main")];
   const grants = await ctx.store.listGrants();
   const claude = grants.length ? await ctx.store.claudeChatsOf() : new Map<number, boolean>();
@@ -152,7 +156,7 @@ async function groupsScreen(ctx: BotContext, user: User): Promise<Screen> {
   if (!grants.length) {
     return {
       text: t.noGroupsMenu,
-      reply_markup: { inline_keyboard: [[button(t.buttonAdd, "add")], back] },
+      reply_markup: { inline_keyboard: [[button(t.buttonAdd, "add")], strangers, back] },
     };
   }
   const lines = grants.map((grant) =>
@@ -176,6 +180,7 @@ async function groupsScreen(ctx: BotContext, user: User): Promise<Screen> {
             `g:${grant.chat_id}`,
           ),
         ]),
+        strangers,
         back,
       ],
     },
@@ -190,7 +195,7 @@ async function memoryChatTitle(
 ): Promise<string | null> {
   const t = texts(user.language_code);
   if (chatId === user.id) return t.memoryOfMe;
-  const grant = (await ctx.store.listGrants()).find((g) => g.chat_id === chatId);
+  const grant = (await ctx.store.listGrants(true)).find((g) => g.chat_id === chatId);
   return grant ? memoryTitle({ kind: "group", title: grant.title }, t.memoryOfMe) : null;
 }
 
@@ -989,6 +994,14 @@ async function render(
   if (!connected) return mainScreen(ctx, user);
 
   if (name === "groups") return groupsScreen(ctx, user);
+  if (name === "sa") {
+    const leave = (await ctx.store.getOwner())?.stranger_adds !== "leave";
+    await ctx.store.setStrangerAdds(leave ? "leave" : "notify");
+    return {
+      ...(await groupsScreen(ctx, user)),
+      note: leave ? t.strangerLeave : t.strangerNotify,
+    };
+  }
   if (name === "si") return signInsScreen(ctx, user);
   if (name === "mem") return memoryListScreen(ctx, user);
   if (name === "mwipe") {

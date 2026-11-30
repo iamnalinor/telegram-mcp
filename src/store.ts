@@ -627,7 +627,10 @@ function guardSql(guard: Guard, message: ChatRef): [string, ...unknown[]] {
     case "dm":
       return ["EXISTS (SELECT 1 FROM owner WHERE user_id = ?)", message.chat_id];
     case "group":
-      return ["EXISTS (SELECT 1 FROM grants WHERE chat_id = ?)", message.chat_id];
+      return [
+        "EXISTS (SELECT 1 FROM grants WHERE chat_id = ? AND left_at IS NULL)",
+        message.chat_id,
+      ];
     case "personal":
       return [personalOn("?"), message.account_id];
   }
@@ -743,6 +746,11 @@ export class Store {
   /** The deployment's owner, or null while it is unbound. */
   getOwner(): Promise<UserRow | null> {
     return this.db.prepare("SELECT * FROM owner").first<UserRow>();
+  }
+
+  /** What the bot does when someone else adds it to a group. */
+  async setStrangerAdds(policy: UserRow["stranger_adds"]): Promise<void> {
+    await this.db.prepare("UPDATE owner SET stranger_adds = ?").bind(policy).run();
   }
 
   /**
@@ -928,7 +936,8 @@ export class Store {
 
   /**
    * Give the owner access to a group. An existing grant keeps the wider of
-   * the two history windows, so reconnecting never narrows what they see.
+   * the two history windows, so reconnecting never narrows what they see; one
+   * the bot had left comes back to life.
    */
   async upsertGrant(
     chatId: number,
@@ -938,7 +947,8 @@ export class Store {
     const row = await this.db
       .prepare(
         `INSERT INTO grants (chat_id, source, visible_from, granted_at) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (chat_id) DO UPDATE SET visible_from = MIN(visible_from, excluded.visible_from)
+         ON CONFLICT (chat_id) DO UPDATE SET
+           visible_from = MIN(visible_from, excluded.visible_from), left_at = NULL
          RETURNING *`,
       )
       .bind(chatId, source, visibleFrom, nowSeconds())
@@ -950,11 +960,13 @@ export class Store {
     return this.db.prepare("SELECT * FROM grants WHERE chat_id = ?").bind(chatId).first<GrantRow>();
   }
 
-  async listGrants(): Promise<GrantWithChat[]> {
+  /** The groups the bot is in for the owner; with `includeLeft`, those it left too (history kept). */
+  async listGrants(includeLeft = false): Promise<GrantWithChat[]> {
     const { results } = await this.db
       .prepare(
         `SELECT g.*, c.type, c.title, c.username, c.is_forum
          FROM grants g JOIN chats c ON c.chat_id = g.chat_id
+         ${includeLeft ? "" : "WHERE g.left_at IS NULL"}
          ORDER BY g.granted_at`,
       )
       .all<GrantWithChat>();
@@ -981,6 +993,33 @@ export class Store {
       ...this.purgeOrphanStatements(chatId),
     ]);
     return (results.at(-1)?.meta.changes ?? 0) > 0;
+  }
+
+  /**
+   * The owner disconnects a group and the bot leaves it: Claude stops
+   * answering there and its scenes end, but the messages stay until retention
+   * runs out (`dropLeftGrants`). Returns whether it was connected.
+   */
+  async leaveGrant(chatId: number): Promise<boolean> {
+    const results = await this.db.batch([
+      this.db.prepare("DELETE FROM claude_chats WHERE chat_id = ?").bind(chatId),
+      this.finishScenesStatement("chat_id = ?", [chatId]),
+      // Last: the answer reads its changes.
+      this.db
+        .prepare("UPDATE grants SET left_at = ? WHERE chat_id = ? AND left_at IS NULL")
+        .bind(nowSeconds(), chatId),
+    ]);
+    return (results.at(-1)?.meta.changes ?? 0) > 0;
+  }
+
+  /** Forget the groups the bot left before `cutoff`, with what remains of their history. */
+  async dropLeftGrants(cutoff: number): Promise<number> {
+    const { results } = await this.db
+      .prepare("SELECT chat_id FROM grants WHERE left_at IS NOT NULL AND left_at < ?")
+      .bind(cutoff)
+      .all<{ chat_id: number }>();
+    for (const { chat_id } of results) await this.revokeGrant(chat_id);
+    return results.length;
   }
 
   private purgeOrphanStatements(chatId: number): D1PreparedStatement[] {

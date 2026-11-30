@@ -134,6 +134,6 @@ export async function toolContext(
       aliases: core.config.aliases,
       canReadAll: me.can_read_all_group_messages === true,
     },
-    access: new Access(core.store, owner, username),
+    access: new Access(core.store, owner, username, core.config.retentionDays),
   };
 }

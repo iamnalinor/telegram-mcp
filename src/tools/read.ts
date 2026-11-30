@@ -6,7 +6,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
-import { PERSONAL_REPLY_WINDOW, rightsOf, type ChatView } from "../access";
+import { leftGroupNote, PERSONAL_REPLY_WINDOW, rightsOf, type ChatView } from "../access";
 import { bytesToBase64, nowSeconds } from "../crypto";
 import {
   attachment,
@@ -62,6 +62,11 @@ function label(chat: ChatView): string {
   if (chat.kind === "dm") return 'chat "me"';
   if (chat.kind === "personal") return `personal chat with ${JSON.stringify(chat.title)}`;
   return JSON.stringify(chat.title);
+}
+
+/** What is said of a group the bot has left, which can be read but not acted in. */
+function leftNote(chat: ChatView): string | null {
+  return chat.history_until === undefined ? null : `Note: ${leftGroupNote(chat.history_until)}.`;
 }
 
 /** A renderer that knows the chats, their topics, and what each message replies to. */
@@ -180,6 +185,7 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
                 ? "all stored history"
                 : `history from ${formatTime(chat.visible_from)} UTC`,
             seen ? `last message ${formatTime(seen)} UTC` : "no messages stored",
+            chat.history_until === undefined ? null : leftGroupNote(chat.history_until),
             chat.link,
           ].filter(Boolean);
           const chatTopics = topics.filter((topic) => topic.chat_id === chat.chat_id);
@@ -271,7 +277,9 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
     async (args) => {
       try {
         const available =
-          args.chat === undefined ? await ctx.access.all() : [await ctx.access.resolve(args.chat)];
+          args.chat === undefined
+            ? await ctx.access.all()
+            : [await ctx.access.resolve(args.chat, "read")];
         const chats = await mostRecent(ctx, available);
         const limit = args.limit ?? DEFAULT_LIMIT;
         // Reads grow with the window, not the result, so the window is always
@@ -282,6 +290,7 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
         const since = Math.max(asked, oldest);
         const until = parseTime(args.until, "until");
         const window =
+          (chats.length === 1 && leftNote(chats[0]) ? `${leftNote(chats[0])}\n` : "") +
           `Searched ${chats.length === 1 ? label(chats[0]) : `${chats.length} chats`} ` +
           `from ${formatTime(since)} to ${until ? formatTime(until) : "now"} UTC` +
           (args.since === undefined
@@ -363,7 +372,7 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await ctx.access.resolve(args.chat, "read");
         const limit = args.limit ?? DEFAULT_LIMIT;
         let messages: StoredMessage[];
         if (args.around_message_id) {
@@ -392,7 +401,7 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
         const render = await renderer(ctx, [chat], messages);
         const heading = `${chat.kind === "dm" ? "Private chat with the bot" : chat.kind === "personal" ? `Personal chat with ${JSON.stringify(chat.title)}` : JSON.stringify(chat.title)}${
           args.topic ? ` › ${render.topicName(chat.chat_id, args.topic)}` : ""
-        } — ${messages.length} message${messages.length === 1 ? "" : "s"}, oldest first, UTC.\n${render.fence.note()}`;
+        } — ${messages.length} message${messages.length === 1 ? "" : "s"}, oldest first, UTC.\n${leftNote(chat) ? `${leftNote(chat)}\n` : ""}${render.fence.note()}`;
         const older = `\n\n(Older: before_message_id ${messages[0].message_id}.)`;
         return text(`${heading}\n\n${render.messages(messages).join("\n\n")}${older}`);
       } catch (error) {
@@ -413,7 +422,7 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await ctx.access.resolve(args.chat, "read");
         const message = await ctx.store.getMessage(chat, args.message_id);
         if (!message || message.date < chat.visible_from) {
           return text(nothingFound(ctx, `message #${args.message_id} in that chat`));
@@ -440,7 +449,11 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
         const presented = formatPresses(presses, ctx.owner.id);
         const reacted = formatReactions(reactions, ctx.owner.id);
         const render = await renderer(ctx, [chat], [...album, ...chain], [presented, reacted]);
-        const parts = [render.fence.note(), render.message(message, { full: true, album })];
+        const parts = [
+          ...(leftNote(chat) ? [leftNote(chat)!] : []),
+          render.fence.note(),
+          render.message(message, { full: true, album }),
+        ];
         const files = album.filter((item) => item.file_id).map((item) => item.message_id);
         if (files.length === 1) {
           parts.push(`Attachment: get_file with message_id ${files[0]} to read or download it.`);
@@ -480,7 +493,7 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await ctx.access.resolve(args.chat, "read");
         const message = await attachment(ctx, chat.chat_id, args.message_id).catch(
           (error: unknown) => {
             throw error instanceof Error ? new ToolError(error.message) : error;

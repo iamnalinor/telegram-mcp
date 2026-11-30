@@ -476,6 +476,16 @@ async function afterCommit(ctx: SceneContext, row: SceneRow, user: Actor, error:
   await recordError(ctx, row, user, "after", String(error)).catch(() => undefined);
 }
 
+/** The scene is gone: its message loses the buttons, so they are not pressed again. */
+async function takeKeyboardOff(ctx: SceneContext, press: Press): Promise<void> {
+  const target = press.inline
+    ? { inline_message_id: press.inline }
+    : { chat_id: press.chatId, message_id: press.messageId };
+  await ctx.api
+    .call("editMessageReplyMarkup", { ...target, reply_markup: { inline_keyboard: [] } })
+    .catch(() => undefined);
+}
+
 async function attempt(
   ctx: SceneContext,
   sceneId: number,
@@ -487,7 +497,10 @@ async function attempt(
   const t = texts(press?.query.from.language_code ?? language);
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     const row = await ctx.store.getScene(sceneId);
-    if (!row) return { text: t.sceneOver };
+    if (!row) {
+      if (press) await takeKeyboardOff(ctx, press);
+      return { text: t.sceneOver };
+    }
     if (row.status !== "active") {
       // A finished scene's last drawing may still be owed (Telegram asked for quiet then).
       if (row.dirty) await drawOwed(ctx, row.id);
@@ -981,11 +994,17 @@ async function drawEnded(ctx: SceneContext, chatId?: number): Promise<void> {
   else await work;
 }
 
-/** Revoke the user's access to a group; their scenes there end with it. */
+/**
+ * Disconnect a group: the bot leaves it and the scenes there end with it. The
+ * messages stay until retention runs out; the daily run then drops the rest.
+ */
 export async function revokeAccess(ctx: SceneContext, chatId: number): Promise<boolean> {
-  const gone = await ctx.store.revokeGrant(chatId);
+  // Marked before leaving: the webhook's "the bot left" must find it, or it would forget the history.
+  const left = await ctx.store.leaveGrant(chatId);
+  // Leaving can fail (the bot was removed meanwhile): the grant has ended all the same.
+  await ctx.api.call("leaveChat", { chat_id: chatId }).catch(() => undefined);
   await drawEnded(ctx, chatId);
-  return gone;
+  return left;
 }
 
 /**

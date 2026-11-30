@@ -35,6 +35,8 @@ export interface ChatView extends Scope {
   is_forum: boolean;
   /** `added_bot` or `connect`; absent for the DM. */
   source?: GrantRow["source"];
+  /** For a group the bot left at the owner's request: when its history is dropped (epoch seconds). */
+  history_until?: number;
   link: string | null;
   /** For personal chats: the connection that shows them, and what the user allowed. */
   business?: { connection_id: string; rights: BusinessBotRights };
@@ -70,11 +72,17 @@ export function telegramChat(chat: ChatView): {
 /** A refusal the model should read and relay — not a crash. */
 export class AccessError extends Error {}
 
+/** What the model is told of a group the bot has left; history stays readable until `until`. */
+export function leftGroupNote(until: number): string {
+  return `the bot left this group; history is kept until ${new Date(until * 1000).toISOString().slice(0, 10)}; nothing can be sent`;
+}
+
 export class Access {
   constructor(
     private readonly store: Store,
     private readonly owner: Owner,
     private readonly botUsername: string,
+    private readonly retentionDays: number,
   ) {}
 
   dm(): ChatView {
@@ -103,19 +111,15 @@ export class Access {
       is_forum: grant.is_forum === 1,
       source: grant.source,
       link: chatLink(grant, this.botUsername),
+      ...(grant.left_at === null
+        ? {}
+        : { history_until: grant.left_at + this.retentionDays * 86_400 }),
     };
   }
 
-  /**
-   * Remove the grant; it takes the chat's history with it, and the scenes
-   * there end too (the buttons come off in the daily run).
-   */
-  async drop(chatId: number): Promise<void> {
-    await this.store.revokeGrant(chatId);
-  }
-
+  /** The groups the bot is in, and those it left whose history is still kept. */
   async groups(): Promise<ChatView[]> {
-    const grants = await this.store.listGrants();
+    const grants = await this.store.listGrants(true);
     return grants.map((grant) => this.view(grant));
   }
 
@@ -182,9 +186,21 @@ export class Access {
   /**
    * Resolve what the model passed as `chat`: nothing or "me" for the DM, a
    * numeric id, an @username, or a title. Only chats the owner connected
-   * are candidates, so a guess can never reach any other group.
+   * are candidates, so a guess can never reach any other group. A group the
+   * bot has left can be read (`"read"`) but not acted in (`"act"`, the default).
    */
-  async resolve(arg: string | number | undefined | null): Promise<ChatView> {
+  async resolve(
+    arg: string | number | undefined | null,
+    intent: "read" | "act" = "act",
+  ): Promise<ChatView> {
+    const chat = await this.find(arg);
+    if (intent === "act" && chat.history_until !== undefined) {
+      throw new AccessError(`${JSON.stringify(chat.title)}: ${leftGroupNote(chat.history_until)}.`);
+    }
+    return chat;
+  }
+
+  private async find(arg: string | number | undefined | null): Promise<ChatView> {
     const raw = arg === undefined || arg === null ? "" : String(arg).trim();
     const lowered = raw.toLowerCase();
     if (

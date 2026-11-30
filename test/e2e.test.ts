@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
-import { Harness, ORIGIN } from "./harness";
+import worker from "../src/index";
+import { Harness, ORIGIN, TgError } from "./harness";
 
 const ALICE = { id: 111, first_name: "Alice", username: "alice", language_code: "en" };
 const BOB = { id: 222, first_name: "Bob", username: "bob" };
@@ -177,16 +178,115 @@ describe("groups", () => {
     expect(reply.text).toContain("sees everything");
   });
 
-  it("revoking the grant forgets the chat and its history", async () => {
+  it("disconnecting a group leaves it and keeps its history until retention ends", async () => {
+    await h.addBot(TEAM, ALICE);
+    await h.say(TEAM, BOB, "keep me");
+    const alice = (await h.connect(ALICE)).access_token;
+    await h.update({
+      callback_query: { id: "c1", from: { ...ALICE, is_bot: false }, data: `rv:${TEAM.id}` },
+    });
+    expect(h.telegram.called("leaveChat").map((call) => call.params.chat_id)).toEqual([TEAM.id]);
+    const grant = h.db.raw.query("SELECT left_at FROM grants").get() as { left_at: number };
+    expect(grant.left_at).toBeGreaterThan(0);
+    const stored = () =>
+      (
+        h.db.raw.query("SELECT COUNT(*) AS n FROM messages WHERE chat_id = ?").get(TEAM.id) as {
+          n: number;
+        }
+      ).n;
+    expect(stored()).toBe(1);
+
+    // Telegram reports the bot's own leaving back: that is not a kick, nothing is forgotten.
+    await h.update({
+      my_chat_member: {
+        chat: TEAM,
+        from: { id: 123456, is_bot: true, first_name: "Test" },
+        date: 1,
+        old_chat_member: { status: "member", user: { id: 123456, is_bot: true, first_name: "T" } },
+        new_chat_member: { status: "left", user: { id: 123456, is_bot: true, first_name: "T" } },
+      },
+    });
+    expect(stored()).toBe(1);
+
+    // Nothing more is stored from there, even if a message still arrives.
+    await h.say(TEAM, BOB, "after");
+    expect(stored()).toBe(1);
+
+    // The model sees the chat with the note, can read it, and cannot act in it.
+    const until = new Date((grant.left_at + 14 * 86_400) * 1000).toISOString().slice(0, 10);
+    const note = `the bot left this group; history is kept until ${until}; nothing can be sent`;
+    expect((await h.tool(alice, "list_chats")).text).toContain(note);
+    const recent = await h.tool(alice, "get_recent_messages", { chat: TEAM.id });
+    expect(recent.text).toContain("keep me");
+    expect(recent.text).toContain(note);
+    expect(
+      (await h.tool(alice, "search_messages", { query: "keep", chat: TEAM.id })).text,
+    ).toContain(note);
+    const sent = await h.tool(alice, "send_message", { chat: TEAM.id, text: "hi" });
+    expect(sent.isError).toBe(true);
+    expect(sent.text).toContain(note);
+    expect(
+      h.telegram.called("sendMessage").filter((c) => c.params.chat_id === TEAM.id),
+    ).toHaveLength(0);
+
+    // It is gone from the owner's lists of groups.
+    const groups = (await h.say(dm(ALICE), ALICE, "/groups"))._reply as { text: string };
+    expect(groups.text).toContain("No groups connected");
+  });
+
+  it("the daily run drops a left group, with what remains of it, once retention has passed", async () => {
     await h.addBot(TEAM, ALICE);
     await h.say(TEAM, BOB, "keep me");
     await h.update({
       callback_query: { id: "c1", from: { ...ALICE, is_bot: false }, data: `rv:${TEAM.id}` },
     });
-    const rows = h.db.raw
-      .query("SELECT COUNT(*) AS n FROM messages WHERE chat_id = ?")
-      .get(TEAM.id) as { n: number };
-    expect(rows.n).toBe(0);
+    const daily = () =>
+      worker.scheduled({ cron: "17 3 * * *", scheduledTime: Date.now(), noRetry() {} }, h.env);
+    const count = (table: string) =>
+      (h.db.raw.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+
+    h.db.raw.exec("UPDATE grants SET left_at = left_at - 13 * 86400");
+    await daily();
+    expect(count("grants")).toBe(1);
+    expect(count("messages")).toBe(1);
+
+    h.db.raw.exec("UPDATE grants SET left_at = left_at - 2 * 86400");
+    await daily();
+    expect(count("grants")).toBe(0);
+    expect(count("messages")).toBe(0);
+    expect(count("chats")).toBe(0);
+  });
+
+  it("the owner adding the bot again brings a left group back", async () => {
+    await h.addBot(TEAM, ALICE);
+    await h.say(TEAM, BOB, "before");
+    await h.update({
+      callback_query: { id: "c1", from: { ...ALICE, is_bot: false }, data: `rv:${TEAM.id}` },
+    });
+    await h.addBot(TEAM, ALICE);
+    expect(h.db.raw.query("SELECT left_at FROM grants").get()).toEqual({ left_at: null });
+    await h.say(TEAM, BOB, "after");
+    expect(h.db.raw.query("SELECT COUNT(*) AS n FROM messages").get()).toEqual({ n: 2 });
+    const alice = (await h.connect(ALICE)).access_token;
+    expect((await h.tool(alice, "send_message", { chat: TEAM.id, text: "back" })).isError).toBe(
+      false,
+    );
+  });
+
+  it("a kick by someone else forgets the group at once", async () => {
+    await h.addBot(TEAM, ALICE);
+    await h.say(TEAM, BOB, "gone soon");
+    await h.update({
+      my_chat_member: {
+        chat: TEAM,
+        from: { ...BOB, is_bot: false },
+        date: 1,
+        old_chat_member: { status: "member", user: { id: 123456, is_bot: true, first_name: "T" } },
+        new_chat_member: { status: "kicked", user: { id: 123456, is_bot: true, first_name: "T" } },
+      },
+    });
+    expect(h.db.raw.query("SELECT COUNT(*) AS n FROM grants").get()).toEqual({ n: 0 });
+    expect(h.db.raw.query("SELECT COUNT(*) AS n FROM messages").get()).toEqual({ n: 0 });
   });
 
   it("stores nothing from a group nobody connected", async () => {
@@ -404,5 +504,195 @@ describe("oauth", () => {
       body: new URLSearchParams({ grant_type: "refresh_token", refresh_token }),
     });
     expect(refreshed.status).toBe(400);
+  });
+});
+
+describe("someone else adds the bot to a chat", () => {
+  const BOT = { id: 123456, is_bot: true, first_name: "Test", username: "test_mcp_bot" };
+  const STRANGER = { ...BOB, language_code: "en" };
+
+  /** Telegram's two updates for an add: the bot's own status change, then the service message. */
+  async function added(
+    chat: { id: number; title: string; type?: string; username?: string },
+    by: { id: number; first_name?: string; username?: string; is_bot?: boolean },
+  ) {
+    await h.addBot(chat, by, "member", { connected: false });
+    return h.say(chat, by, "", { text: undefined, new_chat_members: [BOT] });
+  }
+  const notices = () =>
+    h.telegram.called("sendMessage").filter((call) => call.params.chat_id === ALICE.id);
+  const count = (sql: string) => (h.db.raw.query(sql).get() as { n: number }).n;
+  type Button = { text: string; callback_data: string };
+  const buttonsOf = (call: { params: Record<string, unknown> }) =>
+    (call.params.reply_markup as { inline_keyboard: Button[][] }).inline_keyboard.flat();
+
+  beforeEach(async () => {
+    await h.ensureSchema();
+    h.markConnected(ALICE);
+  });
+
+  it("tells the owner once, with who, where and a link to the message, and stores nothing", async () => {
+    const service = await added(TEAM, STRANGER);
+    expect(h.telegram.called("leaveChat")).toHaveLength(0);
+    expect(h.telegram.called("sendMessage").filter((c) => c.params.chat_id === TEAM.id)).toEqual(
+      [],
+    );
+    expect(notices()).toHaveLength(1);
+    const notice = notices()[0];
+    const text = String(notice.params.text);
+    expect(text).toContain("Bob (@bob)");
+    expect(text).toContain("Team chat");
+    expect(text).toContain(`https://t.me/c/1234567890/${String(service.message_id)}`);
+    expect(text).toContain("You are not a member of that chat");
+    expect(text).toContain("/start");
+    expect(buttonsOf(notice).map((b) => b.callback_data)).toEqual([
+      `add:c:${TEAM.id}`,
+      `add:l:${TEAM.id}`,
+    ]);
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(0);
+    expect(count("SELECT COUNT(*) AS n FROM chats")).toBe(0);
+    await h.say(TEAM, STRANGER, "chatter");
+    expect(count("SELECT COUNT(*) AS n FROM messages")).toBe(0);
+  });
+
+  it("leaves out the warning when the owner is in the chat", async () => {
+    h.telegram.members.set(`${TEAM.id}:${ALICE.id}`, "member");
+    await added(TEAM, STRANGER);
+    expect(String(notices()[0].params.text)).not.toContain("not a member");
+  });
+
+  it("links a public group by its name, and a basic group not at all", async () => {
+    const open = { id: -1002222222222, title: "Open", type: "supergroup", username: "open_chat" };
+    const service = await added(open, STRANGER);
+    expect(String(notices().at(-1)!.params.text)).toContain(
+      `https://t.me/open_chat/${String(service.message_id)}`,
+    );
+    await added({ id: -777, title: "Old style", type: "group" }, STRANGER);
+    expect(String(notices().at(-1)!.params.text)).not.toContain("t.me/");
+  });
+
+  it("treats a bot adding it like anyone else", async () => {
+    await added(TEAM, { id: 9001, first_name: "Helper", is_bot: true });
+    expect(notices()).toHaveLength(1);
+    expect(String(notices()[0].params.text)).toContain("Helper");
+  });
+
+  it("is silent when the owner adds it themselves", async () => {
+    h.telegram.chats.set(TEAM.id, TEAM);
+    await h.addBot(TEAM, ALICE);
+    await h.say(TEAM, ALICE, "", { text: undefined, new_chat_members: [BOT] });
+    expect(notices()).toHaveLength(0);
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(1);
+  });
+
+  const press = (who: { id: number }, data: string, message = 91) =>
+    h.update({
+      callback_query: {
+        id: `p${Math.random()}`,
+        from: { ...who, is_bot: false, first_name: "X" },
+        data,
+        message: { message_id: message, date: 1, chat: dm(ALICE) },
+      },
+    });
+  const edited = () => h.telegram.called("editMessageText").at(-1)?.params;
+
+  it("Connect links the group and edits the notice", async () => {
+    await added(TEAM, STRANGER);
+    await press(ALICE, `add:c:${TEAM.id}`);
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(1);
+    expect(String(edited()!.text)).toContain("is connected");
+    expect(edited()!.message_id).toBe(91);
+    await h.say(TEAM, STRANGER, "now stored");
+    expect(count("SELECT COUNT(*) AS n FROM messages")).toBe(1);
+  });
+
+  it("Leave takes the bot out and edits the notice", async () => {
+    await added(TEAM, STRANGER);
+    await press(ALICE, `add:l:${TEAM.id}`);
+    expect(h.telegram.called("leaveChat").map((call) => call.params.chat_id)).toEqual([TEAM.id]);
+    expect(String(edited()!.text)).toContain("I left that group");
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(0);
+  });
+
+  it("a Connect pressed after the bot was removed says so and grants nothing", async () => {
+    await added(TEAM, STRANGER);
+    h.telegram.chats.delete(TEAM.id);
+    await press(ALICE, `add:c:${TEAM.id}`);
+    expect(String(edited()!.text)).toContain("not in that group any more");
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(0);
+    expect(count("SELECT COUNT(*) AS n FROM chats")).toBe(0);
+  });
+
+  it("a Leave pressed after the bot was removed says so too", async () => {
+    await added(TEAM, STRANGER);
+    h.telegram.handlers.set("leaveChat", () => {
+      throw new TgError(400, "Bad Request: chat not found");
+    });
+    await press(ALICE, `add:l:${TEAM.id}`);
+    expect(String(edited()!.text)).toContain("not in that group any more");
+  });
+
+  it("only the owner's presses count", async () => {
+    await added(TEAM, STRANGER);
+    const response = await press(STRANGER, `add:c:${TEAM.id}`);
+    expect((await response.json<{ text: string }>()).text).toContain("belongs to another");
+    await press(STRANGER, `add:l:${TEAM.id}`);
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(0);
+    expect(h.telegram.called("leaveChat")).toHaveLength(0);
+    expect(h.telegram.called("getChat")).toHaveLength(0);
+    expect(h.telegram.called("editMessageText")).toHaveLength(0);
+  });
+
+  it("the policy 'leave' leaves at once and tells nobody", async () => {
+    h.db.raw.exec("UPDATE owner SET stranger_adds = 'leave'");
+    await added(TEAM, STRANGER);
+    expect(h.telegram.called("leaveChat").map((call) => call.params.chat_id)).toEqual([TEAM.id]);
+    expect(notices()).toHaveLength(0);
+    expect(h.telegram.called("sendMessage")).toHaveLength(0);
+  });
+
+  it("an unbound instance leaves too", async () => {
+    h.restore();
+    h = new Harness();
+    await h.ensureSchema();
+    await added(TEAM, STRANGER);
+    expect(h.telegram.called("leaveChat")).toHaveLength(1);
+    expect(h.telegram.called("sendMessage")).toHaveLength(0);
+  });
+
+  it("a channel it was added to is announced by the status change, linking the chat only", async () => {
+    const channel = { id: -1003333333333, title: "News", type: "channel", username: "news_feed" };
+    await h.update({
+      my_chat_member: {
+        chat: channel,
+        from: { ...STRANGER, is_bot: false },
+        date: 1,
+        old_chat_member: { status: "left", user: BOT },
+        new_chat_member: { status: "administrator", user: BOT },
+      },
+    });
+    expect(notices()).toHaveLength(1);
+    expect(String(notices()[0].params.text)).toContain("https://t.me/news_feed");
+    expect(buttonsOf(notices()[0]).map((b) => b.callback_data)).toEqual([`add:l:${channel.id}`]);
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(0);
+
+    h.db.raw.exec("UPDATE owner SET stranger_adds = 'leave'");
+    await h.update({
+      my_chat_member: {
+        chat: { ...channel, id: -1004444444444 },
+        from: { ...STRANGER, is_bot: false },
+        date: 1,
+        old_chat_member: { status: "left", user: BOT },
+        new_chat_member: { status: "administrator", user: BOT },
+      },
+    });
+    expect(h.telegram.called("leaveChat")).toHaveLength(1);
+  });
+
+  it("speaks Russian to a Russian-speaking owner", async () => {
+    h.db.raw.exec("UPDATE owner SET language = 'ru'");
+    await added(TEAM, STRANGER);
+    expect(String(notices()[0].params.text)).toContain("добавил меня");
+    expect(buttonsOf(notices()[0]).map((b) => b.text)).toEqual(["✅ Подключить", "🚪 Выйти"]);
   });
 });

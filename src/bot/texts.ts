@@ -85,7 +85,7 @@ const en = {
   buttonHelp: "❓ How it works",
   buttonBack: "« Back",
   buttonAddToGroup: "Add to a group",
-  buttonRevoke: "Revoke access",
+  buttonRevoke: "Leave and disconnect",
   someAssistant: "An assistant",
   memoryOfMe: "Chat with me",
   memoryNotice: (p: { client: string; chat: string; diff: string }) =>
@@ -157,8 +157,29 @@ const en = {
   groupsHeader: "<b>Connected groups</b>",
   groupLine: (p: { mark?: string; title: string; full: boolean; since: string }) =>
     `• ${p.mark ?? ""}<b>${escapeHtml(p.title)}</b> — ${p.full ? "full stored history" : `from ${p.since}`}`,
-  revokeButton: (title: string) => `Revoke ${title}`,
-  revoked: "Access revoked.",
+  revokeButton: (title: string) => `Leave and disconnect ${title}`,
+  revoked:
+    "I left the group and disconnected it. Its messages stay until the retention period ends.",
+  strangerAdded: (p: { who: string; title: string; link: string | null }) =>
+    `👥 ${escapeHtml(p.who)} added me to <b>${escapeHtml(p.title)}</b>` +
+    (p.link ? ` (<a href="${escapeHtml(p.link)}">the message</a>)` : "") +
+    ". I stay silent there and store nothing until you decide.",
+  strangerNotMember: "⚠️ You are not a member of that chat, so it may not be yours to connect.",
+  strangerSettingsHint:
+    "To stop these notices and leave such groups automatically: /start → 👥 Groups → the switch at the bottom.",
+  buttonAddConnect: "✅ Connect",
+  buttonAddLeave: "🚪 Leave",
+  addConnected: (p: { title: string; full: boolean; retention: number }) =>
+    `✅ <b>${escapeHtml(p.title)}</b> is connected. ` +
+    (p.full
+      ? `Your assistant sees everything I have stored here (up to ${p.retention} days).`
+      : "Your assistant sees messages from now on."),
+  addLeft: "🚪 I left that group and stored nothing.",
+  addGone: "I am not in that group any more: nothing to connect.",
+  strangerToggle: (leave: boolean): string =>
+    leave ? "🚪 Added by someone else: leave silently" : "🔔 Added by someone else: tell me",
+  strangerNotify: "I will tell you when someone else adds me to a group.",
+  strangerLeave: "I will leave groups that someone else adds me to, without a word.",
   disconnected:
     "Done — every assistant signed in with your account is disconnected. Connect again from your assistant's settings when you want.\n\nYour scenes keep running: they need no assistant. To stop them all: /start → 🎬 Scenes → ■ Stop all scenes.",
   pressed: (label: string) => `✓ ${label}`,
@@ -689,7 +710,7 @@ const ru: Texts = {
   buttonHelp: "❓ Как это работает",
   buttonBack: "« Назад",
   buttonAddToGroup: "Добавить в группу",
-  buttonRevoke: "Отозвать доступ",
+  buttonRevoke: "Выйти и отключить",
   someAssistant: "Ассистент",
   memoryOfMe: "Чат со мной",
   memoryNotice: (p) =>
@@ -760,8 +781,29 @@ const ru: Texts = {
   groupsHeader: "<b>Подключённые группы</b>",
   groupLine: (p) =>
     `• ${p.mark ?? ""}<b>${escapeHtml(p.title)}</b> — ${p.full ? "вся сохранённая история" : `с ${p.since}`}`,
-  revokeButton: (title) => `Отозвать ${title}`,
-  revoked: "Доступ отозван.",
+  revokeButton: (title) => `Выйти и отключить ${title}`,
+  revoked: "Я вышел из группы и отключил её. Сообщения останутся до конца срока хранения.",
+  strangerAdded: (p) =>
+    `👥 ${escapeHtml(p.who)} добавил меня в <b>${escapeHtml(p.title)}</b>` +
+    (p.link ? ` (<a href="${escapeHtml(p.link)}">сообщение</a>)` : "") +
+    ". Я молчу в группе и ничего не сохраняю, пока ты не решишь.",
+  strangerNotMember:
+    "⚠️ Ты не состоишь в этом чате, так что подключать его может быть не твоё дело.",
+  strangerSettingsHint:
+    "Чтобы не получать такие уведомления и выходить из таких групп сам: /start → 👥 Группы → переключатель внизу.",
+  buttonAddConnect: "✅ Подключить",
+  buttonAddLeave: "🚪 Выйти",
+  addConnected: (p) =>
+    `✅ <b>${escapeHtml(p.title)}</b> подключена. ` +
+    (p.full
+      ? `Ассистент видит всё, что я здесь сохранил (до ${p.retention} дн.).`
+      : "Ассистент видит сообщения с этого момента."),
+  addLeft: "🚪 Я вышел из этой группы и ничего не сохранил.",
+  addGone: "Меня уже нет в этой группе: подключать нечего.",
+  strangerToggle: (leave) =>
+    leave ? "🚪 Добавил кто-то другой: выходить молча" : "🔔 Добавил кто-то другой: сообщить мне",
+  strangerNotify: "Я буду сообщать тебе, когда кто-то другой добавит меня в группу.",
+  strangerLeave: "Я буду молча выходить из групп, куда меня добавил кто-то другой.",
   disconnected:
     "Готово — все ассистенты, подключённые под твоим аккаунтом, отключены. Подключиться снова можно в настройках ассистента.\n\nСцены продолжают идти: ассистент им не нужен. Остановить все: /start → 🎬 Сцены → ■ Остановить все сцены.",
   pressed: (label) => `✓ ${label}`,

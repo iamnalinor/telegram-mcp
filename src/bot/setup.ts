@@ -17,7 +17,6 @@ const ALLOWED_UPDATES = [
   "message",
   "edited_message",
   "my_chat_member",
-  "chat_member",
   "callback_query",
   "message_reaction",
   "business_connection",

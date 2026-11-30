@@ -73,10 +73,12 @@ describe("concurrent updates", () => {
 });
 
 describe("chat lifecycle", () => {
-  it("leaves a group added by someone other than the owner", async () => {
+  it("leaves a group added by someone other than the owner, when told to", async () => {
     h.restore();
     h = new Harness({ OWNER_USER_ID: String(ALICE.id) });
-    await h.addBot(TEAM, BOB);
+    await h.ensureSchema();
+    h.db.raw.exec("UPDATE owner SET stranger_adds = 'leave'");
+    await h.addBot(TEAM, BOB, "member", { connected: false });
     expect(h.telegram.called("leaveChat")).toHaveLength(1);
     expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(0);
   });

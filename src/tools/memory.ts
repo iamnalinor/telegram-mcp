@@ -185,7 +185,7 @@ async function save(ctx: ToolContext, chat: ChatView, content: string | null): P
 }
 
 async function memoryChat(ctx: ToolContext, arg: string | number | undefined): Promise<ChatView> {
-  const chat = await ctx.access.resolve(arg);
+  const chat = await ctx.access.resolve(arg, "read");
   if (chat.kind === "personal") {
     throw new ToolError(
       'Personal chats have no memory here. Keep notes about people in the memory for "me".',
@@ -198,7 +198,7 @@ async function list(ctx: ToolContext): Promise<string> {
   const docs = await ctx.store.listMemory();
   if (!docs.length) return 'No memory yet. Create one with command "create" and a chat.';
   const groups = new Map(
-    (await ctx.store.listGrants()).map((grant) => [grant.chat_id, grant.title]),
+    (await ctx.store.listGrants(true)).map((grant) => [grant.chat_id, grant.title]),
   );
   const lines = docs.map((doc) => {
     const chat =

@@ -71,8 +71,38 @@ describe("menu", () => {
 
     const after = await press(ALICE, `m:rv:${TEAM.id}`, "q3");
     expect(String(after!.text)).not.toContain("Team chat");
-    const grants = h.db.raw.query("SELECT COUNT(*) AS n FROM grants").get() as { n: number };
-    expect(grants.n).toBe(0);
+    // The bot left and the grant is marked; the history stays until retention.
+    expect(h.telegram.called("leaveChat")).toHaveLength(1);
+    const grant = h.db.raw.query("SELECT left_at FROM grants").get() as { left_at: number | null };
+    expect(grant.left_at).not.toBeNull();
+  });
+
+  it("the groups screen switches what happens when someone else adds the bot", async () => {
+    h.markConnected(ALICE);
+    const policy = () =>
+      (h.db.raw.query("SELECT stranger_adds FROM owner").get() as { stranger_adds: string })
+        .stranger_adds;
+    const first = await press(ALICE, "m:groups");
+    const toggle = buttons(first!.reply_markup).find((b) => b.callback_data === "m:sa");
+    expect(toggle!.text).toContain("tell me");
+    expect(policy()).toBe("notify");
+
+    const second = await press(ALICE, "m:sa", "q2");
+    expect(policy()).toBe("leave");
+    expect(buttons(second!.reply_markup).find((b) => b.callback_data === "m:sa")!.text).toContain(
+      "leave silently",
+    );
+    await press(ALICE, "m:sa", "q3");
+    expect(policy()).toBe("notify");
+  });
+
+  it("nobody but the owner switches that policy", async () => {
+    h.markConnected(ALICE);
+    await press(BOB, "m:sa");
+    expect(
+      (h.db.raw.query("SELECT stranger_adds FROM owner").get() as { stranger_adds: string })
+        .stranger_adds,
+    ).toBe("notify");
   });
 
   it("the add screen links to adding the bot to a group", async () => {
