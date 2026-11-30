@@ -119,8 +119,8 @@ describe("OpenAI webhooks", () => {
     const session = ours("sess_0");
     h.db.raw.exec(`INSERT INTO chats (chat_id, type, title, updated_at)
       VALUES (-1001234, 'supergroup', 'Team <ops>', 1);
-      INSERT INTO fires (chat_id, message_id, user_id, by_other, status, session_id, at)
-      VALUES (-1001234, 42, 111, 0, 'started', '${session}', 1);`);
+      INSERT INTO fires (chat_id, message_id, by_other, status, session_id, at)
+      VALUES (-1001234, 42, 0, 'started', '${session}', 1);`);
     await deliver(path, "agent.session.failed", "sess_0");
     const text = sentTexts().at(-1)!;
     expect(text).toContain("«Team &lt;ops&gt;»");

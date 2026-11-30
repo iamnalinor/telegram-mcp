@@ -82,7 +82,13 @@ import { codexRelayState, relaySandboxes, relayState, relayToken, tokenHash } fr
 import { routinePrompt, tokenOf } from "../routine";
 import { compile, DefinitionError, outline } from "../scenes/definition";
 import { GAMES, type GameKey } from "../scenes/games";
-import { GUEST_BASE, isGuestKey, type SceneRow, type SceneTemplateRow } from "../store";
+import {
+  GUEST_BASE,
+  isGuestKey,
+  type ClaudeChat,
+  type SceneRow,
+  type SceneTemplateRow,
+} from "../store";
 import { memoryTitle } from "../tools/memory";
 import { TelegramError } from "../telegram/api";
 import type { CallbackQuery, InlineKeyboardMarkup, Message, User } from "../telegram/types";
@@ -100,7 +106,6 @@ import {
   StartTaken,
   stopAllScenes,
 } from "./scenes";
-import { holderName, stillMember } from "./triggers";
 import { escapeHtml, formatDate, sessionRef, texts } from "./texts";
 
 export interface Screen {
@@ -139,10 +144,8 @@ export function mainScreen(ctx: BotContext, user: User): Screen {
 async function groupsScreen(ctx: BotContext, user: User): Promise<Screen> {
   const t = texts(user.language_code);
   const back = [button(t.buttonBack, "main")];
-  const grants = await ctx.store.listGrants(user.id);
-  const claude = grants.length
-    ? await ctx.store.claudeChatsOf(user.id)
-    : new Map<number, boolean>();
+  const grants = await ctx.store.listGrants();
+  const claude = grants.length ? await ctx.store.claudeChatsOf() : new Map<number, boolean>();
   // 🤖 Claude answers there for this user; ⚠️ for the other members too.
   const mark = (chatId: number) =>
     claude.has(chatId) ? (claude.get(chatId) ? "🤖⚠️ " : "🤖 ") : "";
@@ -187,13 +190,13 @@ async function memoryChatTitle(
 ): Promise<string | null> {
   const t = texts(user.language_code);
   if (chatId === user.id) return t.memoryOfMe;
-  const grant = (await ctx.store.listGrants(user.id)).find((g) => g.chat_id === chatId);
+  const grant = (await ctx.store.listGrants()).find((g) => g.chat_id === chatId);
   return grant ? memoryTitle({ kind: "group", title: grant.title }, t.memoryOfMe) : null;
 }
 
 async function memoryListScreen(ctx: BotContext, user: User): Promise<Screen> {
   const t = texts(user.language_code);
-  const docs = await ctx.store.listMemory(user.id);
+  const docs = await ctx.store.listMemory();
   const titled = await Promise.all(
     docs.map(async (doc) => ({ ...doc, title: await memoryChatTitle(ctx, user, doc.chat_id) })),
   );
@@ -226,7 +229,7 @@ async function memoryScreen(
   title: string,
 ): Promise<Screen> {
   const t = texts(user.language_code);
-  const doc = await ctx.store.getMemory(user.id, chatId);
+  const doc = await ctx.store.getMemory(chatId);
   const back = [button(t.buttonBack, "mem")];
   if (!doc) return { text: t.memoryNone(title), reply_markup: { inline_keyboard: [back] } };
   let shown = t.memoryDoc({ chat: title, content: doc.content });
@@ -248,7 +251,7 @@ async function memoryScreen(
 
 async function signInsScreen(ctx: BotContext, user: User): Promise<Screen> {
   const t = texts(user.language_code);
-  const signIns = await ctx.store.listSignIns(user.id);
+  const signIns = await ctx.store.listSignIns();
   const name = (client: string | null) => client ?? t.unknownClient;
   const lines = signIns.map((row) =>
     t.signInLine({
@@ -287,10 +290,10 @@ async function sendPrompt(ctx: BotContext, user: User, intro: string): Promise<v
 
 /** Whether the routine is set, and whether its token still opens. */
 async function routineState(ctx: BotContext, userId: number) {
-  const row = await ctx.store.getRoutine(userId);
+  const row = await ctx.store.getRoutine();
   const state: "none" | "set" | "broken" = !row
     ? "none"
-    : (await tokenOf(ctx.config.secretKey, row)) === null
+    : (await tokenOf(ctx.config.secretKey, row, userId)) === null
       ? "broken"
       : "set";
   return { row, state };
@@ -303,7 +306,7 @@ const SCREENS: Record<Kind, string> = { claude: "cl", codex: "cx", openai: "oa" 
 /** Which provider answers, if one was chosen, and a way into each one's own screen; peers, by name. */
 async function assistantScreen(ctx: BotContext, user: User): Promise<Screen> {
   const t = texts(user.language_code);
-  const chosen = (await ctx.store.getUser(user.id))?.active_provider;
+  const chosen = (await ctx.store.getOwner())?.active_provider;
   const active = chosen && Object.hasOwn(PROVIDER_NAMES, chosen) ? (chosen as Kind) : null;
   const openai = await loadOpenAI(ctx.store, ctx.config.secretKey, user.id);
   const codex = await loadCodex(ctx.store, ctx.config.secretKey, user.id);
@@ -331,8 +334,8 @@ async function codexScreen(ctx: BotContext, user: User): Promise<Screen> {
   const t = texts(user.language_code);
   const config = await loadCodex(ctx.store, ctx.config.secretKey, user.id);
   const shown = typeof config === "string" ? CODEX_DEFAULTS : config;
-  const relay = await ctx.store.getRelay(user.id);
-  const here = (await ctx.store.getClaudeChat(user.id))?.user_id === user.id;
+  const relay = await ctx.store.getRelay();
+  const here = (await ctx.store.getClaudeChat(user.id)) !== null;
   return {
     text: t.codexScreen({
       state: typeof config === "string" ? config : "set",
@@ -373,9 +376,9 @@ async function openaiScreen(ctx: BotContext, user: User): Promise<Screen> {
   const t = texts(user.language_code);
   const config = await loadOpenAI(ctx.store, ctx.config.secretKey, user.id);
   const set = typeof config !== "string";
-  const since = set ? await ctx.store.agentConfigSince(user.id, "openai") : null;
-  const here = (await ctx.store.getClaudeChat(user.id))?.user_id === user.id;
-  const transcribe = set && (await ctx.store.getUser(user.id))?.openai_transcription === 1;
+  const since = set ? await ctx.store.agentConfigSince("openai") : null;
+  const here = (await ctx.store.getClaudeChat(user.id)) !== null;
+  const transcribe = set && (await ctx.store.getOwner())?.openai_transcription === 1;
   return {
     text: t.openaiScreen({
       state: set ? "set" : config,
@@ -420,16 +423,16 @@ function modelPicker(user: User, kind: "chat" | "task", current: string): Screen
   };
 }
 
-/** Nothing left to start for the user: the chats they hold go, as when the routine went. */
-async function dropIfNoAssistant(ctx: BotContext, userId: number): Promise<void> {
-  if (!(await ctx.store.hasAssistant(userId))) await ctx.store.dropClaudeChats(userId);
+/** Nothing left to start: Claude goes from every chat, as when the routine went. */
+async function dropIfNoAssistant(ctx: BotContext): Promise<void> {
+  if (!(await ctx.store.hasAssistant())) await ctx.store.dropClaudeChats();
 }
 
 async function routineScreen(ctx: BotContext, user: User): Promise<Screen> {
   const t = texts(user.language_code);
   const { row, state } = await routineState(ctx, user.id);
-  const here = (await ctx.store.getClaudeChat(user.id))?.user_id === user.id;
-  const scenes = (await ctx.store.scenesOf(user.id, user.id)).length;
+  const here = (await ctx.store.getClaudeChat(user.id)) !== null;
+  const scenes = (await ctx.store.scenesOf(user.id)).length;
   let test = "";
   // A day on, the test says nothing new — and its answer may be purged with the messages.
   if (state === "set" && row?.test_session && row.test_at && nowSeconds() - row.test_at < 86_400) {
@@ -453,7 +456,7 @@ async function routineScreen(ctx: BotContext, user: User): Promise<Screen> {
           ? [[button(t.claudeHere(here), "cldm"), button(t.buttonTestRoutine, "cltest")]]
           : []),
         ...(state === "set"
-          ? [[button(t.buttonRelay(relayState(await ctx.store.getRelay(user.id))), "rl")]]
+          ? [[button(t.buttonRelay(relayState(await ctx.store.getRelay())), "rl")]]
           : []),
         ...(state === "set" ? [[button(t.buttonGuestChats, "gq")]] : []),
         ...(scenes ? [[button(t.buttonScenes(scenes), `sc:${user.id}`)]] : []),
@@ -466,7 +469,7 @@ async function routineScreen(ctx: BotContext, user: User): Promise<Screen> {
 
 async function relayScreen(ctx: BotContext, user: User): Promise<Screen> {
   const t = texts(user.language_code);
-  const row = await ctx.store.getRelay(user.id);
+  const row = await ctx.store.getRelay();
   return {
     text: t.relayScreen({
       state: relayState(row),
@@ -541,7 +544,7 @@ async function askLimit(ctx: BotContext, user: User, target: string, subject: st
     parse_mode: "HTML",
     reply_markup: { force_reply: true, input_field_placeholder: `${LIMIT_MIN}–${LIMIT_MAX}` },
   });
-  await ctx.store.setLimitPrompt(user.id, target, sent.message_id);
+  await ctx.store.setLimitPrompt(target, sent.message_id);
 }
 
 async function groupScreen(
@@ -552,11 +555,10 @@ async function groupScreen(
   const t = texts(user.language_code);
   const chatId = grant.chat_id;
   const claim = await ctx.store.getClaudeChat(chatId);
-  const on = claim?.user_id === user.id;
-  const heldBy = claim && !on ? await holderName(ctx, claim.user_id) : null;
+  const on = claim !== null;
   // With privacy mode on, a group where the bot is no admin shows it only mentions and replies.
   const blind = on && !ctx.bot.canReadAll && !(await ctx.store.getChat(chatId))?.bot_is_admin;
-  const scenes = (await ctx.store.scenesOf(user.id, chatId)).length;
+  const scenes = (await ctx.store.scenesOf(chatId)).length;
   return {
     text:
       t.groupScreen({
@@ -568,7 +570,6 @@ async function groupScreen(
         on,
         others: on && claim.others === 1,
         limit: claim?.others_limit ?? 0,
-        heldBy,
       }) +
       (blind ? `\n${t.privacyHint}` : ""),
     reply_markup: {
@@ -606,12 +607,7 @@ async function startsScreen(
   back = `g:${chatId}`,
 ): Promise<Screen> {
   const t = texts(user.language_code);
-  const { fires, limited } = await ctx.store.firesIn(
-    user.id,
-    chatId,
-    STARTS_SHOWN,
-    nowSeconds() - 86_400,
-  );
+  const { fires, limited } = await ctx.store.firesIn(chatId, STARTS_SHOWN, nowSeconds() - 86_400);
   const lines = fires.map(
     (fire) =>
       `${STARTS_MARK[fire.status]} ${formatTime(fire.at).slice(5)} ${escapeHtml(fire.from_name ?? "?")}` +
@@ -646,7 +642,7 @@ async function chatTitle(ctx: BotContext, user: User, chatId: number): Promise<s
 
 async function scenesScreen(ctx: BotContext, user: User, chatId: number): Promise<Screen> {
   const t = texts(user.language_code);
-  const scenes = await ctx.store.scenesOf(user.id, chatId);
+  const scenes = await ctx.store.scenesOf(chatId);
   return {
     text: t.scenesScreen(
       await chatTitle(ctx, user, chatId),
@@ -709,12 +705,12 @@ function pager(user: User, at: number, last: number, screen: (page: number) => s
  */
 async function scenesHub(ctx: BotContext, user: User, page = 0): Promise<Screen> {
   const t = texts(user.language_code);
-  const total = await ctx.store.countActiveScenesOf(user.id);
+  const total = await ctx.store.countActiveScenesOf();
   const last = Math.max(0, Math.ceil(total / HUB_PAGE) - 1);
   const at = Math.min(page, last);
-  const running = await ctx.store.activeScenesOf(user.id, HUB_PAGE, at * HUB_PAGE);
+  const running = await ctx.store.activeScenesOf(HUB_PAGE, at * HUB_PAGE);
   const places = await Promise.all(running.map((scene) => placeOf(ctx, user, scene.chat_id)));
-  const saved = await ctx.store.countTemplates(user.id);
+  const saved = await ctx.store.countTemplates();
   return {
     text: t.scenesHub({
       lines: running.map(
@@ -745,7 +741,7 @@ async function scenesHub(ctx: BotContext, user: User, page = 0): Promise<Screen>
 
 async function savedScenesScreen(ctx: BotContext, user: User, page: number): Promise<Screen> {
   const t = texts(user.language_code);
-  const all = await ctx.store.listTemplates(user.id);
+  const all = await ctx.store.listTemplates();
   if (!all.length) return scenesHub(ctx, user);
   const last = Math.ceil(all.length / SAVED_PAGE) - 1;
   const at = Math.min(page, last);
@@ -822,12 +818,12 @@ async function startSaved(
   if (row.version !== shown.version) return { note: t.savedChanged, again: true };
   const start = compiledOf(row);
   if (!start) return { note: t.sceneCannotStart, again: true };
-  if ((await ctx.store.countScenesOf(user.id, user.id)) >= ACTIVE_PER_CHAT) {
+  if ((await ctx.store.countScenesOf(user.id)) >= ACTIVE_PER_CHAT) {
     return { note: t.scenesFull(ACTIVE_PER_CHAT), again: true };
   }
   // Counted before it starts, in one statement: a second tap on the same card finds it taken.
-  if (!(await ctx.store.claimTemplateStart(user.id, row.id, shown.version, shown.uses))) {
-    const now = await ctx.store.getTemplateById(user.id, row.id);
+  if (!(await ctx.store.claimTemplateStart(row.id, shown.version, shown.uses))) {
+    const now = await ctx.store.getTemplateById(row.id);
     return {
       note: now && now.version !== shown.version ? t.savedChanged : t.savedStartedAlready,
       again: true,
@@ -858,7 +854,7 @@ async function startSaved(
  */
 async function gameScreen(ctx: BotContext, user: User, key: GameKey): Promise<Screen> {
   const t = texts(user.language_code);
-  const last = await ctx.store.lastSceneOf(user.id);
+  const last = await ctx.store.lastSceneOf();
   return {
     text: t.gameScreen(key),
     reply_markup: {
@@ -898,7 +894,7 @@ async function startGame(
     });
   } catch (error) {
     if (error instanceof StartTaken) {
-      return (await ctx.store.lastSceneOf(user.id)) !== shown
+      return (await ctx.store.lastSceneOf()) !== shown
         ? { note: t.savedStartedAlready, again: true }
         : { note: t.scenesFull(ACTIVE_PER_CHAT), again: true };
     }
@@ -911,7 +907,7 @@ async function startGame(
 /** The chats this user holds as a guest: called there by a tag, never a member. */
 async function guestChatsScreen(ctx: BotContext, user: User): Promise<Screen> {
   const t = texts(user.language_code);
-  const chats = await ctx.store.guestChatsOf(user.id);
+  const chats = await ctx.store.guestChatsOf();
   const name = (chat: { title: string | null; id: number }) => chat.title ?? `#${chat.id}`;
   return {
     text: t.guestChatsScreen(
@@ -952,27 +948,20 @@ function guestChatScreen(
   };
 }
 
-/**
- * Turn Claude on or off in a group. Whoever turned it on first holds the
- * chat; a holder Telegram says has left loses it to whoever asks next.
- */
+/** Turn Claude on or off in a group. */
 async function toggleClaude(
   ctx: BotContext,
   user: User,
   chatId: number,
-  claim: { user_id: number } | null,
+  claim: ClaudeChat | null,
 ): Promise<string | undefined> {
-  const t = texts(user.language_code);
-  if (claim?.user_id === user.id) {
-    await ctx.store.releaseClaudeChat(user.id, chatId);
+  if (claim) {
+    await ctx.store.releaseClaudeChat(chatId);
     return undefined;
   }
-  if (!(await ctx.store.hasAssistant(user.id))) return t.routineFirst;
-  if (claim) {
-    if ((await stillMember(ctx, chatId, claim.user_id)) !== false) return t.chatHeld;
-    await revokeAccess(ctx, claim.user_id, chatId);
-  }
-  return (await ctx.store.claimClaudeChat(user.id, chatId)) ? undefined : t.chatHeld;
+  if (!(await ctx.store.hasAssistant())) return texts(user.language_code).routineFirst;
+  await ctx.store.claimClaudeChat(chatId);
+  return undefined;
 }
 
 function staticScreen(text: string, back: string, user: User): Screen {
@@ -1011,7 +1000,7 @@ async function render(
     };
   }
   if (name === "mwipey") {
-    await ctx.store.wipeMemory(user.id);
+    await ctx.store.wipeMemory();
     return { ...(await memoryListScreen(ctx, user)), note: t.memoryWiped };
   }
   const memory = /^(mv|md|mdy):(-?\d+)$/.exec(name);
@@ -1031,7 +1020,7 @@ async function render(
       };
     }
     if (memory[1] === "mdy") {
-      await ctx.store.deleteMemory(user.id, chatId);
+      await ctx.store.deleteMemory(chatId);
       return { ...(await memoryListScreen(ctx, user)), note: t.memoryDeleted };
     }
     return memoryScreen(ctx, user, chatId, title);
@@ -1049,13 +1038,13 @@ async function render(
     };
   }
   if (name === "outyes") {
-    await signOutAll(ctx, user.id);
+    await signOutAll(ctx);
     return { ...(await signInsScreen(ctx, user)), note: t.disconnected };
   }
   // Ids are 16 characters, or 43 for sign-ins from before rotation (a token hash).
   const signOut = /^sx:([\w-]{1,43})$/.exec(name);
   if (signOut) {
-    const done = await ctx.store.revokeSignIn(user.id, signOut[1]);
+    const done = await ctx.store.revokeSignIn(signOut[1]);
     return {
       ...(await signInsScreen(ctx, user)),
       note: done ? t.signedOut : t.alreadySignedOut,
@@ -1078,9 +1067,9 @@ async function render(
   }
   if (name === "cldm" || name === "oadm" || name === "cxdm") {
     const claim = await ctx.store.getClaudeChat(user.id);
-    if (claim) await ctx.store.releaseClaudeChat(user.id, user.id);
-    else if (await ctx.store.hasAssistant(user.id)) {
-      await ctx.store.claimClaudeChat(user.id, user.id);
+    if (claim) await ctx.store.releaseClaudeChat(user.id);
+    else if (await ctx.store.hasAssistant()) {
+      await ctx.store.claimClaudeChat(user.id);
     }
     return name === "cldm"
       ? routineScreen(ctx, user)
@@ -1092,14 +1081,14 @@ async function render(
   const choose = /^ap:(claude|openai|codex)$/.exec(name);
   if (choose) {
     const kind = choose[1] as Kind;
-    const first = !(await ctx.store.hasAssistant(user.id));
+    const first = !(await ctx.store.hasAssistant());
     let ready: boolean;
     if (kind === "claude") ready = (await routineState(ctx, user.id)).state === "set";
     else if (kind === "openai") {
       ready = typeof (await loadOpenAI(ctx.store, ctx.config.secretKey, user.id)) !== "string";
     } else {
       // Nothing secret to send: a relay that runs Codex is all it takes.
-      ready = codexRelayState(await ctx.store.getRelay(user.id)) === "online";
+      ready = codexRelayState(await ctx.store.getRelay()) === "online";
       const config = await loadCodex(ctx.store, ctx.config.secretKey, user.id);
       if (ready && config === "none") await changeCodex(ctx, user, {});
       ready &&= config !== "broken";
@@ -1108,9 +1097,9 @@ async function render(
       return { ...(await assistantScreen(ctx, user)), note: t.providerFirst(PROVIDER_NAMES[kind]) };
     }
     // Answering in the private chat comes on with the first assistant, as when a key is sent.
-    if (first && kind === "codex") await ctx.store.claimClaudeChat(user.id, user.id);
+    if (first && kind === "codex") await ctx.store.claimClaudeChat(user.id);
     // The others' settings stay: switching back needs nothing sent again.
-    await ctx.store.setActiveProvider(user.id, kind);
+    await ctx.store.setActiveProvider(kind);
     return {
       ...(await assistantScreen(ctx, user)),
       note: t.providerChosen(PROVIDER_NAMES[kind]),
@@ -1120,7 +1109,7 @@ async function render(
   if (name === "oaudio:on" || name === "oaudio:off") {
     const config = await loadOpenAI(ctx.store, ctx.config.secretKey, user.id);
     if (typeof config !== "string") {
-      await ctx.store.setOpenAITranscription(user.id, name === "oaudio:on");
+      await ctx.store.setOpenAITranscription(name === "oaudio:on");
     }
     return openaiScreen(ctx, user);
   }
@@ -1174,18 +1163,18 @@ async function render(
     };
   }
   if (name === "oadely") {
-    await ctx.store.deleteAgentConfig(user.id, "openai");
+    await ctx.store.deleteAgentConfig("openai");
     // Nothing answers until the user chooses another; if none is set up, the chats held go.
-    if ((await ctx.store.getUser(user.id))?.active_provider === "openai") {
-      await ctx.store.setActiveProvider(user.id, null);
+    if ((await ctx.store.getOwner())?.active_provider === "openai") {
+      await ctx.store.setActiveProvider(null);
     }
-    await dropIfNoAssistant(ctx, user.id);
+    await dropIfNoAssistant(ctx);
     return { ...(await openaiScreen(ctx, user)), note: t.routineDeleted };
   }
   if (name === "rl") return relayScreen(ctx, user);
   if (name === "rlnew" || name === "cxnew") {
     const token = relayToken();
-    await ctx.store.setRelay(user.id, await tokenHash(token));
+    await ctx.store.setRelay(await tokenHash(token));
     const command = `curl -fsSL ${ctx.origin}/relay/install.sh | RELAY_TOKEN=${token}`;
     await ctx.api.call("sendMessage", {
       chat_id: user.id,
@@ -1216,7 +1205,7 @@ async function render(
       parse_mode: "HTML",
       reply_markup: { force_reply: true, input_field_placeholder: "~/projects" },
     });
-    await ctx.store.setLimitPrompt(user.id, WORKDIR, sent.message_id);
+    await ctx.store.setLimitPrompt(WORKDIR, sent.message_id);
     return { ...(await codexScreen(ctx, user)), note: t.workdirNote };
   }
   if (name === "cxm") {
@@ -1258,16 +1247,16 @@ async function render(
     };
   }
   if (name === "cxdely") {
-    await ctx.store.deleteAgentConfig(user.id, "codex");
-    if ((await ctx.store.getUser(user.id))?.active_provider === "codex") {
-      await ctx.store.setActiveProvider(user.id, null);
+    await ctx.store.deleteAgentConfig("codex");
+    if ((await ctx.store.getOwner())?.active_provider === "codex") {
+      await ctx.store.setActiveProvider(null);
     }
-    await dropIfNoAssistant(ctx, user.id);
+    await dropIfNoAssistant(ctx);
     return { ...(await codexScreen(ctx, user)), note: t.routineDeleted };
   }
   if (name === "rloff") {
     // Replies it had not passed on yet start sessions instead of getting lost.
-    for (const job of await ctx.store.deleteRelay(user.id)) await fallBack(ctx, job, "failed");
+    for (const job of await ctx.store.deleteRelay()) await fallBack(ctx, job, "failed");
     return { ...(await relayScreen(ctx, user)), note: t.relayOff };
   }
   if (name === "cltest") {
@@ -1286,13 +1275,13 @@ async function render(
     };
   }
   if (name === "cldely") {
-    await ctx.store.deleteRoutine(user.id);
+    await ctx.store.deleteRoutine();
     // Nothing answers until the user chooses another: switching is theirs to do.
-    if ((await ctx.store.getUser(user.id))?.active_provider === "claude") {
-      await ctx.store.setActiveProvider(user.id, null);
+    if ((await ctx.store.getOwner())?.active_provider === "claude") {
+      await ctx.store.setActiveProvider(null);
     }
     // With none set up, nothing would start in the chats held, and others could not take them.
-    await dropIfNoAssistant(ctx, user.id);
+    await dropIfNoAssistant(ctx);
     return { ...(await routineScreen(ctx, user)), note: t.routineDeleted };
   }
   if (name === "add") {
@@ -1310,7 +1299,7 @@ async function render(
   const hub = /^scn(?::(\d{1,4}))?$/.exec(name);
   if (hub) return scenesHub(ctx, user, Number(hub[1] ?? 0));
   if (name === "scx") {
-    const running = await ctx.store.countActiveScenesOf(user.id);
+    const running = await ctx.store.countActiveScenesOf();
     if (!running) return { ...(await scenesHub(ctx, user)), note: t.allScenesStopped(0) };
     return {
       text: t.confirmStopAll(running),
@@ -1323,7 +1312,7 @@ async function render(
     };
   }
   if (name === "scxy") {
-    const stopped = await stopAllScenes(ctx, user.id);
+    const stopped = await stopAllScenes(ctx);
     return { ...(await scenesHub(ctx, user)), note: t.allScenesStopped(stopped) };
   }
   const game = /^(rg|rgo):(ttt|chk|chs)(?::(\d{1,15}))?$/.exec(name);
@@ -1337,8 +1326,8 @@ async function render(
   if (savedPage) return savedScenesScreen(ctx, user, Number(savedPage[1]));
   const saved = /^(st|sgo|sdel|sdely):(\d{1,15})((?::\d{1,10}){0,3})$/.exec(name);
   if (saved) {
-    // Only one's own: an id from someone else's library is as good as gone.
-    const row = await ctx.store.getTemplateById(user.id, Number(saved[2]));
+    // An id no longer in the library is as good as gone.
+    const row = await ctx.store.getTemplateById(Number(saved[2]));
     if (!row) return { ...(await scenesHub(ctx, user)), note: t.sceneMenuGone };
     const rest = saved[3].split(":").slice(1).map(Number);
     if (saved[1] === "sgo") {
@@ -1347,7 +1336,7 @@ async function render(
       if (rest.length < 2) return { ...savedSceneScreen(user, row, page), note: t.savedChanged };
       const { note, again } = await startSaved(ctx, user, row, { version: rest[0], uses: rest[1] });
       if (!again) return { ...(await scenesHub(ctx, user)), note };
-      const now = await ctx.store.getTemplateById(user.id, row.id);
+      const now = await ctx.store.getTemplateById(row.id);
       if (!now) return { ...(await scenesHub(ctx, user)), note: t.sceneMenuGone };
       return { ...savedSceneScreen(user, now, page), note };
     }
@@ -1364,7 +1353,7 @@ async function render(
       };
     }
     if (saved[1] === "sdely") {
-      await ctx.store.deleteTemplate(user.id, row.name);
+      await ctx.store.deleteTemplate(row.name);
       return { ...(await savedScenesScreen(ctx, user, page)), note: t.savedDeleted };
     }
     return savedSceneScreen(user, row, page);
@@ -1373,15 +1362,14 @@ async function render(
   const list = /^sc:(-?\d+)$/.exec(name);
   if (list) {
     const chatId = Number(list[1]);
-    if (chatId !== user.id && !(await ctx.store.getGrant(user.id, chatId)))
-      return mainScreen(ctx, user);
+    if (chatId !== user.id && !(await ctx.store.getGrant(chatId))) return mainScreen(ctx, user);
     return scenesScreen(ctx, user, chatId);
   }
   const sceneMenu = /^(sv|sw|swn|swk|ss):(\d{1,15})(?::(\d{1,4}))?$/.exec(name);
   if (sceneMenu) {
     const scene = await ctx.store.getScene(Number(sceneMenu[2]));
-    // Only one's own running scenes; anything else is gone as far as this menu goes.
-    if (!scene || scene.owner !== user.id || scene.status !== "active") {
+    // Only running scenes; anything else is gone as far as this menu goes.
+    if (!scene || scene.status !== "active") {
       return { ...(await scenesHub(ctx, user)), note: t.sceneMenuGone };
     }
     if (sceneMenu[1] === "ss") {
@@ -1404,13 +1392,13 @@ async function render(
     const key = GUEST_BASE + Number(guest[2]);
     const chat = await ctx.store.guestChatByKey(key);
     let claim = await ctx.store.getClaudeChat(key);
-    // Not theirs (any more): the list, not someone else's chat.
-    if (!chat || claim?.user_id !== user.id) {
+    // Turned off since: the list, not a stale screen.
+    if (!chat || !claim) {
       return { ...(await guestChatsScreen(ctx, user)), note: t.menuGone };
     }
     const title = chat.title ?? `#${chat.id}`;
     if (guest[1] === "qx") {
-      await releaseChat(ctx, user.id, key);
+      await releaseChat(ctx, key);
       return { ...(await guestChatsScreen(ctx, user)), note: t.guestReleased };
     }
     if (guest[1] === "qs") return startsScreen(ctx, user, key, title, `q:${chat.id}`);
@@ -1426,9 +1414,9 @@ async function render(
           },
         };
       }
-      await ctx.store.setClaudeOthers(user.id, key, false);
+      await ctx.store.setClaudeOthers(key, false);
     }
-    if (guest[1] === "qoy") await ctx.store.setClaudeOthers(user.id, key, true);
+    if (guest[1] === "qoy") await ctx.store.setClaudeOthers(key, true);
     if (guest[1] === "ql") {
       return limitPicker(
         t,
@@ -1445,7 +1433,7 @@ async function render(
     }
     const preset = guest[1] === "qn" ? limitOf(guest[3] ?? "") : null;
     if (preset !== null && LIMIT_PRESETS.includes(preset)) {
-      await ctx.store.setClaudeOthersLimit(user.id, key, preset);
+      await ctx.store.setClaudeOthersLimit(key, preset);
     }
     claim = (await ctx.store.getClaudeChat(key)) ?? claim;
     return guestChatScreen(user, chat, claim);
@@ -1454,17 +1442,17 @@ async function render(
   const group = /^(g|rv|gc|go|goy|gl|gn|gk|gs):(-?\d+)(?::(\d{1,4}))?$/.exec(name);
   if (group) {
     const chatId = Number(group[2]);
-    const grant = (await ctx.store.listGrants(user.id)).find((g) => g.chat_id === chatId);
+    const grant = (await ctx.store.listGrants()).find((g) => g.chat_id === chatId);
     // Gone already (left, or revoked from /groups): the list, not a stale screen.
     if (!grant) return { ...(await groupsScreen(ctx, user)), note: t.menuGone };
     const title = grant.title ?? String(grant.chat_id);
     if (group[1] === "rv") {
-      await revokeAccess(ctx, user.id, chatId);
+      await revokeAccess(ctx, chatId);
       return { ...(await groupsScreen(ctx, user)), note: t.revoked };
     }
     let note: string | undefined;
     const claim = await ctx.store.getClaudeChat(chatId);
-    const mine = claim?.user_id === user.id;
+    const mine = claim !== null;
     if (group[1] === "gs" && mine) return startsScreen(ctx, user, chatId, title);
     if (group[1] === "gc") note = await toggleClaude(ctx, user, chatId, claim);
     if (group[1] === "go" && mine) {
@@ -1479,9 +1467,9 @@ async function render(
           },
         };
       }
-      await ctx.store.setClaudeOthers(user.id, chatId, false);
+      await ctx.store.setClaudeOthers(chatId, false);
     }
-    if (group[1] === "goy" && mine) await ctx.store.setClaudeOthers(user.id, chatId, true);
+    if (group[1] === "goy" && mine) await ctx.store.setClaudeOthers(chatId, true);
     if (group[1] === "gl" && mine) {
       return limitPicker(
         t,
@@ -1495,7 +1483,7 @@ async function render(
     if (group[1] === "gk" && mine) await askLimit(ctx, user, `g:${chatId}`, title);
     const preset = group[1] === "gn" ? limitOf(group[3] ?? "") : null;
     if (preset !== null && mine && LIMIT_PRESETS.includes(preset)) {
-      await ctx.store.setClaudeOthersLimit(user.id, chatId, preset);
+      await ctx.store.setClaudeOthersLimit(chatId, preset);
     }
     return { ...(await groupScreen(ctx, user, grant)), note };
   }
@@ -1518,7 +1506,9 @@ export async function takeLimitAnswer(
   // A command sent as the reply is still a command.
   if (message.text?.startsWith("/")) return null;
   const user = message.from;
-  const pending = await ctx.store.takeLimitPrompt(user.id, target.message_id);
+  // The prompts are the owner's: a reply in anyone else's chat takes none of them.
+  if (!isOwner(ctx, user.id)) return null;
+  const pending = await ctx.store.takeLimitPrompt(target.message_id);
   if (!pending) return null;
   const t = texts(user.language_code);
   if (pending === WORKDIR) return takeWorkdir(ctx, user, message.text ?? "");
@@ -1531,10 +1521,10 @@ export async function takeLimitAnswer(
         reply_markup: { force_reply: true, input_field_placeholder: `${LIMIT_MIN}–${LIMIT_MAX}` },
       })
       .catch(() => null);
-    if (sent) await ctx.store.setLimitPrompt(user.id, pending, sent.message_id);
+    if (sent) await ctx.store.setLimitPrompt(pending, sent.message_id);
     return "asked";
   }
-  await ctx.store.dropLimitPrompt(user.id);
+  await ctx.store.dropLimitPrompt();
   const screen = await limitTarget(ctx, user, pending, limit);
   // The scene ended, or the chat is no longer theirs: say so rather than nothing.
   if (!screen) return { method: "sendMessage", chat_id: user.id, text: t.limitGone };
@@ -1567,10 +1557,10 @@ async function takeWorkdir(
         reply_markup: { force_reply: true, input_field_placeholder: "~/projects" },
       })
       .catch(() => null);
-    if (sent) await ctx.store.setLimitPrompt(user.id, WORKDIR, sent.message_id);
+    if (sent) await ctx.store.setLimitPrompt(WORKDIR, sent.message_id);
     return "asked";
   }
-  await ctx.store.dropLimitPrompt(user.id);
+  await ctx.store.dropLimitPrompt();
   await changeCodex(ctx, user, { workdir: dir });
   const screen = await codexScreen(ctx, user);
   return {
@@ -1594,14 +1584,14 @@ async function limitTarget(
   if (!match) return null;
   const key = Number(match[2]);
   const claim = await ctx.store.getClaudeChat(key);
-  if (claim?.user_id !== user.id) return null;
-  await ctx.store.setClaudeOthersLimit(user.id, key, limit);
+  if (!claim) return null;
+  await ctx.store.setClaudeOthersLimit(key, limit);
   const updated = { ...claim, others_limit: limit };
   if (match[1] === "q") {
     const chat = await ctx.store.guestChatByKey(key);
     return chat ? guestChatScreen(user, chat, updated) : null;
   }
-  const grant = (await ctx.store.listGrants(user.id)).find((g) => g.chat_id === key);
+  const grant = (await ctx.store.listGrants()).find((g) => g.chat_id === key);
   return grant ? groupScreen(ctx, user, grant) : null;
 }
 
@@ -1627,7 +1617,7 @@ export async function handleMemoryUndo(
   if (!message || message.chat.id !== query.from.id || !isOwner(ctx, query.from.id)) {
     return answer(t.alreadyAnswered);
   }
-  const change = await ctx.store.getMemoryChange(query.from.id, first);
+  const change = await ctx.store.getMemoryChange(first);
   if (!change) return answer(t.undoGone);
 
   const edit = (text: string, reply_markup: object) =>
@@ -1642,7 +1632,7 @@ export async function handleMemoryUndo(
       .catch(() => undefined);
 
   if (last !== null) {
-    const later = await ctx.store.memoryChangesAfter(query.from.id, change.chat_id, last);
+    const later = await ctx.store.memoryChangesAfter(change.chat_id, last);
     if (later > 0) {
       await edit(`${message.text ? escapeHtml(message.text) : ""}\n\n${t.undoConfirm(later)}`, {
         inline_keyboard: [[{ text: t.buttonUndoAnyway, callback_data: `mu!:${first}` }]],
@@ -1650,8 +1640,8 @@ export async function handleMemoryUndo(
       return answer(t.undoConfirm(later));
     }
   }
-  await ctx.store.writeMemory(query.from.id, change.chat_id, change.content_before, null);
-  await ctx.store.dropMemoryNotice(query.from.id, message.message_id);
+  await ctx.store.writeMemory(change.chat_id, change.content_before, null);
+  await ctx.store.dropMemoryNotice(message.message_id);
   await edit(`${message.text ? escapeHtml(message.text) : ""}\n\n↩ ${t.undone}`, {
     inline_keyboard: [],
   });

@@ -77,10 +77,8 @@ describe("sign-ins", () => {
       "login failed: This bot belongs to another Telegram account. Your Telegram ID is 222.",
     );
     expect(h.db.raw.query("SELECT user_id FROM owner").all()).toEqual([{ user_id: ALICE.id }]);
-    const theirs = h.db.raw
-      .query("SELECT COUNT(*) AS n FROM refresh_sessions WHERE user_id = 222")
-      .get() as { n: number };
-    expect(theirs.n).toBe(0);
+    // Alice's sign-in, and none of Bob's.
+    expect(h.db.raw.query("SELECT COUNT(*) AS n FROM refresh_sessions").get()).toEqual({ n: 1 });
   });
 
   it("of two first sign-ins at once, binds exactly one", async () => {
@@ -89,8 +87,7 @@ describe("sign-ins", () => {
     expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
     const owners = h.db.raw.query("SELECT user_id FROM owner").all() as { user_id: number }[];
     expect(owners).toHaveLength(1);
-    const signedIn = h.db.raw.query("SELECT DISTINCT user_id FROM refresh_sessions").all();
-    expect(signedIn).toEqual(owners);
+    expect(h.db.raw.query("SELECT COUNT(*) AS n FROM refresh_sessions").get()).toEqual({ n: 1 });
   });
 
   it("signing out everywhere asks first, then ends every sign-in", async () => {

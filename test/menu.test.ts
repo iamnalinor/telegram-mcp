@@ -167,15 +167,15 @@ describe("bot commands", () => {
 });
 
 describe("leaving a group", () => {
-  it("a member leaving revokes their access even when the bot is not an admin", async () => {
+  it("keeps the group when a member leaves, the owner included", async () => {
     await h.addBot(TEAM, ALICE);
-    h.markConnected(BOB);
-    await h.say(TEAM, BOB, "/connect");
-    await h.say(TEAM, BOB, "", {
-      left_chat_member: { id: BOB.id, is_bot: false, first_name: "Bob" },
-    });
-    const grants = h.db.raw.query("SELECT user_id FROM grants").all() as { user_id: number }[];
-    expect(grants.map((g) => g.user_id)).toEqual([ALICE.id]);
+    for (const user of [BOB, ALICE]) {
+      await h.say(TEAM, user, "", {
+        left_chat_member: { id: user.id, is_bot: false, first_name: user.first_name },
+      });
+    }
+    const grants = h.db.raw.query("SELECT chat_id FROM grants").all() as { chat_id: number }[];
+    expect(grants.map((g) => g.chat_id)).toEqual([TEAM.id]);
   });
 
   it("ignores the service message about the bot itself", async () => {
@@ -201,10 +201,8 @@ describe("the others' hourly limit", () => {
   beforeEach(async () => {
     await h.addBot(TEAM, ALICE);
     h.db.raw
-      .query(
-        "INSERT INTO claude_chats (chat_id, user_id, others, others_limit, since) VALUES (?, ?, 1, 20, 1)",
-      )
-      .run(TEAM.id, ALICE.id);
+      .query("INSERT INTO claude_chats (chat_id, others, others_limit, since) VALUES (?, 1, 20, 1)")
+      .run(TEAM.id);
   });
 
   /** Open the picker, press "Other number", and return the prompt's message id. */
@@ -221,7 +219,7 @@ describe("the others' hourly limit", () => {
   const promptId = () =>
     Number(
       (
-        h.db.raw.query("SELECT value FROM meta WHERE key = ?").get(`limit_prompt:${ALICE.id}`) as {
+        h.db.raw.query("SELECT value FROM meta WHERE key = ?").get("limit_prompt") as {
           value: string;
         }
       ).value

@@ -53,16 +53,13 @@ describe("concurrent updates", () => {
     expect(row.text).toBe("v2");
   });
 
-  it("revokeGrant purges history only when no grant is left at commit", async () => {
+  it("revokeGrant purges the group's history, once", async () => {
     const store = new Store(h.db.asD1());
     await h.addBot(TEAM, ALICE);
     await h.say(TEAM, BOB, "hello");
-    expect(await store.revokeGrant(BOB.id, TEAM.id)).toBe(false);
-    expect(count("SELECT COUNT(*) AS n FROM messages WHERE chat_id = ?", TEAM.id)).toBeGreaterThan(
-      0,
-    );
-    expect(await store.revokeGrant(ALICE.id, TEAM.id)).toBe(true);
+    expect(await store.revokeGrant(TEAM.id)).toBe(true);
     expect(count("SELECT COUNT(*) AS n FROM messages WHERE chat_id = ?", TEAM.id)).toBe(0);
+    expect(await store.revokeGrant(TEAM.id)).toBe(false);
   });
 
   it("messages for a chat being forgotten are not written afterwards", async () => {
@@ -110,15 +107,13 @@ describe("chat lifecycle", () => {
     expect(count("SELECT COUNT(*) AS n FROM messages WHERE chat_id = -4001")).toBe(0);
   });
 
-  it("drops a grant once getChatMember says the user left", async () => {
+  it("keeps a grant whatever getChatMember says of the owner", async () => {
     await h.addBot(TEAM, ALICE);
-    await h.say(TEAM, ALICE, "/start");
-    h.db.raw.exec(`UPDATE grants SET verified_at = 0`);
     h.telegram.members.set(`${TEAM.id}:${ALICE.id}`, "left");
     const alice = (await h.connect(ALICE)).access_token;
     const chats = await h.tool(alice, "list_chats");
-    expect(chats.text).not.toContain("Team");
-    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(0);
+    expect(chats.text).toContain("Team");
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(1);
   });
 
   it("the daily purge removes what is past retention", async () => {

@@ -90,18 +90,14 @@ export async function saveRoutine(
   userId: number,
   routine: { triggerId: string; token: string },
 ): Promise<void> {
-  await store.setRoutine(
-    userId,
-    routine.triggerId,
-    await encrypt(key, routine.token, sealedFor(userId)),
-  );
+  await store.setRoutine(routine.triggerId, await encrypt(key, routine.token, sealedFor(userId)));
 }
 
 const sealedFor = (userId: number) => `routine:${userId}`;
 
 /** The routine's token, or null when it no longer opens (the bot token changed). */
-export function tokenOf(key: CryptoKey, row: Routine): Promise<string | null> {
-  return decrypt(key, row.token_enc, sealedFor(row.user_id));
+export function tokenOf(key: CryptoKey, row: Routine, userId: number): Promise<string | null> {
+  return decrypt(key, row.token_enc, sealedFor(userId));
 }
 
 /** The routine with its token, or why it cannot be started. */
@@ -110,9 +106,9 @@ export async function loadRoutine(
   key: CryptoKey,
   userId: number,
 ): Promise<{ triggerId: string; token: string } | "none" | "broken"> {
-  const row = await store.getRoutine(userId);
+  const row = await store.getRoutine();
   if (!row) return "none";
-  const token = await tokenOf(key, row);
+  const token = await tokenOf(key, row, userId);
   return token ? { triggerId: row.trigger_id, token } : "broken";
 }
 

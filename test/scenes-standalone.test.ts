@@ -106,7 +106,6 @@ const sceneRow = (id: number) =>
   h.db.raw.query("SELECT * FROM scenes WHERE id = ?").get(id) as {
     status: string;
     state: string;
-    owner: number;
     chat_id: number;
     session_id: string | null;
     template_id: number | null;
@@ -223,7 +222,7 @@ describe("the 🎬 Scenes menu", () => {
       .query("SELECT id FROM scenes WHERE chat_id = ? ORDER BY id DESC")
       .get(ALICE.id) as { id: number };
     const scene = sceneRow(row.id)!;
-    expect(scene).toMatchObject({ owner: ALICE.id, session_id: null, template_id: id });
+    expect(scene).toMatchObject({ chat_id: ALICE.id, session_id: null, template_id: id });
     expect(
       (h.db.raw.query("SELECT uses FROM scene_templates WHERE id = ?").get(id) as { uses: number })
         .uses,
@@ -266,20 +265,6 @@ describe("the 🎬 Scenes menu", () => {
     expect(sceneRow(at.id)!.status).toBe("active");
   });
 
-  it("does not reach someone else's saved scenes", async () => {
-    await create();
-    const id = templateId("guess")!;
-    // As one left from before the deployment had a single owner.
-    h.db.raw.exec(`UPDATE scene_templates SET owner = ${BOB.id}`);
-    const sends = h.telegram.called("sendMessage").length;
-    for (const data of [`m:st:${id}`, `m:sgo:${id}`, `m:sdely:${id}`]) {
-      const screen = await menu(data);
-      expect(screen.note).toBe("That is gone already.");
-    }
-    expect(h.telegram.called("sendMessage")).toHaveLength(sends);
-    expect(templateId("guess")).toBe(id);
-  });
-
   it("refuses a saved scene that no longer compiles, and a full chat", async () => {
     await create();
     const id = templateId("guess")!;
@@ -313,11 +298,10 @@ describe("the 🎬 Scenes menu", () => {
 });
 
 describe("ready-made games in 🎬 Scenes", () => {
-  const scenesOf = (owner: number) =>
-    h.db.raw.query("SELECT * FROM scenes WHERE owner = ? ORDER BY id").all(owner) as {
+  const scenesOf = () =>
+    h.db.raw.query("SELECT * FROM scenes ORDER BY id").all() as {
       id: number;
       chat_id: number;
-      owner: number;
       session_id: string | null;
       template_id: number | null;
       title: string;
@@ -346,7 +330,7 @@ describe("ready-made games in 🎬 Scenes", () => {
     const started = await menu("m:rgo:ttt:0");
     expect(started.note).toBe("Started: it is in this chat now.");
     expect(started.text).toContain("▶ Tic-tac-toe — your private chat");
-    const [scene] = scenesOf(ALICE.id);
+    const [scene] = scenesOf();
     expect(scene).toMatchObject({
       chat_id: ALICE.id,
       session_id: null,
@@ -363,13 +347,13 @@ describe("ready-made games in 🎬 Scenes", () => {
     const again = await menu("m:rgo:ttt:0");
     expect(again.note).toContain("It has been started since this card was shown");
     expect(again.buttons.map((b) => b.callback_data)).toContain(`m:rgo:ttt:${scene.id}`);
-    expect(scenesOf(ALICE.id)).toHaveLength(1);
+    expect(scenesOf()).toHaveLength(1);
 
     // It plays: against the bot, in the private chat.
     const at = { id: scene.id, message: (JSON.parse(scene.messages) as { id: number }[])[0].id };
     await press(ALICE, at, "bot", dm(ALICE));
     await press(ALICE, at, "cell:0", dm(ALICE));
-    const state = JSON.parse(scenesOf(ALICE.id)[0].state) as { cells: string[] };
+    const state = JSON.parse(scenesOf()[0].state) as { cells: string[] };
     expect(state.cells).toEqual(["x", "", "", "", "o", "", "", "", ""]);
   });
 
@@ -383,7 +367,7 @@ describe("ready-made games in 🎬 Scenes", () => {
     const go = card.buttons.find((b) => b.callback_data?.startsWith("m:rgo:chk:"))!;
     expect(go.text).toBe("▶ Запустить здесь");
     expect((await menu(go.callback_data!, ru)).note).toBe("Запущена: она в этом чате.");
-    const [scene] = scenesOf(ALICE.id);
+    const [scene] = scenesOf();
     expect(scene.title).toBe("Шашки");
     const keyboard = h.telegram.called("sendMessage").at(-1)!.params.reply_markup as Keyboard;
     // 64 squares in eight rows, then the seats.
@@ -394,17 +378,17 @@ describe("ready-made games in 🎬 Scenes", () => {
 
   it("refuses a start past the chat's limit, and an unknown game", async () => {
     for (let i = 0; i < 20; i++) {
-      const last = scenesOf(ALICE.id).at(-1)?.id ?? 0;
+      const last = scenesOf().at(-1)?.id ?? 0;
       expect((await menu(`m:rgo:ttt:${last}`)).note).toBe("Started: it is in this chat now.");
     }
-    const last = scenesOf(ALICE.id).at(-1)!.id;
+    const last = scenesOf().at(-1)!.id;
     expect((await menu(`m:rgo:chk:${last}`)).note).toBe(
       "You have 20 scenes running in this chat: stop one first.",
     );
-    expect(scenesOf(ALICE.id)).toHaveLength(20);
+    expect(scenesOf()).toHaveLength(20);
     const unknown = await menu(`m:rgo:chess:${last}`);
     expect(unknown.note).toBeUndefined();
-    expect(scenesOf(ALICE.id)).toHaveLength(20);
+    expect(scenesOf()).toHaveLength(20);
   });
 
   /**
@@ -445,28 +429,28 @@ describe("ready-made games in 🎬 Scenes", () => {
       "It has been started since this card was shown (a second tap?). Press ▶ again for another one.",
       "Started: it is in this chat now.",
     ]);
-    expect(scenesOf(ALICE.id)).toHaveLength(1);
+    expect(scenesOf()).toHaveLength(1);
   });
 
   it("two cards tapped at once at the limit start one game", async () => {
     for (let i = 0; i < 19; i++) {
-      await menu(`m:rgo:ttt:${scenesOf(ALICE.id).at(-1)?.id ?? 0}`);
+      await menu(`m:rgo:ttt:${scenesOf().at(-1)?.id ?? 0}`);
     }
-    const last = scenesOf(ALICE.id).at(-1)!.id;
+    const last = scenesOf().at(-1)!.id;
     holdFirstInsert();
     const notes = await Promise.all([menu(`m:rgo:ttt:${last}`), menu(`m:rgo:chk:${last}`)]);
     expect(notes.filter((s) => s.note === "Started: it is in this chat now.")).toHaveLength(1);
-    expect(scenesOf(ALICE.id)).toHaveLength(20);
-    expect((await menu(`m:rgo:ttt:${scenesOf(ALICE.id).at(-1)!.id}`)).note).toBe(
+    expect(scenesOf()).toHaveLength(20);
+    expect((await menu(`m:rgo:ttt:${scenesOf().at(-1)!.id}`)).note).toBe(
       "You have 20 scenes running in this chat: stop one first.",
     );
-    expect(scenesOf(ALICE.id)).toHaveLength(20);
+    expect(scenesOf()).toHaveLength(20);
   });
 
   it("is not for a user who never connected", async () => {
     const stranger = { ...BOB };
     const screen = await menu("m:rgo:ttt:0", stranger);
     expect(screen.buttons.map((b) => b.callback_data)).not.toContain("m:scn");
-    expect(scenesOf(BOB.id)).toHaveLength(0);
+    expect(scenesOf()).toHaveLength(0);
   });
 });

@@ -4,7 +4,6 @@ import { sceneTiming } from "../src/bot/scenes";
 import { Harness, TgError } from "./harness";
 
 const ALICE = { id: 111, first_name: "Alice", username: "alice", language_code: "en" };
-const BOB = { id: 222, first_name: "Bob", username: "bob", language_code: "en" };
 const dm = (user: { id: number }) => ({ id: user.id, type: "private" });
 const TEAM = { id: -1001234567890, title: "Team chat", type: "supergroup" };
 
@@ -31,9 +30,12 @@ const create = (args: Record<string, unknown>, token = alice) =>
   h.tool(token, "create_scene", { chat: TEAM.id, ...args });
 const idOf = (result: { text: string }) => Number(/Scene (\d+)/.exec(result.text)![1]);
 const saved = () =>
-  h.db.raw
-    .query("SELECT name, title, version, uses FROM scene_templates WHERE owner = ? ORDER BY id")
-    .all(ALICE.id) as { name: string; title: string; version: number; uses: number }[];
+  h.db.raw.query("SELECT name, title, version, uses FROM scene_templates ORDER BY id").all() as {
+    name: string;
+    title: string;
+    version: number;
+    uses: number;
+  }[];
 const lastText = () => String(h.telegram.called("sendMessage").at(-1)!.params.text);
 
 describe("every scene is saved", () => {
@@ -330,24 +332,6 @@ describe("the library tools", () => {
     );
   });
 
-  it("the owner sees only their own", async () => {
-    await create({ definition: COUNTER });
-    // As one left from before the deployment had a single owner.
-    h.db.raw.exec(`UPDATE scene_templates SET owner = ${BOB.id}`);
-    expect((await h.tool(alice, "list_saved_scenes")).text).toContain("No saved scenes yet");
-    for (const [tool, args] of [
-      ["get_saved_scene", { name: "counter" }],
-      ["save_scene", { name: "counter", definition: COUNTER, version: 1 }],
-      ["delete_saved_scene", { name: "counter" }],
-    ] as const) {
-      const result = await h.tool(alice, tool, args);
-      expect(result.text, tool).toContain('No saved scene "counter"');
-    }
-    // Their own scene with the same title takes the same name, in their library.
-    expect((await create({ definition: COUNTER })).text).toContain('Saved as "counter"');
-    expect(saved()).toEqual([{ name: "counter", title: "Counter", version: 1, uses: 1 }]);
-  });
-
   it("scene_guide names the user's saved scenes beside the presets", async () => {
     await create({ definition: COUNTER });
     const reference = (await h.tool(alice, "scene_guide", {})).text;
@@ -371,10 +355,10 @@ describe("limits and cleanup", () => {
     for (let i = 0; i < n; i++) {
       h.db.raw
         .query(
-          `INSERT INTO scene_templates (owner, name, title, definition, created, updated, used, kept)
-           VALUES (?, ?, 'T', ?, 1, 1, ?, ?)`,
+          `INSERT INTO scene_templates (name, title, definition, created, updated, used, kept)
+           VALUES (?, 'T', ?, 1, 1, ?, ?)`,
         )
-        .run(ALICE.id, `t${i}`, `{"i":${i}}`, 100 + i, kept());
+        .run(`t${i}`, `{"i":${i}}`, 100 + i, kept());
     }
   };
 

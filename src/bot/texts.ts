@@ -141,9 +141,6 @@ const en = {
     "Connect your AI assistant to this bot first (add it as a connector in Claude or ChatGPT and sign in with Telegram), then link groups.",
   leavingNotConnected: (name: string) =>
     `${escapeHtml(name)}, connect your AI assistant to this bot first, then add me again. Leaving for now.`,
-  notInGroup:
-    "I'm not in that group. Add me there first — whoever adds me gets access automatically.",
-  notMember: "You don't seem to be a member of that group, so I can't give you access to it.",
   notAGroup: "That isn't a group.",
   connected: (p: { title: string; full: boolean; retention: number; name?: string }) =>
     `✅ ${p.name ? `${escapeHtml(p.name)}: ` : ""}<b>${escapeHtml(p.title)}</b> is connected. ` +
@@ -162,7 +159,6 @@ const en = {
     `• ${p.mark ?? ""}<b>${escapeHtml(p.title)}</b> — ${p.full ? "full stored history" : `from ${p.since}`}`,
   revokeButton: (title: string) => `Revoke ${title}`,
   revoked: "Access revoked.",
-  notYours: "Nothing to revoke.",
   disconnected:
     "Done — every assistant signed in with your account is disconnected. Connect again from your assistant's settings when you want.\n\nYour scenes keep running: they need no assistant. To stop them all: /start → 🎬 Scenes → ■ Stop all scenes.",
   pressed: (label: string) => `✓ ${label}`,
@@ -462,10 +458,8 @@ const en = {
     (p.others
       ? `⚠️ Others there may call me too, up to ${p.limit} times an hour. I help them only with what anyone could do on their own.`
       : "Only your calls count there."),
-  guestHeld: (title: string, holder: string) =>
-    `ℹ️ You called me in «${escapeHtml(title)}», but that chat is connected to ${holder}: there I answer them, and others only if they allow it.`,
   buttonGuestRelease: "🔌 Disconnect",
-  guestReleased: "Disconnected. The next call there binds the chat anew.",
+  guestReleased: "Disconnected. Your next call there connects the chat again.",
   guestNoAnswer: (title: string) =>
     `⚠️ You called me in «${escapeHtml(title)}», but Telegram did not let me answer there. Check that Guest Mode is on for the bot in @BotFather, then try again.`,
   startsButton: "📜 Starts",
@@ -504,14 +498,11 @@ const en = {
   claudeToggle: (on: boolean): string =>
     on ? "🤖 Assistant answers: ✅" : "🤖 Assistant answers: off",
   othersToggle: (on: boolean): string => (on ? "👥 Others too: ⚠️ on" : "👥 Others too: off"),
-  groupClaude: (p: { on: boolean; others: boolean; limit: number; heldBy: string | null }) =>
-    p.heldBy
-      ? `\n\n🤖 The assistant answers here for ${p.heldBy}. You can turn yours on once they turn theirs off.`
-      : p.on
-        ? `\n\n🤖 A mention of me or a reply to your assistant's message starts your assistant — for you` +
-          (p.others ? `, and ⚠️ for everyone else here, up to ${p.limit} times an hour.` : " only.")
-        : "",
-  chatHeld: "An assistant already answers here for someone else.",
+  groupClaude: (p: { on: boolean; others: boolean; limit: number }) =>
+    p.on
+      ? `\n\n🤖 A mention of me or a reply to your assistant's message starts your assistant — for you` +
+        (p.others ? `, and ⚠️ for everyone else here, up to ${p.limit} times an hour.` : " only.")
+      : "",
   othersLimitButton: (limit: number) => `⏱ Others: up to ${limit}/h`,
   limitPickerTitle: (subject: string, current: number) =>
     `⏱ <b>${escapeHtml(subject)}</b>\n\nHow many times an hour, at most? Now: ${current}. Pick one, or type your own number (1–500).`,
@@ -752,9 +743,6 @@ const ru: Texts = {
     "Сначала подключи AI-ассистента к этому боту (добавь коннектор в Claude или ChatGPT и войди через Telegram), потом привязывай группы.",
   leavingNotConnected: (name) =>
     `${escapeHtml(name)}, сначала подключи AI-ассистента к этому боту, потом добавь меня снова. Пока выхожу.`,
-  notInGroup:
-    "Меня нет в этой группе. Сначала добавь меня — тот, кто добавляет, получает доступ сразу.",
-  notMember: "Похоже, ты не участник этой группы, поэтому доступ дать не могу.",
   notAGroup: "Это не группа.",
   connected: (p) =>
     `✅ ${p.name ? `${escapeHtml(p.name)}: ` : ""}<b>${escapeHtml(p.title)}</b> подключена. ` +
@@ -774,7 +762,6 @@ const ru: Texts = {
     `• ${p.mark ?? ""}<b>${escapeHtml(p.title)}</b> — ${p.full ? "вся сохранённая история" : `с ${p.since}`}`,
   revokeButton: (title) => `Отозвать ${title}`,
   revoked: "Доступ отозван.",
-  notYours: "Нечего отзывать.",
   disconnected:
     "Готово — все ассистенты, подключённые под твоим аккаунтом, отключены. Подключиться снова можно в настройках ассистента.\n\nСцены продолжают идти: ассистент им не нужен. Остановить все: /start → 🎬 Сцены → ■ Остановить все сцены.",
   pressed: (label) => `✓ ${label}`,
@@ -1047,10 +1034,8 @@ const ru: Texts = {
     (p.others
       ? `⚠️ Меня могут звать и другие, до ${p.limit} раз в час. Им я помогаю только с тем, что любой мог бы сделать сам.`
       : "Считаются только твои вызовы."),
-  guestHeld: (title, holder) =>
-    `ℹ️ Ты позвал меня в «${escapeHtml(title)}», но этот чат привязан к ${holder}: там я отвечаю ему, а остальным — только если он разрешит.`,
   buttonGuestRelease: "🔌 Отвязать",
-  guestReleased: "Отвязано. Следующий вызов привяжет чат заново.",
+  guestReleased: "Отвязано. Твой следующий вызов там привяжет чат снова.",
   guestNoAnswer: (title) =>
     `⚠️ Ты позвал меня в «${escapeHtml(title)}», но Telegram не дал мне там ответить. Проверь, что у бота в @BotFather включён Guest Mode, и попробуй ещё раз.`,
   startsButton: "📜 Запуски",
@@ -1089,13 +1074,10 @@ const ru: Texts = {
   claudeToggle: (on) => (on ? "🤖 Ассистент отвечает: ✅" : "🤖 Ассистент отвечает: выкл"),
   othersToggle: (on) => (on ? "👥 Отвечать другим: ⚠️ вкл" : "👥 Отвечать другим: выкл"),
   groupClaude: (p) =>
-    p.heldBy
-      ? `\n\n🤖 Здесь отвечает ассистент ${p.heldBy}. Включить своего можно, когда он отключит.`
-      : p.on
-        ? `\n\n🤖 Упоминание меня или реплай на сообщение ассистента запускает твоего ассистента — для тебя` +
-          (p.others ? `, и ⚠️ для всех остальных здесь — до ${p.limit} раз в час.` : ".")
-        : "",
-  chatHeld: "Здесь уже отвечает ассистент другого человека.",
+    p.on
+      ? `\n\n🤖 Упоминание меня или реплай на сообщение ассистента запускает твоего ассистента — для тебя` +
+        (p.others ? `, и ⚠️ для всех остальных здесь — до ${p.limit} раз в час.` : ".")
+      : "",
   othersLimitButton: (limit) => `⏱ Другим: до ${limit}/ч`,
   limitPickerTitle: (subject, current) =>
     `⏱ <b>${escapeHtml(subject)}</b>\n\nСколько раз в час, не больше? Сейчас: ${current}. Выбери или впиши своё число (1–500).`,

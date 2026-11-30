@@ -288,7 +288,7 @@ describe("in a group", () => {
     expect(String((await press(ALICE, `m:gs:${TEAM.id}`))!.text)).toContain("Bob's channel");
   });
 
-  it("lets go when the holder leaves, revokes the group or turns it off", async () => {
+  it("turns off, and stays on when the holder leaves the group", async () => {
     const claims = () =>
       (
         h.db.raw.query("SELECT COUNT(*) AS n FROM claude_chats WHERE chat_id < 0").get() as {
@@ -308,7 +308,7 @@ describe("in a group", () => {
         left_chat_member: { ...ALICE, is_bot: false },
       },
     });
-    expect(claims()).toBe(0);
+    expect(claims()).toBe(1);
   });
 
   it("a burst of others' tags still starts twenty, and their failures reach the holder once", async () => {

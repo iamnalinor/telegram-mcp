@@ -29,9 +29,9 @@ export interface ToolContext {
   store: Store;
   api: TelegramApi;
   access: Access;
-  owner: Owner | null;
-  userId: number;
-  /** The same user, with how Telegram names them — for the head of results. */
+  /** MCP calls come only from the owner's assistants. */
+  owner: Owner;
+  /** The owner, with how Telegram names them — for the head of results. */
   user: UserRef;
   /** The calling assistant by its sign-in: "Claude", "ChatGPT"… Null when unknown. */
   client: string | null;
@@ -348,7 +348,7 @@ export async function recordSent(
   if (extra.text !== undefined) stored.text = extra.text;
   stored.buttons = extra.buttons ?? null;
   stored.mark_choice = extra.markChoice ?? false;
-  stored.sent_by = ctx.userId;
+  stored.sent_by = ctx.owner.id;
   stored.session_id = callerSession(ctx, extra.session);
   stored.agent = stored.session_id ? agentName(extra.agent) : null;
   await ctx.store.insertMessage(stored, personal ? "personal" : "always");

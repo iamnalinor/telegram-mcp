@@ -44,7 +44,7 @@ export async function ownMessage(
   const message = await ctx.store.getMessage(chat, messageId);
   if (!message) throw new ToolError(`Message #${messageId} is not stored for that chat.`);
   if (chat.kind === "personal") {
-    if (message.sent_by !== ctx.userId) {
+    if (message.sent_by !== ctx.owner.id) {
       throw new ToolError(
         `Message #${messageId} was not sent through the assistant; in personal chats only those can be changed.`,
       );
@@ -56,7 +56,7 @@ export async function ownMessage(
       `Message #${messageId} was not sent by the bot; bots can only change their own messages.`,
     );
   }
-  if (message.sent_by !== null && message.sent_by !== ctx.userId) {
+  if (message.sent_by !== null && message.sent_by !== ctx.owner.id) {
     throw new ToolError(
       `Message #${messageId} was sent for another member of this group; only their assistant may change it.`,
     );
@@ -186,7 +186,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
         if (!stored.outgoing && chat.kind !== "dm") {
           throw new ToolError("In groups the bot only deletes its own messages.");
         }
-        if (stored.outgoing && stored.sent_by !== null && stored.sent_by !== ctx.userId) {
+        if (stored.outgoing && stored.sent_by !== null && stored.sent_by !== ctx.owner.id) {
           throw new ToolError(
             "That message was sent for another member of this group; only their assistant may delete it.",
           );
@@ -332,7 +332,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
             outgoing: true,
             buttons: null,
             mark_choice: false,
-            sent_by: ctx.userId,
+            sent_by: ctx.owner.id,
             via_bot: null,
             as_chat: false,
             session_id: callerSession(ctx, args.session),

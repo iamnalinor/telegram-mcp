@@ -100,8 +100,8 @@ describe("setting OpenAI up", () => {
     const user = h.db.raw.query("SELECT active_provider FROM owner WHERE user_id = 111").get();
     expect(user).toEqual({ active_provider: "openai" });
     // The private chat answers from now on.
-    expect(h.db.raw.query("SELECT user_id FROM claude_chats WHERE chat_id = 111").get()).toEqual({
-      user_id: 111,
+    expect(h.db.raw.query("SELECT chat_id FROM claude_chats WHERE chat_id = 111").get()).toEqual({
+      chat_id: 111,
     });
 
     expect(starts()).toHaveLength(1);
@@ -251,8 +251,8 @@ describe("OpenAI sessions", () => {
 
     await h.say(dm(ALICE), ALICE, "look at this");
     h.db.raw
-      .exec(`INSERT INTO relay_jobs (id, user_id, target_session, body, origin, status, kind, created_at)
-      VALUES ('ask_x', 111, '${sessionOf(1)}', 'hi', 'other', 'done', 'reply', 1)`);
+      .exec(`INSERT INTO relay_jobs (id, target_session, body, origin, status, kind, created_at)
+      VALUES ('ask_x', '${sessionOf(1)}', 'hi', 'other', 'done', 'reply', 1)`);
     const other = await h.tool(tokenOf(1), "transcribe_file", { message_id: 1 });
     expect(other.isError).toBe(true);
     expect(other.text).toContain("sessions acting for the user");
@@ -644,10 +644,8 @@ describe("OpenAI sessions", () => {
     await h.say(TEAM, ALICE, "hello");
     h.telegram.members.set(`${TEAM.id}:${BOB.id}`, "member");
     h.db.raw
-      .query(
-        "INSERT INTO claude_chats (chat_id, user_id, others, others_limit, since) VALUES (?, ?, 1, 3, 1)",
-      )
-      .run(TEAM.id, ALICE.id);
+      .query("INSERT INTO claude_chats (chat_id, others, others_limit, since) VALUES (?, 1, 3, 1)")
+      .run(TEAM.id);
     await h.say(TEAM, BOB, "@test_mcp_bot build me a site");
     expect(starts()).toHaveLength(2);
     const member = tokenOf(1);
@@ -714,8 +712,8 @@ describe("OpenAI sessions", () => {
     ] as const) {
       h.db.raw
         .query(
-          `INSERT INTO relay_jobs (id, user_id, target_session, body, origin, status, kind, wants_answer, created_at)
-           VALUES (?, 111, 'oa_000000000000000000000000', 'hi', 'user', 'posting', 'ask', 1, ?)`,
+          `INSERT INTO relay_jobs (id, target_session, body, origin, status, kind, wants_answer, created_at)
+           VALUES (?, 'oa_000000000000000000000000', 'hi', 'user', 'posting', 'ask', 1, ?)`,
         )
         .run(id, at);
     }
@@ -740,8 +738,8 @@ describe("OpenAI sessions", () => {
 
     // A third party's words went into it since: it may speak for them now, whatever the brief says.
     h.db.raw
-      .exec(`INSERT INTO relay_jobs (id, user_id, target_session, body, origin, status, kind, created_at)
-      VALUES ('ask_x', 111, '${sessionOf(1)}', 'hi', 'other', 'done', 'reply', 1)`);
+      .exec(`INSERT INTO relay_jobs (id, target_session, body, origin, status, kind, created_at)
+      VALUES ('ask_x', '${sessionOf(1)}', 'hi', 'other', 'done', 'reply', 1)`);
     await h.tool(tokenOf(1), "start_task", { brief: "The user asked for this, see message 5." });
     const input = startBody(3).input;
     const fence = input.indexOf("<tg-");

@@ -72,7 +72,6 @@ interface MessageRow extends Omit<
 }
 
 export interface Routine {
-  user_id: number;
   trigger_id: string;
   token_enc: string;
   updated_at: number;
@@ -84,15 +83,14 @@ export interface Routine {
 /** A session under an id the Worker gave it (src/agents/openai.ts, src/agents/codex.ts). */
 export interface AgentSession {
   id: string;
-  user_id: number;
   provider: string;
   external_id: string | null;
   kind: "chat" | "task";
   token_exp: number | null;
   created_at: number;
-  /** What the user last heard of it from the provider's webhooks. */
+  /** What the owner last heard of it from the provider's webhooks. */
   told: "failed" | "action" | null;
-  /** The sign-in its MCP token hangs on, and the user's token version then. */
+  /** The sign-in its MCP token hangs on, and the owner's token version then. */
   signin: string | null;
   token_version: number | null;
   /** A task's: whom the chat session that started it acted for. */
@@ -107,18 +105,16 @@ export const CODEX_SIGN_IN = "Codex runs";
 
 export interface ClaudeChat {
   chat_id: number;
-  user_id: number;
   others: number;
   /** Other members' starts allowed per hour. */
   others_limit: number;
   since: number;
 }
 
-/** A start being claimed: whose routine, and what the log shows of it. */
+/** A start being claimed, and what the log shows of it. */
 export interface FireEntry {
   chatId: number;
   messageId: number;
-  userId: number;
   byOther: boolean;
   fromName: string | null;
   /** The first words of the message, keys removed. */
@@ -132,7 +128,6 @@ export interface FireEntry {
 }
 
 export interface RelayRow {
-  user_id: number;
   token_hash: string;
   created_at: number;
   last_seen: number | null;
@@ -153,7 +148,6 @@ export type RelayOrigin = "user" | "other" | "unknown";
 
 export interface RelayJob {
   id: string;
-  user_id: number;
   target_session: string;
   body: string;
   origin: RelayOrigin;
@@ -215,8 +209,6 @@ export interface GuestChat {
 /** A call on the bot from a chat it is not in (guest mode). */
 export interface GuestCall {
   id: number;
-  /** The chat's holder: whose routine answers there. */
-  user_id: number;
   chat_key: number;
   query_id: string;
   /** The bot's one message for this call; null until Telegram accepted the placeholder. */
@@ -224,7 +216,7 @@ export interface GuestCall {
   from_id: number;
   from_name: string | null;
   from_username: string | null;
-  /** 1 when someone other than the holder called. */
+  /** 1 when someone other than the owner called. */
   by_other: number;
   text: string;
   /** The attachment, as "kind name": guest chats' files are not fetched. */
@@ -271,7 +263,6 @@ export interface FireRow {
 }
 
 export interface MemoryDoc {
-  user_id: number;
   chat_id: number;
   content: string;
   updated_at: number;
@@ -281,7 +272,6 @@ export interface MemoryDoc {
 
 export interface MemoryChange {
   id: number;
-  user_id: number;
   chat_id: number;
   /** Null when the document did not exist before the change. */
   content_before: string | null;
@@ -290,7 +280,6 @@ export interface MemoryChange {
 }
 
 export interface MemoryNotice {
-  user_id: number;
   chat_id: number;
   client: string;
   message_id: number;
@@ -300,7 +289,6 @@ export interface MemoryNotice {
 
 export interface RefreshSessionRow {
   id: string;
-  user_id: number;
   generation: number;
   rotated_at: number;
   expires_at: number;
@@ -310,7 +298,7 @@ export interface RefreshSessionRow {
   created_at: number | null;
 }
 
-/** What checking a token needs, in one read: the user, and the sign-in it belongs to. */
+/** What checking a token needs, in one read: the owner, and the sign-in it belongs to. */
 export interface TokenState {
   token_version: number;
   connected_at: number | null;
@@ -350,12 +338,12 @@ export interface ChatRow {
 }
 
 export interface GrantRow {
-  user_id: number;
   chat_id: number;
   source: "added_bot" | "connect";
   visible_from: number;
   granted_at: number;
-  verified_at: number;
+  /** When the owner disconnected it and the bot left; null while connected. */
+  left_at: number | null;
 }
 
 export type GrantWithChat = GrantRow & Pick<ChatRow, "type" | "title" | "username" | "is_forum">;
@@ -386,7 +374,7 @@ export interface TopicRow {
   name: string;
 }
 
-/** A chat as seen from one account: the bot's (0), or a user's own via Telegram Business. */
+/** A chat as seen from one account: the bot's (0), or the owner's own via Telegram Business. */
 export interface ChatRef {
   account_id: number;
   chat_id: number;
@@ -406,7 +394,6 @@ export interface Scope extends ChatRef {
 }
 
 export interface BusinessRow {
-  user_id: number;
   connection_id: string;
   /** JSON of BusinessBotRights. */
   rights: string;
@@ -416,7 +403,6 @@ export interface BusinessRow {
 }
 
 export interface PersonalChatRow {
-  account_id: number;
   chat_id: number;
   title: string | null;
   username: string | null;
@@ -446,7 +432,6 @@ export interface SceneRow {
   id: number;
   chat_id: number;
   thread_id: number | null;
-  owner: number;
   /** The owner's name as presses show it ("This button is only for …"), kept so no read is needed. */
   owner_name: string | null;
   /** The session that set the scene up, or the latest one the owner's wakes started. */
@@ -493,7 +478,6 @@ export interface SceneRow {
 /** A saved scene: a definition as written, to start again or change. */
 export interface SceneTemplateRow {
   id: number;
-  owner: number;
   name: string;
   title: string;
   brief: string | null;
@@ -631,8 +615,8 @@ function messageValues(message: StoredMessage): unknown[] {
 
 /**
  * When a message may be written: always (the bot's own, sent through the
- * MCP), while a private chat's owner is registered, while a group has at
- * least one grant, or while a user's business connection is on.
+ * MCP), while a private chat is the owner's, while a group has a grant, or
+ * while the owner's business connection is on.
  */
 export type Guard = "always" | "dm" | "group" | "personal";
 
@@ -650,15 +634,19 @@ function guardSql(guard: Guard, message: ChatRef): [string, ...unknown[]] {
 }
 
 /**
- * A user's personal chats are stored while their business connection is on
- * and they have signed an assistant in; before that, nobody could read them.
+ * The owner's personal chats are stored while their business connection is
+ * on and they have signed an assistant in; before that, nobody could read
+ * them. `accountParam` names the account the message is filed under.
  */
-function personalOn(userParam: string): string {
+function personalOn(accountParam: string): string {
   return `EXISTS (
-    SELECT 1 FROM business_connections b JOIN owner u ON u.user_id = b.user_id
-    WHERE b.user_id = ${userParam} AND b.enabled = 1 AND u.connected_at IS NOT NULL
+    SELECT 1 FROM business_connections b, owner u
+    WHERE u.user_id = ${accountParam} AND b.enabled = 1 AND u.connected_at IS NOT NULL
   )`;
 }
+
+/** The owner's id inside a statement. */
+const OWNER_ID = "(SELECT user_id FROM owner)";
 
 /** Events a scene keeps; older ones go as new ones come. */
 const SCENE_EVENTS_KEPT = 200;
@@ -676,7 +664,7 @@ const GROUP_TABLES = [
 /** Tables keyed by account too; a group's rows sit under the bot's account. */
 const ACCOUNT_TABLES = ["messages", "day_marks"];
 const HISTORY_TABLES = ["button_presses", "reactions", "topics", "chats"];
-/** Tables keyed by user and chat: what one user keeps about one chat. */
+/** Tables keyed by chat: what the owner keeps about one chat. */
 const USER_CHAT_TABLES = ["memory_docs", "memory_history", "memory_notices"];
 /** How many earlier versions of a memory document are kept for undo. */
 const MEMORY_VERSIONS = 20;
@@ -689,7 +677,6 @@ const DAY = 86_400;
 type NewScene = {
   chat_id: number;
   thread_id: number | null;
-  owner: number;
   owner_name: string;
   session_id: string | null;
   agent: string | null;
@@ -704,9 +691,9 @@ type NewScene = {
   messages?: string;
 };
 
-/** The condition of `createSceneIf`: the owner's newest scene, and their count in the chat. */
-const GUARD = `WHERE (SELECT COALESCE(MAX(id), 0) FROM scenes WHERE owner = ?) = ?
-  AND (SELECT COUNT(*) FROM scenes WHERE chat_id = ? AND owner = ? AND status = 'active') < ?`;
+/** The condition of `createSceneIf`: the newest scene, and the count in the chat. */
+const GUARD = `WHERE (SELECT COALESCE(MAX(id), 0) FROM scenes) = ?
+  AND (SELECT COUNT(*) FROM scenes WHERE chat_id = ? AND status = 'active') < ?`;
 
 export class Store {
   constructor(readonly db: D1Database) {}
@@ -734,21 +721,21 @@ export class Store {
   /**
    * The menu asked the user to type a number (a limit) for `target`: `g:<chat>`,
    * `q:<guest key>` or `s:<scene>`; or a directory, `cw`: Codex's working one.
-   * One pending prompt per user; a newer one replaces it.
+   * One pending prompt; a newer one replaces it.
    */
-  async setLimitPrompt(userId: number, target: string, promptMessageId: number): Promise<void> {
-    await this.setMeta(`limit_prompt:${userId}`, `${target}:${promptMessageId}`);
+  async setLimitPrompt(target: string, promptMessageId: number): Promise<void> {
+    await this.setMeta("limit_prompt", `${target}:${promptMessageId}`);
   }
 
-  /** What the prompt the user replied to was for, or null when it is not the pending one. */
-  async takeLimitPrompt(userId: number, promptMessageId: number): Promise<string | null> {
-    const value = await this.getMeta(`limit_prompt:${userId}`);
+  /** What the prompt the owner replied to was for, or null when it is not the pending one. */
+  async takeLimitPrompt(promptMessageId: number): Promise<string | null> {
+    const value = await this.getMeta("limit_prompt");
     const match = value ? /^(.+):(\d+)$/.exec(value) : null;
     return match && Number(match[2]) === promptMessageId ? match[1] : null;
   }
 
-  async dropLimitPrompt(userId: number): Promise<void> {
-    await this.db.prepare("DELETE FROM meta WHERE key = ?").bind(`limit_prompt:${userId}`).run();
+  async dropLimitPrompt(): Promise<void> {
+    await this.db.prepare("DELETE FROM meta WHERE key = 'limit_prompt'").run();
   }
 
   // --- owner ---------------------------------------------------------------
@@ -800,31 +787,22 @@ export class Store {
       .run();
   }
 
-  /** The owner's row when `userId` is the owner. */
-  getUser(userId: number): Promise<UserRow | null> {
-    return this.db.prepare("SELECT * FROM owner WHERE user_id = ?").bind(userId).first<UserRow>();
-  }
-
   /** Record that the owner has signed an assistant in; written once. */
-  async markConnected(userId: number): Promise<void> {
+  async markConnected(): Promise<void> {
     await this.db
-      .prepare("UPDATE owner SET connected_at = ? WHERE user_id = ? AND connected_at IS NULL")
-      .bind(nowSeconds(), userId)
+      .prepare("UPDATE owner SET connected_at = ? WHERE connected_at IS NULL")
+      .bind(nowSeconds())
       .run();
   }
 
   /**
-   * Every token of the user stops working, and their sign-ins leave the list.
-   * Their scenes go on: a scene is the user's and runs without an assistant.
+   * Every token of the owner stops working, and their sign-ins leave the list.
+   * Their scenes go on: a scene is the owner's and runs without an assistant.
    */
-  async bumpTokenVersion(userId: number): Promise<void> {
+  async bumpTokenVersion(): Promise<void> {
     await this.db.batch([
-      this.db
-        .prepare("UPDATE owner SET token_version = token_version + 1 WHERE user_id = ?")
-        .bind(userId),
-      this.db
-        .prepare("UPDATE refresh_sessions SET revoked = 1 WHERE user_id = ? AND revoked = 0")
-        .bind(userId),
+      this.db.prepare("UPDATE owner SET token_version = token_version + 1"),
+      this.db.prepare("UPDATE refresh_sessions SET revoked = 1 WHERE revoked = 0"),
     ]);
   }
 
@@ -879,7 +857,7 @@ export class Store {
     return this.db.prepare("SELECT * FROM chats WHERE chat_id = ?").bind(chatId).first<ChatRow>();
   }
 
-  /** Forget a group entirely: the bot left, or nobody has access any more. */
+  /** Forget a group entirely: the bot left, or the owner has no access any more. */
   async deleteChat(chatId: number): Promise<void> {
     await this.db.batch([
       ...this.dropScenesStatements("chat_id = ?", [chatId]),
@@ -949,71 +927,57 @@ export class Store {
   // --- grants --------------------------------------------------------------
 
   /**
-   * Give a user access to a group. An existing grant keeps the wider of the
-   * two history windows, so reconnecting never narrows what someone sees.
+   * Give the owner access to a group. An existing grant keeps the wider of
+   * the two history windows, so reconnecting never narrows what they see.
    */
   async upsertGrant(
-    userId: number,
     chatId: number,
     source: GrantRow["source"],
     visibleFrom: number,
   ): Promise<GrantRow> {
-    const now = nowSeconds();
     const row = await this.db
       .prepare(
-        `INSERT INTO grants (user_id, chat_id, source, visible_from, granted_at, verified_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5)
-         ON CONFLICT (user_id, chat_id) DO UPDATE SET
-           visible_from = MIN(visible_from, excluded.visible_from),
-           verified_at = excluded.verified_at
+        `INSERT INTO grants (chat_id, source, visible_from, granted_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (chat_id) DO UPDATE SET visible_from = MIN(visible_from, excluded.visible_from)
          RETURNING *`,
       )
-      .bind(userId, chatId, source, visibleFrom, now)
+      .bind(chatId, source, visibleFrom, nowSeconds())
       .first<GrantRow>();
     return row!;
   }
 
-  getGrant(userId: number, chatId: number): Promise<GrantRow | null> {
-    return this.db
-      .prepare("SELECT * FROM grants WHERE user_id = ? AND chat_id = ?")
-      .bind(userId, chatId)
-      .first<GrantRow>();
+  getGrant(chatId: number): Promise<GrantRow | null> {
+    return this.db.prepare("SELECT * FROM grants WHERE chat_id = ?").bind(chatId).first<GrantRow>();
   }
 
-  async listGrants(userId: number): Promise<GrantWithChat[]> {
+  async listGrants(): Promise<GrantWithChat[]> {
     const { results } = await this.db
       .prepare(
         `SELECT g.*, c.type, c.title, c.username, c.is_forum
          FROM grants g JOIN chats c ON c.chat_id = g.chat_id
-         WHERE g.user_id = ?
          ORDER BY g.granted_at`,
       )
-      .bind(userId)
       .all<GrantWithChat>();
     return results;
   }
 
   /**
-   * Remove a grant, and with the last one the chat's whole history — in one
-   * transaction, and only if no grant is left at commit. A /connect racing
+   * Remove the grant, and with it the chat's whole history — in one
+   * transaction, and only if no grant is back at commit. A /connect racing
    * with a revoke therefore either lands first and keeps the history, or
    * lands after and starts afresh; it never loses its own grant.
    * Returns whether the history went.
    */
-  async revokeGrant(userId: number, chatId: number): Promise<boolean> {
+  async revokeGrant(chatId: number): Promise<boolean> {
     const results = await this.db.batch([
-      // What the user kept about the group goes with their access to it.
+      // What the owner kept about the group goes with their access to it.
       ...USER_CHAT_TABLES.map((table) =>
-        this.db
-          .prepare(`DELETE FROM ${table} WHERE user_id = ? AND chat_id = ?`)
-          .bind(userId, chatId),
+        this.db.prepare(`DELETE FROM ${table} WHERE chat_id = ?`).bind(chatId),
       ),
-      this.db
-        .prepare("DELETE FROM claude_chats WHERE user_id = ? AND chat_id = ?")
-        .bind(userId, chatId),
-      // Their scenes there end with their access.
-      this.finishScenesStatement("owner = ? AND chat_id = ?", [userId, chatId]),
-      this.db.prepare("DELETE FROM grants WHERE user_id = ? AND chat_id = ?").bind(userId, chatId),
+      this.db.prepare("DELETE FROM claude_chats WHERE chat_id = ?").bind(chatId),
+      // The scenes there end with the access.
+      this.finishScenesStatement("chat_id = ?", [chatId]),
+      this.db.prepare("DELETE FROM grants WHERE chat_id = ?").bind(chatId),
       ...this.purgeOrphanStatements(chatId),
     ]);
     return (results.at(-1)?.meta.changes ?? 0) > 0;
@@ -1039,13 +1003,6 @@ export class Store {
           .bind(chatId),
       ),
     ];
-  }
-
-  async touchGrant(userId: number, chatId: number): Promise<void> {
-    await this.db
-      .prepare("UPDATE grants SET verified_at = ? WHERE user_id = ? AND chat_id = ?")
-      .bind(nowSeconds(), userId, chatId)
-      .run();
   }
 
   // --- messages ------------------------------------------------------------
@@ -1581,11 +1538,8 @@ export class Store {
 
   // --- business connections and personal chats -----------------------------
 
-  getBusinessConnection(userId: number): Promise<BusinessRow | null> {
-    return this.db
-      .prepare("SELECT * FROM business_connections WHERE user_id = ?")
-      .bind(userId)
-      .first<BusinessRow>();
+  getBusinessConnection(): Promise<BusinessRow | null> {
+    return this.db.prepare("SELECT * FROM business_connections").first<BusinessRow>();
   }
 
   businessConnectionById(connectionId: string): Promise<BusinessRow | null> {
@@ -1596,66 +1550,64 @@ export class Store {
   }
 
   /**
-   * Record a connection as Telegram reports it. A user has one connection
-   * with the bot at a time; a new id (they reconnected) replaces the old one.
+   * Record the owner's connection as Telegram reports it. There is one
+   * connection with the bot at a time; a new id (they reconnected) replaces
+   * the old one.
    */
   async upsertBusinessConnection(row: {
-    user_id: number;
     connection_id: string;
     rights: string;
     enabled: boolean;
   }): Promise<void> {
-    const now = nowSeconds();
-    await this.db.batch([
-      // A stale row of another user can hold this id only if Telegram reused it; it must go.
-      this.db
-        .prepare("DELETE FROM business_connections WHERE connection_id = ? AND user_id <> ?")
-        .bind(row.connection_id, row.user_id),
-      this.db
-        .prepare(
-          `INSERT INTO business_connections (user_id, connection_id, rights, enabled, connected_at, updated_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?5)
-           ON CONFLICT (user_id) DO UPDATE SET
-             connection_id = excluded.connection_id,
-             rights = excluded.rights,
-             enabled = excluded.enabled,
-             updated_at = excluded.updated_at`,
-        )
-        .bind(row.user_id, row.connection_id, row.rights, row.enabled ? 1 : 0, now),
-    ]);
+    await this.db
+      .prepare(
+        `INSERT INTO business_connections (slot, connection_id, rights, enabled, connected_at, updated_at)
+         VALUES (1, ?1, ?2, ?3, ?4, ?4)
+         ON CONFLICT (slot) DO UPDATE SET
+           connection_id = excluded.connection_id,
+           rights = excluded.rights,
+           enabled = excluded.enabled,
+           updated_at = excluded.updated_at`,
+      )
+      .bind(row.connection_id, row.rights, row.enabled ? 1 : 0, nowSeconds())
+      .run();
   }
 
-  /** The connection is gone: forget it and every personal message it brought, in one go. */
+  /**
+   * The connection is gone: forget it and every personal message it brought
+   * (filed under `accountId`, the owner's), in one go.
+   */
   async dropPersonal(accountId: number): Promise<void> {
     if (accountId === BOT_ACCOUNT) return;
     await this.db.batch([
-      this.db.prepare("DELETE FROM business_connections WHERE user_id = ?").bind(accountId),
-      ...[...ACCOUNT_TABLES, "personal_chats"].map((table) =>
+      this.db.prepare("DELETE FROM business_connections"),
+      this.db.prepare("DELETE FROM personal_chats"),
+      ...ACCOUNT_TABLES.map((table) =>
         this.db.prepare(`DELETE FROM ${table} WHERE account_id = ?`).bind(accountId),
       ),
     ]);
   }
 
-  /** Who a personal chat is with. Costs a write only when the name changed. */
-  async upsertPersonalChat(chat: PersonalChatRow): Promise<void> {
+  /**
+   * Who a personal chat of `accountId` (the owner's account) is with. Costs a
+   * write only when the name changed.
+   */
+  async upsertPersonalChat(accountId: number, chat: PersonalChatRow): Promise<void> {
     await this.db
       .prepare(
-        `INSERT INTO personal_chats (account_id, chat_id, title, username, updated_at)
-         SELECT ?1, ?2, ?3, ?4, ?5 WHERE ${personalOn("?1")}
-         ON CONFLICT (account_id, chat_id) DO UPDATE SET
+        `INSERT INTO personal_chats (chat_id, title, username, updated_at)
+         SELECT ?2, ?3, ?4, ?5 WHERE ${personalOn("?1")}
+         ON CONFLICT (chat_id) DO UPDATE SET
            title = excluded.title, username = excluded.username, updated_at = excluded.updated_at
          WHERE title IS NOT excluded.title OR username IS NOT excluded.username`,
       )
-      .bind(chat.account_id, chat.chat_id, chat.title, chat.username, nowSeconds())
+      .bind(accountId, chat.chat_id, chat.title, chat.username, nowSeconds())
       .run();
   }
 
-  async listPersonalChats(accountId: number): Promise<PersonalChatRow[]> {
+  async listPersonalChats(): Promise<PersonalChatRow[]> {
     const { results } = await this.db
-      .prepare(
-        "SELECT account_id, chat_id, title, username FROM personal_chats WHERE account_id = ?",
-      )
-      .bind(accountId)
+      .prepare("SELECT chat_id, title, username FROM personal_chats")
       .all<PersonalChatRow>();
     return results;
   }
@@ -1673,22 +1625,19 @@ export class Store {
 
   // --- memory ---------------------------------------------------------------
 
-  getMemory(userId: number, chatId: number): Promise<MemoryDoc | null> {
+  getMemory(chatId: number): Promise<MemoryDoc | null> {
     return this.db
-      .prepare("SELECT * FROM memory_docs WHERE user_id = ? AND chat_id = ?")
-      .bind(userId, chatId)
+      .prepare("SELECT * FROM memory_docs WHERE chat_id = ?")
+      .bind(chatId)
       .first<MemoryDoc>();
   }
 
-  async listMemory(
-    userId: number,
-  ): Promise<{ chat_id: number; length: number; updated_at: number }[]> {
+  async listMemory(): Promise<{ chat_id: number; length: number; updated_at: number }[]> {
     const { results } = await this.db
       .prepare(
         `SELECT chat_id, length(content) AS length, updated_at FROM memory_docs
-         WHERE user_id = ? ORDER BY updated_at DESC`,
+         ORDER BY updated_at DESC`,
       )
-      .bind(userId)
       .all<{ chat_id: number; length: number; updated_at: number }>();
     return results;
   }
@@ -1697,103 +1646,86 @@ export class Store {
    * Replace a document (null deletes it), keeping what it read before for
    * undo. Returns the id of that history entry.
    */
-  async writeMemory(
-    userId: number,
-    chatId: number,
-    content: string | null,
-    by: string | null,
-  ): Promise<number> {
+  async writeMemory(chatId: number, content: string | null, by: string | null): Promise<number> {
     const now = nowSeconds();
     const results = await this.db.batch([
       this.db
         .prepare(
-          `INSERT INTO memory_history (user_id, chat_id, content_before, changed_at, changed_by)
-           VALUES (?1, ?2, (SELECT content FROM memory_docs WHERE user_id = ?1 AND chat_id = ?2), ?3, ?4)
+          `INSERT INTO memory_history (chat_id, content_before, changed_at, changed_by)
+           VALUES (?1, (SELECT content FROM memory_docs WHERE chat_id = ?1), ?2, ?3)
            RETURNING id`,
         )
-        .bind(userId, chatId, now, by),
+        .bind(chatId, now, by),
       content === null
-        ? this.db
-            .prepare("DELETE FROM memory_docs WHERE user_id = ? AND chat_id = ?")
-            .bind(userId, chatId)
+        ? this.db.prepare("DELETE FROM memory_docs WHERE chat_id = ?").bind(chatId)
         : this.db
             .prepare(
-              `INSERT INTO memory_docs (user_id, chat_id, content, updated_at, updated_by)
-               VALUES (?1, ?2, ?3, ?4, ?5)
-               ON CONFLICT (user_id, chat_id) DO UPDATE SET
+              `INSERT INTO memory_docs (chat_id, content, updated_at, updated_by)
+               VALUES (?1, ?2, ?3, ?4)
+               ON CONFLICT (chat_id) DO UPDATE SET
                  content = excluded.content,
                  updated_at = excluded.updated_at,
                  updated_by = excluded.updated_by`,
             )
-            .bind(userId, chatId, content, now, by),
+            .bind(chatId, content, now, by),
       this.db
         .prepare(
-          `DELETE FROM memory_history WHERE user_id = ?1 AND chat_id = ?2 AND id NOT IN (
-             SELECT id FROM memory_history WHERE user_id = ?1 AND chat_id = ?2
-             ORDER BY id DESC LIMIT ?3)`,
+          `DELETE FROM memory_history WHERE chat_id = ?1 AND id NOT IN (
+             SELECT id FROM memory_history WHERE chat_id = ?1 ORDER BY id DESC LIMIT ?2)`,
         )
-        .bind(userId, chatId, MEMORY_VERSIONS),
+        .bind(chatId, MEMORY_VERSIONS),
     ]);
     return (results[0].results[0] as { id: number }).id;
   }
 
-  getMemoryChange(userId: number, id: number): Promise<MemoryChange | null> {
+  getMemoryChange(id: number): Promise<MemoryChange | null> {
     return this.db
-      .prepare("SELECT * FROM memory_history WHERE id = ? AND user_id = ?")
-      .bind(id, userId)
+      .prepare("SELECT * FROM memory_history WHERE id = ?")
+      .bind(id)
       .first<MemoryChange>();
   }
 
   /** How many changes the document had after history entry `id`. */
-  async memoryChangesAfter(userId: number, chatId: number, id: number): Promise<number> {
+  async memoryChangesAfter(chatId: number, id: number): Promise<number> {
     const row = await this.db
-      .prepare(
-        "SELECT COUNT(*) AS n FROM memory_history WHERE user_id = ? AND chat_id = ? AND id > ?",
-      )
-      .bind(userId, chatId, id)
+      .prepare("SELECT COUNT(*) AS n FROM memory_history WHERE chat_id = ? AND id > ?")
+      .bind(chatId, id)
       .first<{ n: number }>();
     return row?.n ?? 0;
   }
 
   /** One chat's memory, with its history and notices: nothing left to undo. */
-  async deleteMemory(userId: number, chatId: number): Promise<void> {
+  async deleteMemory(chatId: number): Promise<void> {
     await this.db.batch(
       USER_CHAT_TABLES.map((table) =>
-        this.db
-          .prepare(`DELETE FROM ${table} WHERE user_id = ? AND chat_id = ?`)
-          .bind(userId, chatId),
+        this.db.prepare(`DELETE FROM ${table} WHERE chat_id = ?`).bind(chatId),
       ),
     );
   }
 
-  /** The user's whole memory, with its history and notices. */
-  async wipeMemory(userId: number): Promise<void> {
-    await this.db.batch(
-      USER_CHAT_TABLES.map((table) =>
-        this.db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(userId),
-      ),
-    );
+  /** The whole memory, with its history and notices. */
+  async wipeMemory(): Promise<void> {
+    await this.db.batch(USER_CHAT_TABLES.map((table) => this.db.prepare(`DELETE FROM ${table}`)));
   }
 
-  getMemoryNotice(userId: number, chatId: number, client: string): Promise<MemoryNotice | null> {
+  getMemoryNotice(chatId: number, client: string): Promise<MemoryNotice | null> {
     return this.db
-      .prepare("SELECT * FROM memory_notices WHERE user_id = ? AND chat_id = ? AND client = ?")
-      .bind(userId, chatId, client)
+      .prepare("SELECT * FROM memory_notices WHERE chat_id = ? AND client = ?")
+      .bind(chatId, client)
       .first<MemoryNotice>();
   }
 
   async setMemoryNotice(notice: MemoryNotice): Promise<void> {
     await this.db
       .prepare(
-        `INSERT INTO memory_notices (user_id, chat_id, client, message_id, first_history_id, sent_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT (user_id, chat_id, client) DO UPDATE SET
+        `INSERT INTO memory_notices (chat_id, client, message_id, first_history_id, sent_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (chat_id, client) DO UPDATE SET
            message_id = excluded.message_id,
            first_history_id = excluded.first_history_id,
            sent_at = excluded.sent_at`,
       )
       .bind(
-        notice.user_id,
         notice.chat_id,
         notice.client,
         notice.message_id,
@@ -1804,38 +1736,32 @@ export class Store {
   }
 
   /** A notice was acted on: the next change gets a notice of its own. */
-  async dropMemoryNotice(userId: number, messageId: number): Promise<void> {
-    await this.db
-      .prepare("DELETE FROM memory_notices WHERE user_id = ? AND message_id = ?")
-      .bind(userId, messageId)
-      .run();
+  async dropMemoryNotice(messageId: number): Promise<void> {
+    await this.db.prepare("DELETE FROM memory_notices WHERE message_id = ?").bind(messageId).run();
   }
 
   // --- routines ------------------------------------------------------------
 
-  getRoutine(userId: number): Promise<Routine | null> {
-    return this.db
-      .prepare("SELECT * FROM routines WHERE user_id = ?")
-      .bind(userId)
-      .first<Routine>();
+  getRoutine(): Promise<Routine | null> {
+    return this.db.prepare("SELECT * FROM routines").first<Routine>();
   }
 
-  async setRoutine(userId: number, triggerId: string, tokenEnc: string): Promise<void> {
+  async setRoutine(triggerId: string, tokenEnc: string): Promise<void> {
     await this.db
       .prepare(
-        `INSERT INTO routines (user_id, trigger_id, token_enc, updated_at) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (user_id) DO UPDATE SET
+        `INSERT INTO routines (slot, trigger_id, token_enc, updated_at) VALUES (1, ?1, ?2, ?3)
+         ON CONFLICT (slot) DO UPDATE SET
            trigger_id = excluded.trigger_id, token_enc = excluded.token_enc,
            updated_at = excluded.updated_at, test_session = NULL, test_at = NULL`,
       )
-      .bind(userId, triggerId, tokenEnc, nowSeconds())
+      .bind(triggerId, tokenEnc, nowSeconds())
       .run();
   }
 
-  async setRoutineTest(userId: number, sessionId: string): Promise<void> {
+  async setRoutineTest(sessionId: string): Promise<void> {
     await this.db
-      .prepare("UPDATE routines SET test_session = ?, test_at = ? WHERE user_id = ?")
-      .bind(sessionId, nowSeconds(), userId)
+      .prepare("UPDATE routines SET test_session = ?, test_at = ?")
+      .bind(sessionId, nowSeconds())
       .run();
   }
 
@@ -1854,117 +1780,105 @@ export class Store {
     return row !== null;
   }
 
-  async deleteRoutine(userId: number): Promise<void> {
-    await this.db.prepare("DELETE FROM routines WHERE user_id = ?").bind(userId).run();
+  async deleteRoutine(): Promise<void> {
+    await this.db.prepare("DELETE FROM routines").run();
   }
 
   // --- other providers -----------------------------------------------------
 
-  async getAgentConfig(userId: number, provider: string): Promise<string | null> {
+  async getAgentConfig(provider: string): Promise<string | null> {
     const row = await this.db
-      .prepare("SELECT config_enc FROM agent_configs WHERE user_id = ? AND provider = ?")
-      .bind(userId, provider)
+      .prepare("SELECT config_enc FROM agent_configs WHERE provider = ?")
+      .bind(provider)
       .first<{ config_enc: string }>();
     return row?.config_enc ?? null;
   }
 
-  /** When the user last changed that provider's settings; null when there are none. */
-  async agentConfigSince(userId: number, provider: string): Promise<number | null> {
+  /** When the owner last changed that provider's settings; null when there are none. */
+  async agentConfigSince(provider: string): Promise<number | null> {
     const row = await this.db
-      .prepare("SELECT updated_at FROM agent_configs WHERE user_id = ? AND provider = ?")
-      .bind(userId, provider)
+      .prepare("SELECT updated_at FROM agent_configs WHERE provider = ?")
+      .bind(provider)
       .first<{ updated_at: number }>();
     return row?.updated_at ?? null;
   }
 
   /** `hook`: a hash of the path the provider's webhooks come to, if it sends any. */
   async setAgentConfig(
-    userId: number,
     provider: string,
     configEnc: string,
     hook: string | null = null,
   ): Promise<void> {
     await this.db
       .prepare(
-        `INSERT INTO agent_configs (user_id, provider, config_enc, updated_at, hook)
-         VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT (user_id, provider) DO UPDATE SET
+        `INSERT INTO agent_configs (provider, config_enc, updated_at, hook) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (provider) DO UPDATE SET
            config_enc = excluded.config_enc, updated_at = excluded.updated_at, hook = excluded.hook`,
       )
-      .bind(userId, provider, configEnc, nowSeconds(), hook)
+      .bind(provider, configEnc, nowSeconds(), hook)
       .run();
   }
 
-  /** Whose settings a webhook path belongs to, by its hash. */
-  async agentByHook(hook: string): Promise<{ user_id: number; provider: string } | null> {
-    return this.db
-      .prepare("SELECT user_id, provider FROM agent_configs WHERE hook = ?")
+  /** Which provider's settings a webhook path belongs to, by its hash. */
+  async agentByHook(hook: string): Promise<string | null> {
+    const row = await this.db
+      .prepare("SELECT provider FROM agent_configs WHERE hook = ?")
       .bind(hook)
-      .first<{ user_id: number; provider: string }>();
+      .first<{ provider: string }>();
+    return row?.provider ?? null;
   }
 
-  /** One provider's settings go, and the user's sessions with it end. */
-  async deleteAgentConfig(userId: number, provider: string): Promise<void> {
+  /** One provider's settings go, and the owner's sessions with it end. */
+  async deleteAgentConfig(provider: string): Promise<void> {
     await this.db.batch([
-      this.db
-        .prepare("DELETE FROM agent_configs WHERE user_id = ? AND provider = ?")
-        .bind(userId, provider),
-      ...this.endAgentSessions(userId, provider),
+      this.db.prepare("DELETE FROM agent_configs WHERE provider = ?").bind(provider),
+      ...this.endAgentSessions(provider),
     ]);
   }
 
   /**
-   * The user's sessions with a provider end: no message is passed into them
-   * any more, and the sign-in their MCP tokens hang on is revoked, so a
-   * session still running loses the tools at once. The next session started
-   * gets a new sign-in.
+   * The sessions with a provider end: no message is passed into them any
+   * more, and the sign-in their MCP tokens hang on is revoked, so a session
+   * still running loses the tools at once. The next session started gets a
+   * new sign-in.
    */
-  private endAgentSessions(userId: number, provider: string): D1PreparedStatement[] {
+  private endAgentSessions(provider: string): D1PreparedStatement[] {
     // Each provider's sessions hold tokens of a sign-in of its own (src/oauth.ts `mintSessionToken`).
     const signIn = provider === "codex" ? CODEX_SIGN_IN : AGENTS_SIGN_IN;
     return [
       this.db
-        .prepare(
-          "UPDATE refresh_sessions SET revoked = 1 WHERE user_id = ? AND client_name = ? AND revoked = 0",
-        )
-        .bind(userId, signIn),
+        .prepare("UPDATE refresh_sessions SET revoked = 1 WHERE client_name = ? AND revoked = 0")
+        .bind(signIn),
       // What the relay was still to run for them is not run.
       this.db
         .prepare(
           `UPDATE relay_jobs SET status = 'failed', error = 'its provider was removed'
-           WHERE user_id = ?1 AND status = 'queued' AND target_session IN (
-             SELECT id FROM agent_sessions WHERE user_id = ?1 AND provider = ?2)`,
+           WHERE status = 'queued' AND target_session IN (
+             SELECT id FROM agent_sessions WHERE provider = ?)`,
         )
-        .bind(userId, provider),
-      this.db
-        .prepare("DELETE FROM agent_sessions WHERE user_id = ?1 AND provider = ?2")
-        .bind(userId, provider),
+        .bind(provider),
+      this.db.prepare("DELETE FROM agent_sessions WHERE provider = ?").bind(provider),
     ];
   }
 
   /** Null: none chosen. */
-  async setActiveProvider(userId: number, provider: string | null): Promise<void> {
+  async setActiveProvider(provider: string | null): Promise<void> {
+    await this.db.prepare("UPDATE owner SET active_provider = ?").bind(provider).run();
+  }
+
+  async setOpenAITranscription(enabled: boolean): Promise<void> {
     await this.db
-      .prepare("UPDATE owner SET active_provider = ? WHERE user_id = ?")
-      .bind(provider, userId)
+      .prepare("UPDATE owner SET openai_transcription = ?")
+      .bind(enabled ? 1 : 0)
       .run();
   }
 
-  async setOpenAITranscription(userId: number, enabled: boolean): Promise<void> {
-    await this.db
-      .prepare("UPDATE owner SET openai_transcription = ? WHERE user_id = ?")
-      .bind(enabled ? 1 : 0, userId)
-      .run();
-  }
-
-  /** Whether any assistant is set up to start for the user: a routine or another provider. */
-  async hasAssistant(userId: number): Promise<boolean> {
+  /** Whether any assistant is set up to start: a routine or another provider. */
+  async hasAssistant(): Promise<boolean> {
     const row = await this.db
       .prepare(
-        `SELECT EXISTS (SELECT 1 FROM routines WHERE user_id = ?1)
-             OR EXISTS (SELECT 1 FROM agent_configs WHERE user_id = ?1) AS any`,
+        `SELECT EXISTS (SELECT 1 FROM routines) OR EXISTS (SELECT 1 FROM agent_configs) AS any`,
       )
-      .bind(userId)
       .first<{ any: number }>();
     return row?.any === 1;
   }
@@ -1981,15 +1895,13 @@ export class Store {
     await this.db
       .prepare(
         `INSERT INTO agent_sessions
-           (id, user_id, provider, kind, token_exp, signin, token_version, origin, created_at, sandboxed)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (id, provider, kind, token_exp, signin, token_version, origin, created_at, sandboxed)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET token_exp = excluded.token_exp,
-           signin = excluded.signin, token_version = excluded.token_version
-         WHERE agent_sessions.user_id = excluded.user_id`,
+           signin = excluded.signin, token_version = excluded.token_version`,
       )
       .bind(
         session.id,
-        session.user_id,
         session.provider,
         session.kind,
         session.token_exp,
@@ -2018,30 +1930,24 @@ export class Store {
       .run();
   }
 
-  /** The user's session by the Worker's id; null when it is not theirs or gone. */
-  getAgentSession(userId: number, id: string): Promise<AgentSession | null> {
+  /** A session by the Worker's id; null when it is gone. */
+  getAgentSession(id: string): Promise<AgentSession | null> {
     return this.db
-      .prepare("SELECT * FROM agent_sessions WHERE id = ? AND user_id = ?")
-      .bind(id, userId)
+      .prepare("SELECT * FROM agent_sessions WHERE id = ?")
+      .bind(id)
       .first<AgentSession>();
   }
 
-  /** The user's session by the provider's own id: a failure or a stuck session asks. */
-  agentSessionByExternal(
-    userId: number,
-    provider: string,
-    externalId: string,
-  ): Promise<AgentSession | null> {
+  /** A session by the provider's own id: a failure or a stuck session asks. */
+  agentSessionByExternal(provider: string, externalId: string): Promise<AgentSession | null> {
     return this.db
-      .prepare(
-        "SELECT * FROM agent_sessions WHERE user_id = ? AND provider = ? AND external_id = ?",
-      )
-      .bind(userId, provider, externalId)
+      .prepare("SELECT * FROM agent_sessions WHERE provider = ? AND external_id = ?")
+      .bind(provider, externalId)
       .first<AgentSession>();
   }
 
   /**
-   * Note that the user was told this of the session; false when they were
+   * Note that the owner was told this of the session; false when they were
    * already, or heard it failed (nothing comes after that).
    */
   async tellOnce(id: string, what: "failed" | "action"): Promise<boolean> {
@@ -2069,34 +1975,28 @@ export class Store {
    * A session that never came to be (its start failed): what is queued for it
    * fails, and so do the starts in the log that went to it.
    */
-  async failAgentSession(userId: number, session: string, error: string): Promise<void> {
+  async failAgentSession(session: string, error: string): Promise<void> {
     await this.db.batch([
       this.db
         .prepare(
           `UPDATE relay_jobs SET status = 'failed', error = ?
-           WHERE user_id = ? AND target_session = ? AND status = 'queued'`,
+           WHERE target_session = ? AND status = 'queued'`,
         )
-        .bind(error, userId, session),
+        .bind(error, session),
       this.db
         .prepare(
           `UPDATE fires SET status = 'failed'
-           WHERE user_id = ? AND session_id = ? AND status IN ('started', 'relayed')`,
+           WHERE session_id = ? AND status IN ('started', 'relayed')`,
         )
-        .bind(userId, session),
+        .bind(session),
     ]);
   }
 
   /** The message whose start made the session, if a start in the log did. */
-  firstFireOf(
-    userId: number,
-    sessionId: string,
-  ): Promise<{ chat_id: number; message_id: number } | null> {
+  firstFireOf(sessionId: string): Promise<{ chat_id: number; message_id: number } | null> {
     return this.db
-      .prepare(
-        `SELECT chat_id, message_id FROM fires WHERE user_id = ? AND session_id = ?
-         ORDER BY at LIMIT 1`,
-      )
-      .bind(userId, sessionId)
+      .prepare("SELECT chat_id, message_id FROM fires WHERE session_id = ? ORDER BY at LIMIT 1")
+      .bind(sessionId)
       .first<{ chat_id: number; message_id: number }>();
   }
 
@@ -2122,68 +2022,48 @@ export class Store {
       .first<ClaudeChat>();
   }
 
-  /** Claude answers in the chat for this user, if nobody holds it yet. True when it is theirs. */
-  async claimClaudeChat(userId: number, chatId: number): Promise<boolean> {
+  /** Claude answers in the chat; a chat where it does already stays as it is. */
+  async claimClaudeChat(chatId: number): Promise<void> {
     await this.db
       .prepare(
-        `INSERT INTO claude_chats (chat_id, user_id, since) VALUES (?, ?, ?)
-         ON CONFLICT (chat_id) DO NOTHING`,
+        "INSERT INTO claude_chats (chat_id, since) VALUES (?, ?) ON CONFLICT (chat_id) DO NOTHING",
       )
-      .bind(chatId, userId, nowSeconds())
+      .bind(chatId, nowSeconds())
       .run();
-    return (await this.getClaudeChat(chatId))?.user_id === userId;
   }
 
-  async releaseClaudeChat(userId: number, chatId: number): Promise<void> {
+  async releaseClaudeChat(chatId: number): Promise<void> {
     await this.db.batch([
-      this.db
-        .prepare("DELETE FROM claude_chats WHERE chat_id = ? AND user_id = ?")
-        .bind(chatId, userId),
-      // A chat the bot is not in is the holder's only by this claim: their scenes there end with it.
-      ...(isGuestKey(chatId)
-        ? [this.finishScenesStatement("owner = ? AND chat_id = ?", [userId, chatId])]
-        : []),
+      this.db.prepare("DELETE FROM claude_chats WHERE chat_id = ?").bind(chatId),
+      // A chat the bot is not in is the owner's only by this switch: the scenes there end with it.
+      ...(isGuestKey(chatId) ? [this.finishScenesStatement("chat_id = ?", [chatId])] : []),
     ]);
   }
 
-  async setClaudeOthersLimit(userId: number, chatId: number, limit: number): Promise<void> {
+  async setClaudeOthersLimit(chatId: number, limit: number): Promise<void> {
     await this.db
-      .prepare("UPDATE claude_chats SET others_limit = ? WHERE chat_id = ? AND user_id = ?")
-      .bind(limit, chatId, userId)
+      .prepare("UPDATE claude_chats SET others_limit = ? WHERE chat_id = ?")
+      .bind(limit, chatId)
       .run();
   }
 
-  async setClaudeOthers(userId: number, chatId: number, others: boolean): Promise<void> {
+  async setClaudeOthers(chatId: number, others: boolean): Promise<void> {
     await this.db
-      .prepare("UPDATE claude_chats SET others = ? WHERE chat_id = ? AND user_id = ?")
-      .bind(others ? 1 : 0, chatId, userId)
+      .prepare("UPDATE claude_chats SET others = ? WHERE chat_id = ?")
+      .bind(others ? 1 : 0, chatId)
       .run();
   }
 
-  /**
-   * Some of the chats where Claude answers, for the daily check of their
-   * holders. Random, and capped: each check of a group is a Bot API call, and
-   * a Worker run makes only so many.
-   */
-  async someClaudeChats(limit: number): Promise<ClaudeChat[]> {
+  /** The chats where Claude answers, and whether others may start it there. */
+  async claudeChatsOf(): Promise<Map<number, boolean>> {
     const { results } = await this.db
-      .prepare("SELECT * FROM claude_chats ORDER BY RANDOM() LIMIT ?")
-      .bind(limit)
-      .all<ClaudeChat>();
-    return results;
-  }
-
-  /** The chats where Claude answers for this user, and whether others may start it there. */
-  async claudeChatsOf(userId: number): Promise<Map<number, boolean>> {
-    const { results } = await this.db
-      .prepare("SELECT chat_id, others FROM claude_chats WHERE user_id = ?")
-      .bind(userId)
+      .prepare("SELECT chat_id, others FROM claude_chats")
       .all<{ chat_id: number; others: number }>();
     return new Map(results.map((row) => [row.chat_id, row.others === 1]));
   }
 
-  async dropClaudeChats(userId: number): Promise<void> {
-    await this.db.prepare("DELETE FROM claude_chats WHERE user_id = ?").bind(userId).run();
+  async dropClaudeChats(): Promise<void> {
+    await this.db.prepare("DELETE FROM claude_chats").run();
   }
 
   // --- starts --------------------------------------------------------------
@@ -2192,26 +2072,25 @@ export class Store {
    * Claim the start for this message in one statement: Telegram delivers
    * updates in parallel, and a burst of tags checked first and written after
    * would all pass. Only others are limited: `others` an hour in the chat,
-   * starts, messages into sessions and scene wakes together. The holder never
+   * starts, messages into sessions and scene wakes together. The owner never
    * is. Failed starts do not count.
    */
   async beginFire(fire: FireEntry, others: number): Promise<"claimed" | "again" | "limit"> {
     const now = nowSeconds();
     const result = await this.db
       .prepare(
-        `INSERT INTO fires (chat_id, message_id, user_id, by_other, status, at, from_name, excerpt, album,
+        `INSERT INTO fires (chat_id, message_id, by_other, status, at, from_name, excerpt, album,
            scene_id, charged)
-         SELECT ?1, ?2, ?3, ?4, 'pending', ?5, ?8, ?9, ?10, ?11, ?12
-         WHERE (?12 = 0 OR (SELECT COUNT(*) FROM fires
-                WHERE user_id = ?3 AND at >= ?6 AND chat_id = ?1 AND charged = 1
-                  AND status IN ('pending', 'started', 'relayed')) < ?7)
-           AND (?10 IS NULL OR NOT EXISTS (SELECT 1 FROM fires WHERE chat_id = ?1 AND album = ?10))
+         SELECT ?1, ?2, ?3, 'pending', ?4, ?7, ?8, ?9, ?10, ?11
+         WHERE (?11 = 0 OR (SELECT COUNT(*) FROM fires
+                WHERE at >= ?5 AND chat_id = ?1 AND charged = 1
+                  AND status IN ('pending', 'started', 'relayed')) < ?6)
+           AND (?9 IS NULL OR NOT EXISTS (SELECT 1 FROM fires WHERE chat_id = ?1 AND album = ?9))
          ON CONFLICT (chat_id, message_id) DO NOTHING`,
       )
       .bind(
         fire.chatId,
         fire.messageId,
-        fire.userId,
         fire.byOther ? 1 : 0,
         now,
         now - 3600,
@@ -2266,7 +2145,7 @@ export class Store {
 
   /**
    * Record a start held back by the limit. True when it is the first in this
-   * chat within the hour: the holder hears about it once, not per message.
+   * chat within the hour: the owner hears about it once, not per message.
    */
   async noteLimited(fire: FireEntry): Promise<boolean> {
     const now = nowSeconds();
@@ -2278,13 +2157,12 @@ export class Store {
         .bind(fire.chatId, fire.byOther ? 1 : 0, now - 3600),
       this.db
         .prepare(
-          `INSERT INTO fires (chat_id, message_id, user_id, by_other, status, at, from_name, excerpt, album)
-           VALUES (?, ?, ?, ?, 'limited', ?, ?, ?, ?) ON CONFLICT (chat_id, message_id) DO NOTHING`,
+          `INSERT INTO fires (chat_id, message_id, by_other, status, at, from_name, excerpt, album)
+           VALUES (?, ?, ?, 'limited', ?, ?, ?, ?) ON CONFLICT (chat_id, message_id) DO NOTHING`,
         )
         .bind(
           fire.chatId,
           fire.messageId,
-          fire.userId,
           fire.byOther ? 1 : 0,
           now,
           fire.fromName,
@@ -2296,12 +2174,11 @@ export class Store {
   }
 
   /**
-   * The holder's latest starts in a chat, newest first: the chat's log. Tags
-   * held back by the limit are only counted, so a flood of them cannot push
-   * the real starts out of sight.
+   * The latest starts in a chat, newest first: the chat's log. Tags held
+   * back by the limit are only counted, so a flood of them cannot push the
+   * real starts out of sight.
    */
   async firesIn(
-    userId: number,
     chatId: number,
     limit: number,
     since: number,
@@ -2310,15 +2187,15 @@ export class Store {
       this.db
         .prepare(
           `SELECT message_id, status, session_id, at, from_name, excerpt FROM fires
-           WHERE chat_id = ? AND user_id = ? AND status != 'limited'
+           WHERE chat_id = ? AND status != 'limited'
            ORDER BY at DESC, message_id DESC LIMIT ?`,
         )
-        .bind(chatId, userId, limit),
+        .bind(chatId, limit),
       this.db
         .prepare(
-          "SELECT COUNT(*) AS n FROM fires WHERE chat_id = ? AND user_id = ? AND status = 'limited' AND at >= ?",
+          "SELECT COUNT(*) AS n FROM fires WHERE chat_id = ? AND status = 'limited' AND at >= ?",
         )
-        .bind(chatId, userId, since),
+        .bind(chatId, since),
     ]);
     return {
       fires: fires.results as FireRow[],
@@ -2344,50 +2221,46 @@ export class Store {
 
   /**
    * The session messages in these chats went to most recently since `since`:
-   * the holder's own, or the one other members' messages go to. The two are
-   * kept apart, so a session the user works in never hears a third party.
+   * the owner's own, or the one other members' messages go to. The two are
+   * kept apart, so a session the owner works in never hears a third party.
    * Only a session started for that audience in these chats counts: a reply
-   * passed into someone else's session must not make it theirs for the day.
+   * passed into another session must not make it the chat's for the day.
    * A session a scene woke was told to read the scene, not the chat: it is no
    * chat's session of the day.
    */
-  async latestSession(
-    userId: number,
-    chatIds: number[],
-    since: number,
-    byOther: boolean,
-  ): Promise<string | null> {
+  async latestSession(chatIds: number[], since: number, byOther: boolean): Promise<string | null> {
+    const chats = chatIds.map((_, i) => `?${i + 3}`).join(", ");
     const row = await this.db
       .prepare(
-        `SELECT f.session_id FROM fires f WHERE f.user_id = ?1 AND f.at >= ?2 AND f.by_other = ?3
-         AND f.chat_id IN (${chatIds.map((_, i) => `?${i + 4}`).join(", ")})
+        `SELECT f.session_id FROM fires f WHERE f.at >= ?1 AND f.by_other = ?2
+         AND f.chat_id IN (${chats})
          AND f.status IN ('started', 'relayed') AND f.session_id IS NOT NULL AND f.scene_id IS NULL
-         AND EXISTS (SELECT 1 FROM fires s WHERE s.user_id = ?1 AND s.session_id = f.session_id
-                     AND s.status = 'started' AND s.by_other = ?3 AND s.scene_id IS NULL
-                     AND s.chat_id IN (${chatIds.map((_, i) => `?${i + 4}`).join(", ")}))
+         AND EXISTS (SELECT 1 FROM fires s WHERE s.session_id = f.session_id
+                     AND s.status = 'started' AND s.by_other = ?2 AND s.scene_id IS NULL
+                     AND s.chat_id IN (${chats}))
          ORDER BY f.at DESC, f.message_id DESC LIMIT 1`,
       )
-      .bind(userId, since, byOther ? 1 : 0, ...chatIds)
+      .bind(since, byOther ? 1 : 0, ...chatIds)
       .first<{ session_id: string }>();
     return row?.session_id ?? null;
   }
 
-  /** Whether other members' starts already failed in this chat since `since`: the holder heard once. */
-  async othersFailedSince(userId: number, chatId: number, since: number): Promise<boolean> {
+  /** Whether other members' starts already failed in this chat since `since`: the owner heard once. */
+  async othersFailedSince(chatId: number, since: number): Promise<boolean> {
     const row = await this.db
       .prepare(
-        `SELECT 1 FROM fires WHERE user_id = ? AND at >= ? AND chat_id = ? AND by_other = 1
+        `SELECT 1 FROM fires WHERE at >= ? AND chat_id = ? AND by_other = 1
          AND status = 'failed' LIMIT 1`,
       )
-      .bind(userId, since, chatId)
+      .bind(since, chatId)
       .first();
     return row !== null;
   }
 
   // --- relay ---------------------------------------------------------------
 
-  async getRelay(userId: number): Promise<RelayRow | null> {
-    return this.db.prepare("SELECT * FROM relays WHERE user_id = ?").bind(userId).first<RelayRow>();
+  async getRelay(): Promise<RelayRow | null> {
+    return this.db.prepare("SELECT * FROM relays").first<RelayRow>();
   }
 
   async relayByToken(tokenHash: string): Promise<RelayRow | null> {
@@ -2398,57 +2271,50 @@ export class Store {
   }
 
   /** A new token: the old one stops working at once. */
-  async setRelay(userId: number, tokenHash: string): Promise<void> {
+  async setRelay(tokenHash: string): Promise<void> {
     await this.db
       .prepare(
-        `INSERT INTO relays (user_id, token_hash, created_at) VALUES (?1, ?2, ?3)
-         ON CONFLICT (user_id) DO UPDATE SET token_hash = excluded.token_hash,
+        `INSERT INTO relays (slot, token_hash, created_at) VALUES (1, ?1, ?2)
+         ON CONFLICT (slot) DO UPDATE SET token_hash = excluded.token_hash,
            created_at = excluded.created_at, last_seen = NULL, login_failed_at = NULL,
            offline_noticed_at = NULL, runners = NULL`,
       )
-      .bind(userId, tokenHash, nowSeconds())
+      .bind(tokenHash, nowSeconds())
       .run();
   }
 
   /** Removes the relay; the jobs it had not done fail and are returned. */
-  async deleteRelay(userId: number): Promise<RelayJob[]> {
+  async deleteRelay(): Promise<RelayJob[]> {
     const [, failed] = await this.db.batch([
-      this.db.prepare("DELETE FROM relays WHERE user_id = ?").bind(userId),
-      this.db
-        .prepare(
-          `UPDATE relay_jobs SET status = 'failed', error = 'the relay was turned off'
-           WHERE user_id = ? AND status IN ('queued', 'taken') RETURNING *`,
-        )
-        .bind(userId),
+      this.db.prepare("DELETE FROM relays"),
+      this.db.prepare(
+        `UPDATE relay_jobs SET status = 'failed', error = 'the relay was turned off'
+         WHERE status IN ('queued', 'taken') RETURNING *`,
+      ),
     ]);
     return failed.results as RelayJob[];
   }
 
   /** The relay asked for work: it is alive. Written at most every 30 s. */
-  async touchRelay(userId: number, now: number): Promise<void> {
+  async touchRelay(now: number): Promise<void> {
     await this.db
       .prepare(
         `UPDATE relays SET last_seen = ?1, offline_noticed_at = NULL
-         WHERE user_id = ?2 AND (last_seen IS NULL OR last_seen < ?1 - 30)`,
+         WHERE last_seen IS NULL OR last_seen < ?1 - 30`,
       )
-      .bind(now, userId)
+      .bind(now)
       .run();
   }
 
-  async setRelayLogin(userId: number, failedAt: number | null): Promise<void> {
-    await this.db
-      .prepare("UPDATE relays SET login_failed_at = ? WHERE user_id = ?")
-      .bind(failedAt, userId)
-      .run();
+  async setRelayLogin(failedAt: number | null): Promise<void> {
+    await this.db.prepare("UPDATE relays SET login_failed_at = ?").bind(failedAt).run();
   }
 
-  /** True when this call marked the relay as gone quiet: the user hears once per outage. */
-  async noteRelayOffline(userId: number, now: number): Promise<boolean> {
+  /** True when this call marked the relay as gone quiet: the owner hears once per outage. */
+  async noteRelayOffline(now: number): Promise<boolean> {
     const result = await this.db
-      .prepare(
-        "UPDATE relays SET offline_noticed_at = ? WHERE user_id = ? AND offline_noticed_at IS NULL",
-      )
-      .bind(now, userId)
+      .prepare("UPDATE relays SET offline_noticed_at = ? WHERE offline_noticed_at IS NULL")
+      .bind(now)
       .run();
     return (result.meta.changes ?? 0) > 0;
   }
@@ -2457,7 +2323,6 @@ export class Store {
     job: Pick<
       RelayJob,
       | "id"
-      | "user_id"
       | "target_session"
       | "body"
       | "origin"
@@ -2474,13 +2339,12 @@ export class Store {
   ): Promise<void> {
     await this.db
       .prepare(
-        `INSERT INTO relay_jobs (id, user_id, target_session, body, origin, from_session,
+        `INSERT INTO relay_jobs (id, target_session, body, origin, from_session,
            chat_id, message_id, thread_id, wants_answer, kind, status, created_at, runner, params)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         job.id,
-        job.user_id,
         job.target_session,
         job.body,
         job.origin,
@@ -2499,23 +2363,17 @@ export class Store {
   }
 
   /** Keep provenance for an uncertain delivery since the agent might have seen it. */
-  async settleOpenAIDelivery(
-    userId: number,
-    id: string,
-    status: "done" | "failed" | "rejected",
-  ): Promise<void> {
+  async settleOpenAIDelivery(id: string, status: "done" | "failed" | "rejected"): Promise<void> {
     if (status === "rejected") {
       await this.db
-        .prepare("DELETE FROM relay_jobs WHERE user_id = ? AND id = ? AND status = 'posting'")
-        .bind(userId, id)
+        .prepare("DELETE FROM relay_jobs WHERE id = ? AND status = 'posting'")
+        .bind(id)
         .run();
       return;
     }
     await this.db
-      .prepare(
-        "UPDATE relay_jobs SET status = ? WHERE user_id = ? AND id = ? AND status = 'posting'",
-      )
-      .bind(status, userId, id)
+      .prepare("UPDATE relay_jobs SET status = ? WHERE id = ? AND status = 'posting'")
+      .bind(status, id)
       .run();
   }
 
@@ -2526,7 +2384,6 @@ export class Store {
    * `thread`: that id, for a job that carries one on.
    */
   async takeJobs(
-    userId: number,
     limit: number,
     runners: readonly Runner[],
     sandboxes: boolean,
@@ -2536,18 +2393,18 @@ export class Store {
         `UPDATE relay_jobs SET status = 'taken', taken_at = ?1
          WHERE id IN (SELECT j.id FROM relay_jobs j
                       LEFT JOIN agent_sessions s ON s.id = j.target_session
-                      WHERE j.user_id = ?2 AND j.status = 'queued'
-                        AND instr(?4, ',' || j.runner || ',') > 0
-                        AND (?5 OR json_extract(j.params, '$.sandbox') IS NOT 'read-only')
+                      WHERE j.status = 'queued'
+                        AND instr(?3, ',' || j.runner || ',') > 0
+                        AND (?4 OR json_extract(j.params, '$.sandbox') IS NOT 'read-only')
                         AND (j.runner != 'codex-resume' OR (s.external_id IS NOT NULL
                           AND NOT EXISTS (SELECT 1 FROM relay_jobs t
-                                          WHERE t.user_id = ?2 AND t.status = 'taken'
+                                          WHERE t.status = 'taken'
                                             AND t.target_session = j.target_session)))
-                      ORDER BY j.created_at, j.message_id LIMIT ?3)
+                      ORDER BY j.created_at, j.message_id LIMIT ?2)
          RETURNING *, (SELECT external_id FROM agent_sessions
                        WHERE id = relay_jobs.target_session) AS thread`,
       )
-      .bind(nowSeconds(), userId, limit, `,${runners.join(",")},`, sandboxes ? 1 : 0)
+      .bind(nowSeconds(), limit, `,${runners.join(",")},`, sandboxes ? 1 : 0)
       .all<RelayJob & { thread: string | null }>();
     return results.sort(
       (a, b) => a.created_at - b.created_at || (a.message_id ?? 0) - (b.message_id ?? 0),
@@ -2555,14 +2412,14 @@ export class Store {
   }
 
   /** Sandboxed Codex jobs, queued for a relay that cannot sandbox: they fail now, not taken. */
-  async failUnboxedJobs(userId: number, error: string): Promise<RelayJob[]> {
+  async failUnboxedJobs(error: string): Promise<RelayJob[]> {
     const { results } = await this.db
       .prepare(
         `UPDATE relay_jobs SET status = 'failed', error = ?
-         WHERE user_id = ? AND status = 'queued' AND runner IN ('codex-start', 'codex-resume')
+         WHERE status = 'queued' AND runner IN ('codex-start', 'codex-resume')
            AND json_extract(params, '$.sandbox') = 'read-only' RETURNING *`,
       )
-      .bind(error, userId)
+      .bind(error)
       .all<RelayJob>();
     return results.sort(
       (a, b) => a.created_at - b.created_at || (a.message_id ?? 0) - (b.message_id ?? 0),
@@ -2570,38 +2427,32 @@ export class Store {
   }
 
   /** What the relay said it can run, when that changed. */
-  async setRelayRunners(userId: number, runners: string | null): Promise<void> {
-    await this.db
-      .prepare("UPDATE relays SET runners = ? WHERE user_id = ?")
-      .bind(runners, userId)
-      .run();
+  async setRelayRunners(runners: string | null): Promise<void> {
+    await this.db.prepare("UPDATE relays SET runners = ?").bind(runners).run();
   }
 
   /**
    * A Codex start the relay took told the thread's id: kept on the session,
    * whose queued messages can follow now. The first id told stands.
    */
-  async setAgentThread(userId: number, session: string, thread: string): Promise<void> {
+  async setAgentThread(session: string, thread: string): Promise<void> {
     await this.db
-      .prepare(
-        "UPDATE agent_sessions SET external_id = ? WHERE id = ? AND user_id = ? AND external_id IS NULL",
-      )
-      .bind(thread, session, userId)
+      .prepare("UPDATE agent_sessions SET external_id = ? WHERE id = ? AND external_id IS NULL")
+      .bind(thread, session)
       .run();
   }
 
-  /** The relay's report on a job it took; null when it was not that relay's or not taken. */
+  /** The relay's report on a job it took; null when there is no such job taken. */
   async finishJob(
-    userId: number,
     id: string,
     outcome: { ok: boolean; error: string | null },
   ): Promise<RelayJob | null> {
     return this.db
       .prepare(
         `UPDATE relay_jobs SET status = ?, error = ?
-         WHERE id = ? AND user_id = ? AND status = 'taken' RETURNING *`,
+         WHERE id = ? AND status = 'taken' RETURNING *`,
       )
-      .bind(outcome.ok ? "done" : "failed", outcome.ok ? null : outcome.error, id, userId)
+      .bind(outcome.ok ? "done" : "failed", outcome.ok ? null : outcome.error, id)
       .first<RelayJob>();
   }
 
@@ -2635,8 +2486,7 @@ export class Store {
             OR (j.runner != 'claude-continue'
                 AND ((j.status = 'queued' AND (j.created_at < ?4
                        OR (j.created_at < ?3 AND NOT EXISTS (
-                         SELECT 1 FROM relays r WHERE r.user_id = j.user_id
-                           AND r.last_seen >= ?6
+                         SELECT 1 FROM relays r WHERE r.last_seen >= ?6
                            AND instr(',' || r.runners || ',', ',codex,') > 0))))
                      OR (j.status = 'taken' AND j.taken_at < ?5)))
          ORDER BY j.created_at, j.message_id LIMIT ?7`,
@@ -2673,32 +2523,29 @@ export class Store {
    * The day's messages still queued for a session that turned out gone: they
    * fail too, and the session started in its place reads them along.
    */
-  async foldDayJobs(userId: number, session: string): Promise<RelayJob[]> {
+  async foldDayJobs(session: string): Promise<RelayJob[]> {
     const { results } = await this.db
       .prepare(
         `UPDATE relay_jobs SET status = 'failed', error = 'its session was gone; the new one reads it'
-         WHERE user_id = ? AND target_session = ? AND kind = 'day' AND status = 'queued' RETURNING *`,
+         WHERE target_session = ? AND kind = 'day' AND status = 'queued' RETURNING *`,
       )
-      .bind(userId, session)
+      .bind(session)
       .all<RelayJob>();
     return results;
   }
 
-  async getJob(userId: number, id: string): Promise<RelayJob | null> {
-    return this.db
-      .prepare("SELECT * FROM relay_jobs WHERE id = ? AND user_id = ?")
-      .bind(id, userId)
-      .first<RelayJob>();
+  async getJob(id: string): Promise<RelayJob | null> {
+    return this.db.prepare("SELECT * FROM relay_jobs WHERE id = ?").bind(id).first<RelayJob>();
   }
 
   /** The first answer stands. False when there is no such question, it wants none, or it was answered. */
-  async answerJob(userId: number, id: string, answer: string): Promise<boolean> {
+  async answerJob(id: string, answer: string): Promise<boolean> {
     const result = await this.db
       .prepare(
         `UPDATE relay_jobs SET answer = ?, answered_at = ?
-         WHERE id = ? AND user_id = ? AND answer IS NULL AND wants_answer = 1`,
+         WHERE id = ? AND answer IS NULL AND wants_answer = 1`,
       )
-      .bind(redactSecrets(answer), nowSeconds(), id, userId)
+      .bind(redactSecrets(answer), nowSeconds(), id)
       .run();
     return (result.meta.changes ?? 0) > 0;
   }
@@ -2717,45 +2564,39 @@ export class Store {
    * Whether a message came to the session as its input, or with one: an input
    * replies to it or shares its album, or it came within `burst` seconds after
    * the start in the start's chat (a comment, then the forwards it is about).
-   * The user's own answer to a message of the session counts too: one that
+   * The owner's own answer to a message of the session counts too: one that
    * replies to it, or one sent in the private chat while it waited (ask_user).
    */
-  async reachedSession(
-    userId: number,
-    sessionId: string,
-    message: StoredMessage,
-    burst: number,
-  ): Promise<boolean> {
+  async reachedSession(sessionId: string, message: StoredMessage, burst: number): Promise<boolean> {
     const row = await this.db
       .prepare(
         // From the message itself: the few that carry it (itself, a reply to it, its album),
         // each looked up where it would have reached the session, never the chat as a whole.
         `SELECT 1 FROM messages m
-         WHERE m.account_id = ?3 AND m.chat_id = ?4
-           AND (m.message_id = ?5 OR m.reply_to_id = ?5 OR (m.album IS NOT NULL AND m.album = ?6))
+         WHERE m.account_id = ?2 AND m.chat_id = ?3
+           AND (m.message_id = ?4 OR m.reply_to_id = ?4 OR (m.album IS NOT NULL AND m.album = ?5))
            AND (
              EXISTS (SELECT 1 FROM fires f WHERE f.chat_id = m.chat_id AND f.message_id = m.message_id
-               AND f.user_id = ?1 AND f.session_id = ?2)
+               AND f.session_id = ?1)
              OR EXISTS (SELECT 1 FROM fires joined JOIN fires start ON start.chat_id = joined.chat_id
-                 AND start.message_id < joined.message_id AND joined.at <= start.at + ?7
-                 AND start.user_id = ?1 AND start.session_id = ?2
+                 AND start.message_id < joined.message_id AND joined.at <= start.at + ?6
+                 AND start.session_id = ?1
                  AND start.status IN ('pending', 'started', 'relayed')
                WHERE joined.chat_id = m.chat_id AND joined.message_id = m.message_id
                  AND joined.status = 'joined')
              -- A scene's wake files its scene and event there, not a chat and message.
-             OR EXISTS (SELECT 1 FROM relay_jobs r WHERE r.user_id = ?1 AND r.target_session = ?2
+             OR EXISTS (SELECT 1 FROM relay_jobs r WHERE r.target_session = ?1
                AND r.chat_id = m.chat_id AND r.message_id = m.message_id AND r.kind != 'scene')
-             OR (m.outgoing = 0 AND m.from_id = ?1 AND m.sent_by IS NULL AND m.as_chat = 0
+             OR (m.outgoing = 0 AND m.from_id = ${OWNER_ID} AND m.sent_by IS NULL AND m.as_chat = 0
                AND m.forwarded_from IS NULL AND m.via_bot IS NULL
                AND EXISTS (SELECT 1 FROM messages asked WHERE asked.account_id = m.account_id
-                 AND asked.chat_id = m.chat_id AND asked.outgoing = 1 AND asked.session_id = ?2
+                 AND asked.chat_id = m.chat_id AND asked.outgoing = 1 AND asked.session_id = ?1
                  AND (asked.message_id = m.reply_to_id
-                   OR (m.chat_id = ?1 AND m.date BETWEEN asked.date AND asked.awaited_until))))
+                   OR (m.chat_id = ${OWNER_ID} AND m.date BETWEEN asked.date AND asked.awaited_until))))
            )
          LIMIT 1`,
       )
       .bind(
-        userId,
         sessionId,
         message.account_id,
         message.chat_id,
@@ -2767,56 +2608,50 @@ export class Store {
     return row !== null;
   }
 
-  /** Whether the user's routine started this session, and for whom. Null: not by a tag. */
-  async sessionStart(userId: number, sessionId: string): Promise<{ by_other: boolean } | null> {
+  /** Whether a tag started this session, and for whom. Null: not by a tag. */
+  async sessionStart(sessionId: string): Promise<{ by_other: boolean } | null> {
     const row = await this.db
-      .prepare(
-        "SELECT by_other FROM fires WHERE user_id = ? AND session_id = ? AND status = 'started' LIMIT 1",
-      )
-      .bind(userId, sessionId)
+      .prepare("SELECT by_other FROM fires WHERE session_id = ? AND status = 'started' LIMIT 1")
+      .bind(sessionId)
       .first<{ by_other: number }>();
     return row ? { by_other: row.by_other === 1 } : null;
   }
 
   /**
-   * Whether anyone but the user has had messages relayed into this session —
+   * Whether anyone but the owner has had messages relayed into this session —
    * scene wakes that others caused among them.
    */
-  async sessionHeardOthers(userId: number, sessionId: string): Promise<boolean> {
+  async sessionHeardOthers(sessionId: string): Promise<boolean> {
     const row = await this.db
       .prepare(
         // A scene's wake from the session's own act is no third party's word.
-        `SELECT 1 FROM relay_jobs WHERE user_id = ?1 AND target_session = ?2 AND origin != 'user'
-           AND (kind != 'scene' OR from_session IS NULL OR from_session != ?2) LIMIT 1`,
+        `SELECT 1 FROM relay_jobs WHERE target_session = ?1 AND origin != 'user'
+           AND (kind != 'scene' OR from_session IS NULL OR from_session != ?1) LIMIT 1`,
       )
-      .bind(userId, sessionId)
+      .bind(sessionId)
       .first();
     return row !== null;
   }
 
-  /** Sessions the bot knows of for this user, most recently heard of first. */
-  async knownSessions(userId: number, limit: number): Promise<KnownSession[]> {
+  /** Sessions the bot knows of, most recently heard of first. */
+  async knownSessions(limit: number): Promise<KnownSession[]> {
     const [started, wrote, asked] = await this.db.batch([
-      this.db
-        .prepare(
-          `SELECT session_id, chat_id, at, from_name, excerpt, by_other FROM fires
-           WHERE user_id = ? AND status = 'started' AND session_id IS NOT NULL
-           ORDER BY at DESC LIMIT 200`,
-        )
-        .bind(userId),
+      this.db.prepare(
+        `SELECT session_id, chat_id, at, from_name, excerpt, by_other FROM fires
+         WHERE status = 'started' AND session_id IS NOT NULL
+         ORDER BY at DESC LIMIT 200`,
+      ),
       this.db
         .prepare(
           `SELECT session_id, chat_id, MAX(date) AS at, text FROM messages
-           WHERE account_id = ? AND sent_by = ? AND session_id IS NOT NULL
+           WHERE account_id = ? AND sent_by = ${OWNER_ID} AND session_id IS NOT NULL
            GROUP BY session_id ORDER BY at DESC LIMIT 200`,
         )
-        .bind(BOT_ACCOUNT, userId),
-      this.db
-        .prepare(
-          `SELECT target_session AS session_id, MAX(created_at) AS at FROM relay_jobs
-           WHERE user_id = ? GROUP BY target_session ORDER BY at DESC LIMIT 200`,
-        )
-        .bind(userId),
+        .bind(BOT_ACCOUNT),
+      this.db.prepare(
+        `SELECT target_session AS session_id, MAX(created_at) AS at FROM relay_jobs
+         GROUP BY target_session ORDER BY at DESC LIMIT 200`,
+      ),
     ]);
     const known = new Map<string, KnownSession>();
     const entry = (id: string) => known.get(id) ?? known.set(id, { session_id: id }).get(id)!;
@@ -2876,14 +2711,14 @@ export class Store {
     return row!;
   }
 
-  /** The guest chats this user holds, latest first, with whether others may call there. */
-  async guestChatsOf(userId: number): Promise<(GuestChat & { others: number })[]> {
+  /** The guest chats where Claude answers, latest first, with whether others may call there. */
+  async guestChatsOf(): Promise<(GuestChat & { others: number })[]> {
     const { results } = await this.db
       .prepare(
-        `SELECT g.*, c.others FROM claude_chats c JOIN guest_chats g ON g.id = c.chat_id - ?
-         WHERE c.user_id = ? AND c.chat_id >= ? ORDER BY c.since DESC LIMIT 30`,
+        `SELECT g.*, c.others FROM claude_chats c JOIN guest_chats g ON g.id = c.chat_id - ?1
+         WHERE c.chat_id >= ?1 ORDER BY c.since DESC LIMIT 30`,
       )
-      .bind(GUEST_BASE, userId, GUEST_BASE)
+      .bind(GUEST_BASE)
       .all<GuestChat & { others: number }>();
     return results;
   }
@@ -2898,11 +2733,10 @@ export class Store {
     const row = await this.db
       .prepare(
         `INSERT INTO guest_calls
-           (user_id, chat_key, query_id, from_id, from_name, from_username, by_other, text, file, reply, at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (query_id) DO NOTHING RETURNING id`,
+           (chat_key, query_id, from_id, from_name, from_username, by_other, text, file, reply, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (query_id) DO NOTHING RETURNING id`,
       )
       .bind(
-        call.user_id,
         call.chat_key,
         call.query_id,
         call.from_id,
@@ -2926,11 +2760,8 @@ export class Store {
       .run();
   }
 
-  getGuestCall(userId: number, id: number): Promise<GuestCall | null> {
-    return this.db
-      .prepare("SELECT * FROM guest_calls WHERE id = ? AND user_id = ?")
-      .bind(id, userId)
-      .first<GuestCall>();
+  getGuestCall(id: number): Promise<GuestCall | null> {
+    return this.db.prepare("SELECT * FROM guest_calls WHERE id = ?").bind(id).first<GuestCall>();
   }
 
   /**
@@ -3001,108 +2832,86 @@ export class Store {
    * and it is not revoked. A session with no row yet is at generation 0.
    * False when another refresh got there first, or the token is stale.
    */
-  async advanceRefresh(
-    id: string,
-    userId: number,
-    generation: number,
-    expiresAt: number,
-  ): Promise<boolean> {
+  async advanceRefresh(id: string, generation: number, expiresAt: number): Promise<boolean> {
     const row = await this.db
       .prepare(
-        `INSERT INTO refresh_sessions (id, user_id, generation, rotated_at, expires_at)
-         VALUES (?1, ?2, ?3 + 1, ?4, ?5)
+        `INSERT INTO refresh_sessions (id, generation, rotated_at, expires_at)
+         VALUES (?1, ?2 + 1, ?3, ?4)
          ON CONFLICT (id) DO UPDATE SET
            generation = excluded.generation,
            rotated_at = excluded.rotated_at,
            expires_at = excluded.expires_at
-         WHERE refresh_sessions.generation = ?3
-           AND refresh_sessions.user_id = ?2
+         WHERE refresh_sessions.generation = ?2
            AND refresh_sessions.revoked = 0
          RETURNING generation`,
       )
-      .bind(id, userId, generation, nowSeconds(), expiresAt)
+      .bind(id, generation, nowSeconds(), expiresAt)
       .first<{ generation: number }>();
     return row !== null;
   }
 
   /** A new sign-in, at generation 0: what the code exchange hands out. */
-  async createSignIn(
-    id: string,
-    userId: number,
-    clientName: string | null,
-    expiresAt: number,
-  ): Promise<void> {
-    const now = nowSeconds();
+  async createSignIn(id: string, clientName: string | null, expiresAt: number): Promise<void> {
     await this.db
       .prepare(
-        `INSERT INTO refresh_sessions (id, user_id, generation, rotated_at, expires_at, client_name, created_at)
-         VALUES (?1, ?2, 0, ?3, ?4, ?5, ?3)`,
+        `INSERT INTO refresh_sessions (id, generation, rotated_at, expires_at, client_name, created_at)
+         VALUES (?1, 0, ?2, ?3, ?4, ?2)`,
       )
-      .bind(id, userId, now, expiresAt, clientName)
+      .bind(id, nowSeconds(), expiresAt, clientName)
       .run();
   }
 
   /**
-   * The user's standing sign-in named `clientName`, kept until at least
+   * The owner's standing sign-in named `clientName`, kept until at least
    * `expiresAt`; a new one when there is none. For sign-ins the Worker holds
    * itself (src/oauth.ts `mintSessionToken`): no refresh token, one row.
    */
-  async workerSignIn(
-    userId: number,
-    clientName: string,
-    expiresAt: number,
-    newId: string,
-  ): Promise<string> {
+  async workerSignIn(clientName: string, expiresAt: number, newId: string): Promise<string> {
     const now = nowSeconds();
     const found = await this.db
       .prepare(
         `UPDATE refresh_sessions SET rotated_at = ?1, expires_at = MAX(expires_at, ?2)
          WHERE id = (SELECT id FROM refresh_sessions
-                     WHERE user_id = ?3 AND client_name = ?4 AND revoked = 0 AND expires_at > ?1
+                     WHERE client_name = ?3 AND revoked = 0 AND expires_at > ?1
                      ORDER BY created_at DESC LIMIT 1)
          RETURNING id`,
       )
-      .bind(now, expiresAt, userId, clientName)
+      .bind(now, expiresAt, clientName)
       .first<{ id: string }>();
     if (found) return found.id;
-    await this.createSignIn(newId, userId, clientName, expiresAt);
+    await this.createSignIn(newId, clientName, expiresAt);
     return newId;
   }
 
-  /** The user's row and, when `sessionId` is given, whether that sign-in is revoked. */
-  tokenState(userId: number, sessionId: string | null): Promise<TokenState | null> {
+  /** The owner's row and, when `sessionId` is given, whether that sign-in is revoked. */
+  tokenState(sessionId: string | null): Promise<TokenState | null> {
     return this.db
       .prepare(
         `SELECT u.token_version, u.connected_at, u.username, u.first_name,
                 s.revoked AS session_revoked, s.client_name
-         FROM owner u
-         LEFT JOIN refresh_sessions s ON s.id = ?2 AND s.user_id = u.user_id
-         WHERE u.user_id = ?1`,
+         FROM owner u LEFT JOIN refresh_sessions s ON s.id = ?`,
       )
-      .bind(userId, sessionId)
+      .bind(sessionId)
       .first<TokenState>();
   }
 
   /** Sign-ins still standing, the most recently used first. */
-  async listSignIns(userId: number): Promise<RefreshSessionRow[]> {
+  async listSignIns(): Promise<RefreshSessionRow[]> {
     const { results } = await this.db
       .prepare(
-        `SELECT * FROM refresh_sessions
-         WHERE user_id = ? AND revoked = 0 AND expires_at > ?
+        `SELECT * FROM refresh_sessions WHERE revoked = 0 AND expires_at > ?
          ORDER BY rotated_at DESC`,
       )
-      .bind(userId, nowSeconds())
+      .bind(nowSeconds())
       .all<RefreshSessionRow>();
     return results;
   }
 
-  /** Ends one of the user's own sign-ins. False when it is not theirs or already ended. */
-  async revokeSignIn(userId: number, id: string): Promise<boolean> {
+  /** Ends one sign-in. False when there is no such one standing. */
+  async revokeSignIn(id: string): Promise<boolean> {
     const result = await this.db
-      .prepare(
-        "UPDATE refresh_sessions SET revoked = 1 WHERE id = ? AND user_id = ? AND revoked = 0",
-      )
-      .bind(id, userId)
+      .prepare("UPDATE refresh_sessions SET revoked = 1 WHERE id = ? AND revoked = 0")
+      .bind(id)
       .run();
     return (result.meta.changes ?? 0) > 0;
   }
@@ -3115,14 +2924,14 @@ export class Store {
   }
 
   /** Every refresh token of the session stops working. */
-  async revokeRefreshSession(id: string, userId: number, expiresAt: number): Promise<void> {
+  async revokeRefreshSession(id: string, expiresAt: number): Promise<void> {
     await this.db
       .prepare(
-        `INSERT INTO refresh_sessions (id, user_id, generation, rotated_at, expires_at, revoked)
-         VALUES (?1, ?2, 0, ?3, ?4, 1)
+        `INSERT INTO refresh_sessions (id, generation, rotated_at, expires_at, revoked)
+         VALUES (?1, 0, ?2, ?3, 1)
          ON CONFLICT (id) DO UPDATE SET revoked = 1`,
       )
-      .bind(id, userId, nowSeconds(), expiresAt)
+      .bind(id, nowSeconds(), expiresAt)
       .run();
   }
 
@@ -3149,7 +2958,7 @@ export class Store {
       this.db.prepare("DELETE FROM relay_jobs WHERE created_at < ?").bind(cutoff),
       this.db.prepare("DELETE FROM agent_sessions WHERE created_at < ?").bind(cutoff),
       this.db.prepare("DELETE FROM guest_calls WHERE at < ?").bind(cutoff),
-      // Guest chats nobody holds any more: disconnected in the menu, or their holder is gone.
+      // Guest chats Claude no longer answers in: turned off in the menu.
       this.db
         .prepare(
           `DELETE FROM guest_chats WHERE NOT EXISTS (
@@ -3161,11 +2970,38 @@ export class Store {
       this.db.prepare(
         `DELETE FROM personal_chats WHERE NOT EXISTS (
            SELECT 1 FROM messages m
-           WHERE m.account_id = personal_chats.account_id AND m.chat_id = personal_chats.chat_id
+           WHERE m.account_id = ${OWNER_ID} AND m.chat_id = personal_chats.chat_id
          )`,
       ),
     ]);
     return results[0].meta.changes ?? 0;
+  }
+
+  /**
+   * Delete up to `limit` messages and day marks no longer anyone's: those of
+   * accounts other than the bot's and the owner's, and the bot's in chats that
+   * are neither the owner's private chat nor a group with a grant. Left from
+   * the days the deployment had several users; a few batches a night clear
+   * them. Returns how many messages went: below `limit`, nothing is left.
+   */
+  async sweepForeignAccounts(ownerId: number, limit: number): Promise<number> {
+    const foreign = `(account_id NOT IN (?1, ?2) OR (account_id = ?1 AND chat_id <> ?2
+      AND NOT EXISTS (SELECT 1 FROM grants g WHERE g.chat_id = t.chat_id)))`;
+    const [messages] = await this.db.batch([
+      this.db
+        .prepare(
+          `DELETE FROM messages WHERE (account_id, chat_id, message_id) IN (
+             SELECT account_id, chat_id, message_id FROM messages t WHERE ${foreign} LIMIT ?3)`,
+        )
+        .bind(BOT_ACCOUNT, ownerId, limit),
+      this.db
+        .prepare(
+          `DELETE FROM day_marks WHERE (account_id, chat_id, day) IN (
+             SELECT account_id, chat_id, day FROM day_marks t WHERE ${foreign} LIMIT ?3)`,
+        )
+        .bind(BOT_ACCOUNT, ownerId, limit),
+    ]);
+    return messages.meta.changes ?? 0;
   }
 
   // --- scenes --------------------------------------------------------------
@@ -3175,9 +3011,9 @@ export class Store {
   }
 
   /**
-   * Insert a scene only if the owner's newest scene is still `newest` (0 for
-   * none) and they run fewer than `limit` in its chat: one statement, so of
-   * two starts keyed on the same `newest` one passes. Null when it did not.
+   * Insert a scene only if the newest scene is still `newest` (0 for none)
+   * and fewer than `limit` run in its chat: one statement, so of two starts
+   * keyed on the same `newest` one passes. Null when it did not.
    */
   createSceneIf(row: NewScene, claim: { newest: number; limit: number }): Promise<number | null> {
     return this.insertScene(row, claim);
@@ -3190,15 +3026,14 @@ export class Store {
     const now = nowSeconds();
     const created = await this.db
       .prepare(
-        `INSERT INTO scenes (chat_id, thread_id, owner, owner_name, session_id, agent, title, brief,
+        `INSERT INTO scenes (chat_id, thread_id, owner_name, session_id, agent, title, brief,
            def, state, template_id, template_version, inline_id, messages, created, updated)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          ${claim ? GUARD : ""} RETURNING id`,
       )
       .bind(
         row.chat_id,
         row.thread_id,
-        row.owner,
         row.owner_name,
         row.session_id,
         row.agent,
@@ -3212,7 +3047,7 @@ export class Store {
         row.messages ?? "[]",
         now,
         now,
-        ...(claim ? [row.owner, claim.newest, row.chat_id, row.owner, claim.limit] : []),
+        ...(claim ? [claim.newest, row.chat_id, claim.limit] : []),
       )
       .first<{ id: number }>();
     return created?.id ?? null;
@@ -3411,14 +3246,14 @@ export class Store {
     return results.map((row) => row.id);
   }
 
-  /** The owner's finished scenes whose last drawing is owed, in one chat or everywhere. */
-  async undrawnScenesOf(owner: number, limit: number, chatId?: number): Promise<number[]> {
+  /** Finished scenes whose last drawing is owed, in one chat or everywhere. */
+  async undrawnScenesOf(limit: number, chatId?: number): Promise<number[]> {
     const { results } = await this.db
       .prepare(
-        `SELECT id FROM scenes WHERE status = 'finished' AND dirty = 1 AND owner = ?1
-         AND (?2 IS NULL OR chat_id = ?2) LIMIT ?3`,
+        `SELECT id FROM scenes WHERE status = 'finished' AND dirty = 1
+         AND (?1 IS NULL OR chat_id = ?1) LIMIT ?2`,
       )
-      .bind(owner, chatId ?? null, limit)
+      .bind(chatId ?? null, limit)
       .all<{ id: number }>();
     return results.map((row) => row.id);
   }
@@ -3446,25 +3281,23 @@ export class Store {
       .run();
   }
 
-  /** How many scenes the user has running in a chat. */
-  async countScenesOf(owner: number, chatId: number): Promise<number> {
+  /** How many scenes run in a chat. */
+  async countScenesOf(chatId: number): Promise<number> {
     const row = await this.db
-      .prepare(
-        "SELECT COUNT(*) AS n FROM scenes WHERE chat_id = ? AND status = 'active' AND owner = ?",
-      )
-      .bind(chatId, owner)
+      .prepare("SELECT COUNT(*) AS n FROM scenes WHERE chat_id = ? AND status = 'active'")
+      .bind(chatId)
       .first<{ n: number }>();
     return row?.n ?? 0;
   }
 
   /** The oldest start that counts against the others' limit in a chat. */
-  async oldestOthersStart(userId: number, chatId: number, since: number): Promise<number | null> {
+  async oldestOthersStart(chatId: number, since: number): Promise<number | null> {
     const row = await this.db
       .prepare(
-        `SELECT MIN(at) AS at FROM fires WHERE user_id = ? AND chat_id = ? AND charged = 1
+        `SELECT MIN(at) AS at FROM fires WHERE chat_id = ? AND charged = 1
          AND at >= ? AND status IN ('pending', 'started', 'relayed')`,
       )
-      .bind(userId, chatId, since)
+      .bind(chatId, since)
       .first<{ at: number | null }>();
     return row?.at ?? null;
   }
@@ -3488,52 +3321,47 @@ export class Store {
       .run();
   }
 
-  /** The user's active scenes everywhere, the newest first, a page at a time, for the menu. */
+  /** The active scenes everywhere, the newest first, a page at a time, for the menu. */
   async activeScenesOf(
-    owner: number,
     limit: number,
     offset = 0,
   ): Promise<{ id: number; title: string; chat_id: number }[]> {
     const { results } = await this.db
       .prepare(
-        "SELECT id, title, chat_id FROM scenes WHERE owner = ? AND status = 'active' ORDER BY id DESC LIMIT ? OFFSET ?",
+        "SELECT id, title, chat_id FROM scenes WHERE status = 'active' ORDER BY id DESC LIMIT ? OFFSET ?",
       )
-      .bind(owner, limit, offset)
+      .bind(limit, offset)
       .all<{ id: number; title: string; chat_id: number }>();
     return results;
   }
 
-  /** The newest scene the user owns, running or not (0 for none): a ready-made game's ▶ names it. */
-  async lastSceneOf(owner: number): Promise<number> {
+  /** The newest scene, running or not (0 for none): a ready-made game's ▶ names it. */
+  async lastSceneOf(): Promise<number> {
     const row = await this.db
-      .prepare("SELECT MAX(id) AS id FROM scenes WHERE owner = ?")
-      .bind(owner)
+      .prepare("SELECT MAX(id) AS id FROM scenes")
       .first<{ id: number | null }>();
     return row?.id ?? 0;
   }
 
-  /** How many scenes the user has running anywhere. */
-  async countActiveScenesOf(owner: number): Promise<number> {
+  /** How many scenes run anywhere. */
+  async countActiveScenesOf(): Promise<number> {
     const row = await this.db
-      .prepare("SELECT COUNT(*) AS n FROM scenes WHERE owner = ? AND status = 'active'")
-      .bind(owner)
+      .prepare("SELECT COUNT(*) AS n FROM scenes WHERE status = 'active'")
       .first<{ n: number }>();
     return row?.n ?? 0;
   }
 
-  /** End every running scene of the user's, everywhere; how many ended. Their drawing is owed. */
-  async finishScenesOf(owner: number): Promise<number> {
-    const result = await this.finishScenesStatement("owner = ?", [owner]).run();
+  /** End every running scene, everywhere; how many ended. Their drawing is owed. */
+  async finishScenesOf(): Promise<number> {
+    const result = await this.finishScenesStatement("1", []).run();
     return result.meta.changes ?? 0;
   }
 
-  /** The user's active scenes in a chat, for the menu. */
-  async scenesOf(owner: number, chatId: number): Promise<{ id: number; title: string }[]> {
+  /** The active scenes in a chat, for the menu. */
+  async scenesOf(chatId: number): Promise<{ id: number; title: string }[]> {
     const { results } = await this.db
-      .prepare(
-        "SELECT id, title FROM scenes WHERE chat_id = ? AND status = 'active' AND owner = ? ORDER BY id",
-      )
-      .bind(chatId, owner)
+      .prepare("SELECT id, title FROM scenes WHERE chat_id = ? AND status = 'active' ORDER BY id")
+      .bind(chatId)
       .all<{ id: number; title: string }>();
     return results;
   }
@@ -3620,40 +3448,39 @@ export class Store {
   }
   // --- saved scenes -----------------------------------------------------------
 
-  /** The user's saved scenes, the most recently used first; definitions left out. */
-  async listTemplates(owner: number): Promise<SceneTemplateEntry[]> {
+  /** The saved scenes, the most recently used first; definitions left out. */
+  async listTemplates(): Promise<SceneTemplateEntry[]> {
     const { results } = await this.db
       .prepare(
-        `SELECT id, owner, name, title, brief, version, uses, kept, created, updated, used
-         FROM scene_templates WHERE owner = ? ORDER BY used DESC, id DESC`,
+        `SELECT id, name, title, brief, version, uses, kept, created, updated, used
+         FROM scene_templates ORDER BY used DESC, id DESC`,
       )
-      .bind(owner)
       .all<SceneTemplateEntry>();
     return results;
   }
 
-  getTemplate(owner: number, name: string): Promise<SceneTemplateRow | null> {
+  getTemplate(name: string): Promise<SceneTemplateRow | null> {
     return this.db
-      .prepare("SELECT * FROM scene_templates WHERE owner = ? AND name = ?")
-      .bind(owner, name)
+      .prepare("SELECT * FROM scene_templates WHERE name = ?")
+      .bind(name)
       .first<SceneTemplateRow>();
   }
 
-  getTemplateById(owner: number, id: number): Promise<SceneTemplateRow | null> {
+  getTemplateById(id: number): Promise<SceneTemplateRow | null> {
     return this.db
-      .prepare("SELECT * FROM scene_templates WHERE owner = ? AND id = ?")
-      .bind(owner, id)
+      .prepare("SELECT * FROM scene_templates WHERE id = ?")
+      .bind(id)
       .first<SceneTemplateRow>();
   }
 
   /** A saved scene of this shape, the one with exactly this definition first. */
-  templateLike(owner: number, shape: string, definition: string): Promise<SceneTemplateRow | null> {
+  templateLike(shape: string, definition: string): Promise<SceneTemplateRow | null> {
     return this.db
       .prepare(
-        `SELECT * FROM scene_templates WHERE owner = ? AND shape = ?
+        `SELECT * FROM scene_templates WHERE shape = ?
          ORDER BY definition = ? DESC, used DESC LIMIT 1`,
       )
-      .bind(owner, shape, definition)
+      .bind(shape, definition)
       .first<SceneTemplateRow>();
   }
 
@@ -3668,35 +3495,31 @@ export class Store {
     return row?.definition ?? null;
   }
 
-  async countTemplates(owner: number): Promise<number> {
+  async countTemplates(): Promise<number> {
     const row = await this.db
-      .prepare("SELECT COUNT(*) AS n FROM scene_templates WHERE owner = ?")
-      .bind(owner)
+      .prepare("SELECT COUNT(*) AS n FROM scene_templates")
       .first<{ n: number }>();
     return row?.n ?? 0;
   }
 
   /** Save a new one; null when the name is taken. */
-  async insertTemplate(
-    owner: number,
-    t: {
-      name: string;
-      title: string;
-      brief: string | null;
-      definition: string;
-      shape: string;
-      kept: boolean;
-    },
-  ): Promise<number | null> {
+  async insertTemplate(t: {
+    name: string;
+    title: string;
+    brief: string | null;
+    definition: string;
+    shape: string;
+    kept: boolean;
+  }): Promise<number | null> {
     const now = nowSeconds();
     const row = await this.db
       .prepare(
-        `INSERT INTO scene_templates (owner, name, title, brief, definition, shape, kept, created,
+        `INSERT INTO scene_templates (name, title, brief, definition, shape, kept, created,
            updated, used)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (owner, name) DO NOTHING RETURNING id`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (name) DO NOTHING RETURNING id`,
       )
-      .bind(owner, t.name, t.title, t.brief, t.definition, t.shape, t.kept ? 1 : 0, now, now, now)
+      .bind(t.name, t.title, t.brief, t.definition, t.shape, t.kept ? 1 : 0, now, now, now)
       .first<{ id: number }>();
     return row?.id ?? null;
   }
@@ -3707,29 +3530,29 @@ export class Store {
    * were saved on purpose. One transaction, so scenes saved at once never
    * leave more than `limit`. Returns the names dropped.
    */
-  async trimTemplates(owner: number, limit: number): Promise<string[]> {
-    const victims = `SELECT id FROM scene_templates WHERE owner = ?1 AND kept = 0
+  async trimTemplates(limit: number): Promise<string[]> {
+    const victims = `SELECT id FROM scene_templates WHERE kept = 0
       ORDER BY used, id
-      LIMIT MAX(0, (SELECT COUNT(*) FROM scene_templates WHERE owner = ?1) - ?2)`;
+      LIMIT MAX(0, (SELECT COUNT(*) FROM scene_templates) - ?1)`;
     const results = await this.db.batch<{ name: string }>([
       this.db
         .prepare(`UPDATE scenes SET template_id = NULL WHERE template_id IN (${victims})`)
-        .bind(owner, limit),
+        .bind(limit),
       this.db
         .prepare(`DELETE FROM scene_template_history WHERE template_id IN (${victims})`)
-        .bind(owner, limit),
+        .bind(limit),
       this.db
         .prepare(`DELETE FROM scene_templates WHERE id IN (${victims}) RETURNING name`)
-        .bind(owner, limit),
+        .bind(limit),
     ]);
     return results[2].results.map((row) => row.name);
   }
 
   /** Saved on purpose: a full library never drops it. */
-  async keepTemplate(owner: number, name: string): Promise<void> {
+  async keepTemplate(name: string): Promise<void> {
     await this.db
-      .prepare("UPDATE scene_templates SET kept = 1 WHERE owner = ? AND name = ? AND kept = 0")
-      .bind(owner, name)
+      .prepare("UPDATE scene_templates SET kept = 1 WHERE name = ? AND kept = 0")
+      .bind(name)
       .run();
   }
 
@@ -3738,7 +3561,6 @@ export class Store {
    * the one it replaces. False when it moved on (or is gone).
    */
   async updateTemplate(
-    owner: number,
     name: string,
     version: number,
     t: { title: string; brief: string | null; definition: string; shape: string },
@@ -3748,36 +3570,34 @@ export class Store {
       this.db
         .prepare(
           `INSERT OR REPLACE INTO scene_template_history (template_id, version, definition, changed_at)
-           SELECT id, version, definition, ?4 FROM scene_templates
-           WHERE owner = ?1 AND name = ?2 AND version = ?3`,
+           SELECT id, version, definition, ?3 FROM scene_templates WHERE name = ?1 AND version = ?2`,
         )
-        .bind(owner, name, version, now),
+        .bind(name, version, now),
       this.db
         .prepare(
-          `UPDATE scene_templates SET title = ?4, brief = ?5, definition = ?6, shape = ?8,
-             version = version + 1, updated = ?7, kept = 1
-           WHERE owner = ?1 AND name = ?2 AND version = ?3`,
+          `UPDATE scene_templates SET title = ?3, brief = ?4, definition = ?5, shape = ?7,
+             version = version + 1, updated = ?6, kept = 1
+           WHERE name = ?1 AND version = ?2`,
         )
-        .bind(owner, name, version, t.title, t.brief, t.definition, now, t.shape),
+        .bind(name, version, t.title, t.brief, t.definition, now, t.shape),
       this.db
         .prepare(
           `DELETE FROM scene_template_history WHERE template_id =
-             (SELECT id FROM scene_templates WHERE owner = ?1 AND name = ?2)
-           AND version <= (SELECT version FROM scene_templates WHERE owner = ?1 AND name = ?2) - 1 - ?3`,
+             (SELECT id FROM scene_templates WHERE name = ?1)
+           AND version <= (SELECT version FROM scene_templates WHERE name = ?1) - 1 - ?2`,
         )
-        .bind(owner, name, TEMPLATE_VERSIONS),
+        .bind(name, TEMPLATE_VERSIONS),
     ]);
     return (results[1].meta.changes ?? 0) > 0;
   }
 
   /** False when there is no such saved scene or the new name is taken. */
-  async renameTemplate(owner: number, name: string, newName: string): Promise<boolean> {
+  async renameTemplate(name: string, newName: string): Promise<boolean> {
     const result = await this.db
       .prepare(
-        `UPDATE OR IGNORE scene_templates SET name = ?3, updated = ?4, kept = 1
-         WHERE owner = ?1 AND name = ?2`,
+        "UPDATE OR IGNORE scene_templates SET name = ?2, updated = ?3, kept = 1 WHERE name = ?1",
       )
-      .bind(owner, name, newName, nowSeconds())
+      .bind(name, newName, nowSeconds())
       .run();
     return (result.meta.changes ?? 0) > 0;
   }
@@ -3788,18 +3608,13 @@ export class Store {
    * and started `uses` times: what the card showed. Two presses on one card
    * cannot both pass; a changed scene passes neither.
    */
-  async claimTemplateStart(
-    owner: number,
-    id: number,
-    version: number,
-    uses: number,
-  ): Promise<boolean> {
+  async claimTemplateStart(id: number, version: number, uses: number): Promise<boolean> {
     const result = await this.db
       .prepare(
         `UPDATE scene_templates SET uses = uses + 1, used = ?
-         WHERE id = ? AND owner = ? AND version = ? AND uses = ?`,
+         WHERE id = ? AND version = ? AND uses = ?`,
       )
-      .bind(nowSeconds(), id, owner, version, uses)
+      .bind(nowSeconds(), id, version, uses)
       .run();
     return (result.meta.changes ?? 0) > 0;
   }
@@ -3833,10 +3648,8 @@ export class Store {
   }
 
   /** A saved scene and its versions; scenes started from it go on. */
-  async deleteTemplate(owner: number, name: string): Promise<boolean> {
-    const results = await this.db.batch(
-      this.dropTemplatesStatements("owner = ? AND name = ?", [owner, name]),
-    );
+  async deleteTemplate(name: string): Promise<boolean> {
+    const results = await this.db.batch(this.dropTemplatesStatements("name = ?", [name]));
     return (results[2].meta.changes ?? 0) > 0;
   }
 }

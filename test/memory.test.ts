@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { Harness } from "./harness";
 
 const ALICE = { id: 111, first_name: "Alice", username: "alice", language_code: "en" };
-const BOB = { id: 222, first_name: "Bob", username: "bob" };
 const dm = (user: { id: number }) => ({ id: user.id, type: "private" });
 const TEAM = { id: -1001234567890, title: "Team chat", type: "supergroup" };
 
@@ -167,19 +166,6 @@ describe("memory notices", () => {
     await press(undoData(confirm));
     expect((await memory({ command: "view", chat: "me" })).text).toContain("no memory");
   });
-
-  it("refuses an undo of a change that is not the owner's", async () => {
-    // As one left from before the deployment had a single owner.
-    h.db.raw.exec(`INSERT INTO memory_docs (user_id, chat_id, content, updated_at)
-      VALUES (${BOB.id}, ${BOB.id}, 'bob''s', 1);
-      INSERT INTO memory_history (user_id, chat_id, content_before, changed_at)
-      VALUES (${BOB.id}, ${BOB.id}, NULL, 1);`);
-    const id = (h.db.raw.query("SELECT id FROM memory_history").get() as { id: number }).id;
-    const answer = await press(`mu:${id}:${id}`);
-    expect(answer.text).toContain("too old");
-    const doc = h.db.raw.query("SELECT content FROM memory_docs").get();
-    expect(doc).toEqual({ content: "bob's" });
-  });
 });
 
 describe("memory in the menu and lifecycle", () => {
@@ -241,7 +227,7 @@ describe("memory in the menu and lifecycle", () => {
     await h.say({ id: -555, title: "Old", type: "group" }, ALICE, "", {
       migrate_to_chat_id: -1009999,
     });
-    const moved = h.db.raw.query("SELECT chat_id FROM memory_docs WHERE user_id = 111").all() as {
+    const moved = h.db.raw.query("SELECT chat_id FROM memory_docs").all() as {
       chat_id: number;
     }[];
     expect(moved.map((row) => row.chat_id)).toContain(-1009999);

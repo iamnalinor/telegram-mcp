@@ -61,7 +61,7 @@ function clip(value: string | null, length: number): string | null {
  * wrote, which may quote Telegram content.
  */
 async function fencedNames(ctx: ToolContext, head: string): Promise<string | null> {
-  const names = (await ctx.store.listTemplates(ctx.userId)).map((t) => t.name);
+  const names = (await ctx.store.listTemplates()).map((t) => t.name);
   if (!names.length) return null;
   const list = names.join(", ");
   const fence = new Fence(ctx.user, [list]);
@@ -99,7 +99,7 @@ function shapeOf(definition: Record<string, unknown>): Promise<string> {
 
 /** A name not yet in the user's library, from `base`. */
 async function freeName(ctx: ToolContext, base: string): Promise<string> {
-  const taken = new Set((await ctx.store.listTemplates(ctx.userId)).map((t) => t.name));
+  const taken = new Set((await ctx.store.listTemplates()).map((t) => t.name));
   if (!taken.has(base)) return base;
   for (let n = 2; ; n++) {
     if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
@@ -128,7 +128,7 @@ export async function autoSave(
   const source = JSON.stringify(definition);
   const shape = await shapeOf(definition);
   if (saveAs === null) {
-    const like = await ctx.store.templateLike(ctx.userId, shape, source);
+    const like = await ctx.store.templateLike(shape, source);
     if (like) {
       const template = { id: like.id, version: like.version };
       if (like.definition === source) {
@@ -159,13 +159,13 @@ export async function autoSave(
   };
   for (let tries = 0; tries < 5; tries++) {
     const name = saveAs ?? (await freeName(ctx, slug(scene.title)));
-    const id = await ctx.store.insertTemplate(ctx.userId, { ...row, name });
+    const id = await ctx.store.insertTemplate({ ...row, name });
     if (id === null) {
       // Taken meanwhile: a chosen name is refused, a made-up one is made again.
       if (saveAs !== null) break;
       continue;
     }
-    const dropped = await ctx.store.trimTemplates(ctx.userId, TEMPLATES_PER_USER);
+    const dropped = await ctx.store.trimTemplates(TEMPLATES_PER_USER);
     if (dropped.includes(name)) {
       return {
         template: null,
@@ -190,7 +190,7 @@ export async function autoSave(
 /** create_scene's save_as: a valid name, free in the user's library. */
 export async function checkSaveAs(ctx: ToolContext, name: string): Promise<string> {
   const key = savedName(name);
-  if (await ctx.store.getTemplate(ctx.userId, key)) {
+  if (await ctx.store.getTemplate(key)) {
     throw new ToolError(
       `${quoted(key)} is taken: choose another name, or change that saved scene with save_scene.`,
     );
@@ -221,7 +221,7 @@ export function registerSavedSceneTools(
     },
     async () => {
       try {
-        const rows = await ctx.store.listTemplates(ctx.userId);
+        const rows = await ctx.store.listTemplates();
         if (!rows.length) {
           return text(
             "No saved scenes yet. Scenes you create are saved here; scene_guide has presets to start from.",
@@ -265,7 +265,7 @@ export function registerSavedSceneTools(
     async (args) => {
       try {
         const name = savedName(args.name);
-        const row = await ctx.store.getTemplate(ctx.userId, name);
+        const row = await ctx.store.getTemplate(name);
         if (!row) throw await noSuchSaved(ctx, name);
         let head = `Saved scene ${quoted(name)}, version ${row.version}, used ${times(row.uses)}.`;
         let body = definitionOf(row);
@@ -319,20 +319,20 @@ export function registerSavedSceneTools(
     async (args) => {
       try {
         const name = savedName(args.name);
-        const existing = await ctx.store.getTemplate(ctx.userId, name);
+        const existing = await ctx.store.getTemplate(name);
         const newName = args.new_name === undefined ? null : savedName(args.new_name);
         if (!existing) {
           if (!args.definition || args.version !== undefined || newName !== null) {
             throw await noSuchSaved(ctx, name);
           }
-          if ((await ctx.store.countTemplates(ctx.userId)) >= TEMPLATES_PER_USER) {
+          if ((await ctx.store.countTemplates()) >= TEMPLATES_PER_USER) {
             throw new ToolError(
               `You have ${TEMPLATES_PER_USER} saved scenes, the most there can be: delete one ` +
                 "(delete_saved_scene) first, or change one of them in place.",
             );
           }
           const scene = checked(args.definition, describe);
-          const id = await ctx.store.insertTemplate(ctx.userId, {
+          const id = await ctx.store.insertTemplate({
             name,
             title: scene.title,
             brief: clip(scene.brief, BRIEF_KEPT),
@@ -348,12 +348,12 @@ export function registerSavedSceneTools(
         }
         const renaming = newName !== null && newName !== name;
         // Before anything changes: a refused rename leaves the definition as it was too.
-        if (renaming && (await ctx.store.getTemplate(ctx.userId, newName))) {
+        if (renaming && (await ctx.store.getTemplate(newName))) {
           throw new ToolError(`${quoted(newName)} is taken; nothing changed.`);
         }
         const said: string[] = [];
         if (args.definition && JSON.stringify(args.definition) === existing.definition) {
-          await ctx.store.keepTemplate(ctx.userId, name);
+          await ctx.store.keepTemplate(name);
           said.push(
             `Unchanged: ${quoted(name)} is this definition already, at version ${existing.version}.`,
           );
@@ -365,14 +365,14 @@ export function registerSavedSceneTools(
             );
           }
           const scene = checked(args.definition, describe);
-          const changed = await ctx.store.updateTemplate(ctx.userId, name, args.version, {
+          const changed = await ctx.store.updateTemplate(name, args.version, {
             title: scene.title,
             brief: clip(scene.brief, BRIEF_KEPT),
             definition: JSON.stringify(args.definition),
             shape: await shapeOf(args.definition),
           });
           if (!changed) {
-            const now = await ctx.store.getTemplate(ctx.userId, name);
+            const now = await ctx.store.getTemplate(name);
             if (!now) throw await noSuchSaved(ctx, name);
             throw new ToolError(
               `${quoted(name)} is at version ${now.version} now, not ${args.version}: read it again ` +
@@ -385,7 +385,7 @@ export function registerSavedSceneTools(
           );
         }
         if (renaming) {
-          if (!(await ctx.store.renameTemplate(ctx.userId, name, newName))) {
+          if (!(await ctx.store.renameTemplate(name, newName))) {
             throw new ToolError(`${said.join(" ")} ${quoted(newName)} is taken.`.trim());
           }
           said.push(`Renamed ${quoted(name)} to ${quoted(newName)}.`);
@@ -408,7 +408,7 @@ export function registerSavedSceneTools(
     async (args) => {
       try {
         const name = savedName(args.name);
-        if (!(await ctx.store.deleteTemplate(ctx.userId, name))) throw await noSuchSaved(ctx, name);
+        if (!(await ctx.store.deleteTemplate(name))) throw await noSuchSaved(ctx, name);
         return text(`Deleted ${quoted(name)}.`);
       } catch (error) {
         return toolError(error, ctx);

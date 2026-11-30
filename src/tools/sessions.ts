@@ -41,7 +41,7 @@ const askArg = z
   .describe("The ask id from message_session, or from the message you received (ask_…).");
 
 async function stateLine(ctx: ToolContext): Promise<{ online: boolean; line: string }> {
-  const state = relayState(await ctx.store.getRelay(ctx.userId));
+  const state = relayState(await ctx.store.getRelay());
   const problem = relayProblem(state, ctx.user);
   return problem
     ? { online: false, line: `Relay: ${state}. ${problem}` }
@@ -66,7 +66,7 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
     async () => {
       try {
         const { line } = await stateLine(ctx);
-        const sessions = await ctx.store.knownSessions(ctx.userId, SHOWN);
+        const sessions = await ctx.store.knownSessions(SHOWN);
         if (!sessions.length) {
           return text(
             `${line}\nThe bot knows of no sessions yet. Ask the user for a session's link.`,
@@ -162,7 +162,7 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
         const origin = await originOf(ctx, from, args.on_behalf_of, target);
         const expectAnswer = args.expect_answer;
         const routed = await route(ctx, {
-          holder: ctx.userId,
+          holder: ctx.owner.id,
           into: {
             session: target,
             job: {
@@ -267,7 +267,7 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
     },
     async (args) => {
       try {
-        if (!(await ctx.store.answerJob(ctx.userId, args.ask, args.text))) {
+        if (!(await ctx.store.answerJob(args.ask, args.text))) {
           throw new ToolError(
             `There is no open ask "${args.ask}": it was answered already, it was a notice that needs no answer, or it never existed.`,
           );
@@ -325,12 +325,12 @@ export async function originOf(
   const inherited =
     providerOf(from) === "claude"
       ? null
-      : ((await ctx.store.getAgentSession(ctx.userId, from))?.origin ?? null);
-  const start = inherited ? null : await ctx.store.sessionStart(ctx.userId, from);
+      : ((await ctx.store.getAgentSession(from))?.origin ?? null);
+  const start = inherited ? null : await ctx.store.sessionStart(from);
   if (inherited === "other" || start?.by_other) return "other";
   if (inherited === "unknown" || (!inherited && !start)) return "unknown";
   // Others' replies went into it: whatever it says now may be on their behalf.
-  return (await ctx.store.sessionHeardOthers(ctx.userId, from)) ? "other" : "user";
+  return (await ctx.store.sessionHeardOthers(from)) ? "other" : "user";
 }
 
 /** Seconds past which a delivery to OpenAI still not confirmed is not going to be. */
@@ -339,7 +339,7 @@ const POSTING_UNSURE = 120;
 async function waitAnswer(ctx: ToolContext, ask: string, seconds: number): Promise<string> {
   const deadline = Date.now() + seconds * 1000;
   for (;;) {
-    const job = await ctx.store.getJob(ctx.userId, ask);
+    const job = await ctx.store.getJob(ask);
     if (!job) throw new ToolError(`There is no ask "${ask}".`);
     if (!job.wants_answer) return `${ask} was a notice: no answer will come.`;
     if (job.answer !== null) {

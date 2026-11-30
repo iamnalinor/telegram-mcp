@@ -126,9 +126,11 @@ function nameOf(user: { username: string | null; first_name: string | null } | n
   return user?.username ? `@${user.username}` : (user?.first_name ?? String(id));
 }
 
+/** The deployment's owner, whose every scene is; on an unbound one nobody (id 0) is. */
 async function ownerOf(ctx: SceneContext, row: SceneRow): Promise<Actor> {
-  if (row.owner_name) return { id: row.owner, name: row.owner_name };
-  return { id: row.owner, name: nameOf(await ctx.store.getUser(row.owner), row.owner) };
+  const id = ctx.owner?.id ?? 0;
+  if (row.owner_name) return { id, name: row.owner_name };
+  return { id, name: nameOf(await ctx.store.getOwner(), id) };
 }
 
 function keyboard(rows: RenderedButton[][], sceneId: number): InlineKeyboardMarkup {
@@ -217,7 +219,7 @@ async function sendView(
   stored.mentions_bot = false;
   stored.text = rendered.plain;
   stored.buttons = storedButtons(rendered.rows, row.id);
-  stored.sent_by = row.owner;
+  stored.sent_by = ctx.owner?.id ?? null;
   stored.session_id = row.session_id;
   stored.agent = row.session_id ? row.agent : null;
   await ctx.store.insertMessage(stored, "always");
@@ -250,8 +252,7 @@ export async function startScene(
   const row = {
     chat_id: p.chatId,
     thread_id: p.threadId,
-    owner: p.owner,
-    owner_name: nameOf(await ctx.store.getUser(p.owner), p.owner),
+    owner_name: nameOf(await ctx.store.getOwner(), p.owner),
     session_id: p.session,
     agent: p.agent,
     title: p.compiled.title,
@@ -319,8 +320,7 @@ export async function startGuestScene(
   const id = await ctx.store.createScene({
     chat_id: p.chatKey,
     thread_id: null,
-    owner: p.owner,
-    owner_name: nameOf(await ctx.store.getUser(p.owner), p.owner),
+    owner_name: nameOf(await ctx.store.getOwner(), p.owner),
     session_id: p.session,
     agent: p.agent,
     title: p.compiled.title,
@@ -757,7 +757,7 @@ class Outbox {
     stored.outgoing = true;
     stored.mentions_bot = false;
     stored.text = text || stored.text;
-    stored.sent_by = this.row.owner;
+    stored.sent_by = this.ctx.owner?.id ?? null;
     stored.session_id = this.row.session_id;
     await this.ctx.store.insertMessage(stored, "always");
   }
@@ -969,26 +969,22 @@ const ENDED_DRAWS = 10;
  * Telegram keeps quiet, a failure here, or more than a few scenes is left to
  * the daily run.
  */
-async function drawEnded(ctx: SceneContext, owner: number, chatId?: number): Promise<void> {
+async function drawEnded(ctx: SceneContext, chatId?: number): Promise<void> {
   const work = (async () => {
-    for (const scene of await ctx.store.undrawnScenesOf(owner, ENDED_DRAWS, chatId)) {
+    for (const scene of await ctx.store.undrawnScenesOf(ENDED_DRAWS, chatId)) {
       await drawOwed(ctx, scene);
     }
   })().catch((error: unknown) =>
-    console.error(JSON.stringify({ event: "scene_end_draw_failed", owner, error: String(error) })),
+    console.error(JSON.stringify({ event: "scene_end_draw_failed", error: String(error) })),
   );
   if (ctx.defer) ctx.defer(work);
   else await work;
 }
 
 /** Revoke the user's access to a group; their scenes there end with it. */
-export async function revokeAccess(
-  ctx: SceneContext,
-  userId: number,
-  chatId: number,
-): Promise<boolean> {
-  const gone = await ctx.store.revokeGrant(userId, chatId);
-  await drawEnded(ctx, userId, chatId);
+export async function revokeAccess(ctx: SceneContext, chatId: number): Promise<boolean> {
+  const gone = await ctx.store.revokeGrant(chatId);
+  await drawEnded(ctx, chatId);
   return gone;
 }
 
@@ -996,25 +992,21 @@ export async function revokeAccess(
  * The user lets a chat go. In a chat the bot is not in, their scenes end with
  * the claim, and lose their buttons now, as on a revoke.
  */
-export async function releaseChat(
-  ctx: SceneContext,
-  userId: number,
-  chatId: number,
-): Promise<void> {
-  await ctx.store.releaseClaudeChat(userId, chatId);
-  if (isGuestKey(chatId)) await drawEnded(ctx, userId, chatId);
+export async function releaseChat(ctx: SceneContext, chatId: number): Promise<void> {
+  await ctx.store.releaseClaudeChat(chatId);
+  if (isGuestKey(chatId)) await drawEnded(ctx, chatId);
 }
 
 /** The user's panic button: every scene of theirs ends, in every chat. How many did. */
-export async function stopAllScenes(ctx: SceneContext, userId: number): Promise<number> {
-  const stopped = await ctx.store.finishScenesOf(userId);
-  if (stopped) await drawEnded(ctx, userId);
+export async function stopAllScenes(ctx: SceneContext): Promise<number> {
+  const stopped = await ctx.store.finishScenesOf();
+  if (stopped) await drawEnded(ctx);
   return stopped;
 }
 
 /** Sign out every assistant of the user. Their scenes go on: they need no assistant. */
-export async function signOutAll(ctx: SceneContext, userId: number): Promise<void> {
-  await ctx.store.bumpTokenVersion(userId);
+export async function signOutAll(ctx: SceneContext): Promise<void> {
+  await ctx.store.bumpTokenVersion();
 }
 
 /** For the daily run: draw a finished scene whose last drawing is still owed. */

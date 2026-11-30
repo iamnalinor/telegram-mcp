@@ -101,13 +101,14 @@ export async function botContext(
 }
 
 /**
- * `profile`: how the user is named in Telegram, which assistant is calling,
+ * For the owner's assistants: MCP calls, and the links they were handed.
+ * `profile`: how the owner is named in Telegram, which assistant is calling,
  * and the session its token is bound to, when the caller already has them.
  */
 export async function toolContext(
   core: Base,
   origin: string,
-  userId: number,
+  owner: Owner,
   profile: {
     username: string | null;
     name: string | null;
@@ -122,9 +123,9 @@ export async function toolContext(
   const username = me.username ?? "";
   return {
     ...core,
+    owner,
     origin,
-    userId,
-    user: { id: userId, username: profile.username, name: profile.name },
+    user: { id: owner.id, username: profile.username, name: profile.name },
     client: profile.client ?? null,
     session: profile.session ?? null,
     bot: {
@@ -133,6 +134,6 @@ export async function toolContext(
       aliases: core.config.aliases,
       canReadAll: me.can_read_all_group_messages === true,
     },
-    access: new Access(core.store, core.api, userId, username),
+    access: new Access(core.store, owner, username),
   };
 }

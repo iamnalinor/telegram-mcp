@@ -40,7 +40,7 @@ export const claude: Provider = {
     const routine = await loadRoutine(ctx.store, ctx.config.secretKey, holder);
     return {
       start: typeof routine === "string" ? routine : "set",
-      reach: reachOf(await ctx.store.getRelay(holder)),
+      reach: reachOf(await ctx.store.getRelay()),
     };
   },
 
@@ -51,11 +51,11 @@ export const claude: Provider = {
   },
 
   async deliver(ctx, holder, delivery) {
-    const reach = reachOf(await ctx.store.getRelay(holder));
+    const reach = reachOf(await ctx.store.getRelay());
     if (reach !== "online") return { ok: false, reach };
     const ask = await enqueue(
       ctx.store,
-      { ...delivery.job, user_id: holder, target_session: delivery.session },
+      { ...delivery.job, target_session: delivery.session },
       delivery.envelope,
     );
     return { ok: true, ask };

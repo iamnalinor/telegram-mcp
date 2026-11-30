@@ -48,7 +48,7 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const own = await ctx.store.getAgentSession(ctx.userId, from);
+        const own = await ctx.store.getAgentSession(from);
         if (own?.kind !== "chat") {
           throw new ToolError("Only a chat session can start a task: do the work yourself.");
         }
@@ -58,7 +58,7 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
         const charge = origin === "user" ? null : await chargeTask(ctx, from, args.brief);
         let result: Awaited<ReturnType<typeof startTask>> | undefined;
         try {
-          result = await startTask(ctx, ctx.userId, ctx.user, {
+          result = await startTask(ctx, ctx.owner.id, ctx.user, {
             from,
             origin,
             brief: args.brief,
@@ -100,16 +100,15 @@ async function chargeTask(
   from: string,
   brief: string,
 ): Promise<{ chatId: number; messageId: number } | null> {
-  const start = await ctx.store.firstFireOf(ctx.userId, from);
+  const start = await ctx.store.firstFireOf(from);
   if (!start) return null;
   const chatId = start.chat_id;
   const claim = await ctx.store.getClaudeChat(chatId);
   // Only where others may come in is there a limit to show; the private chat never has one.
-  if (claim?.user_id !== ctx.userId || !claim.others || chatId === ctx.userId) return null;
+  if (!claim?.others || chatId === ctx.owner.id) return null;
   const entry = {
     chatId,
     messageId: -(Date.now() * 1000 + Math.floor(Math.random() * 1000)),
-    userId: ctx.userId,
     byOther: false,
     charged: true,
     // The chat's log of starts shows it as a task, with the first words of its brief.
@@ -119,7 +118,7 @@ async function chargeTask(
   };
   if ((await ctx.store.beginFire(entry, claim.others_limit)) === "claimed") return entry;
   const since = nowSeconds() - 3600;
-  const oldest = await ctx.store.oldestOthersStart(ctx.userId, chatId, since);
+  const oldest = await ctx.store.oldestOthersStart(chatId, since);
   const minutes =
     oldest === null ? 60 : Math.max(1, Math.ceil((oldest + 3600 - nowSeconds()) / 60));
   throw new ToolError(

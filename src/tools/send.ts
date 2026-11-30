@@ -138,7 +138,11 @@ async function findAnswer(
   }
   // Past the first press, only the next press is awaited: the message's replies were seen.
   if (afterPress > 0) return null;
-  const answer = await ctx.store.answerTo(chat, messageId, chat.kind === "dm" ? ctx.userId : null);
+  const answer = await ctx.store.answerTo(
+    chat,
+    messageId,
+    chat.kind === "dm" ? ctx.owner.id : null,
+  );
   return answer ? { kind: "message", message: answer } : null;
 }
 
@@ -708,7 +712,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
         const markdown = (args.format ?? "markdown") === "markdown" && body !== "";
         await withPlainFallback((plain) =>
           ctx.api.call("sendMessageDraft", {
-            chat_id: ctx.userId,
+            chat_id: ctx.owner.id,
             draft_id: args.draft ?? 1,
             text: markdown && !plain ? markdownToHtml(body) : body,
             ...(markdown && !plain ? { parse_mode: "HTML" } : {}),

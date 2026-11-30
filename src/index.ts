@@ -41,7 +41,6 @@ import { botIdentity } from "./telegram/api";
 import type { WebhookInfo } from "./telegram/types";
 import type { ToolContext } from "./tools/common";
 import { drawFinished, endScene } from "./bot/scenes";
-import { stillMember } from "./bot/triggers";
 import { fallBack } from "./bot/fallback";
 
 /**
@@ -117,8 +116,9 @@ async function handleMcp(
     return tooManyRequests("Too many requests for this user. Wait a minute and try again.");
   }
 
-  const { userId, username, name, client, session } = authInfo.extra as unknown as McpAuth;
-  const toolCtx = await toolContext(core, publicOrigin(request), userId, {
+  const { username, name, client, session } = authInfo.extra as unknown as McpAuth;
+  // The token checked out as the owner's (src/oauth.ts), so there is one.
+  const toolCtx = await toolContext(core, publicOrigin(request), core.owner!, {
     username,
     name,
     client,
@@ -133,6 +133,9 @@ async function handleMcp(
 
 /** Scenes ended per daily run: each may be an edit, and a Worker run makes only so many calls. */
 const IDLE_SCENES_PER_RUN = 30;
+
+/** Messages of other accounts deleted per daily run: a statement's worth of rows, not a table's. */
+const FOREIGN_SWEEP = 5000;
 
 /** Must match the second cron in wrangler.jsonc. */
 const RELAY_SWEEP = "*/5 * * * *";
@@ -201,7 +204,8 @@ export default {
       );
     }
 
-    const contextFor = (userId: number) => toolContext(core, publicOrigin(request), userId);
+    const contextFor = async () =>
+      core.owner ? toolContext(core, publicOrigin(request), core.owner) : null;
     if (pathname.startsWith("/upload/")) {
       return handleUpload(request, env.FILE_LIMIT, contextFor, core.config.signingKey);
     }
@@ -235,12 +239,10 @@ export default {
     const purged = await core.store.purge(cutoff);
     console.log(JSON.stringify({ event: "retention_purge", purged, cutoff }));
 
-    // A holder who left a group quietly must not keep it from the others.
-    // Before the scenes: the ones a revoke ends here are drawn below.
-    for (const claim of await core.store.someClaudeChats(40)) {
-      if (claim.chat_id < 0 && (await stillMember(core, claim.chat_id, claim.user_id)) === false) {
-        await core.store.revokeGrant(claim.user_id, claim.chat_id);
-      }
+    // What other accounts left behind from before the deployment had one owner.
+    if (core.owner) {
+      const swept = await core.store.sweepForeignAccounts(core.owner.id, FOREIGN_SWEEP);
+      if (swept) console.log(JSON.stringify({ event: "foreign_sweep", swept }));
     }
 
     // Scenes nobody touched within retention end (their buttons go, where Telegram

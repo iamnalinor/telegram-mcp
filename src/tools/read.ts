@@ -160,7 +160,7 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
       try {
         const [all, connection] = await Promise.all([
           ctx.access.all(),
-          ctx.store.getBusinessConnection(ctx.userId),
+          ctx.store.getBusinessConnection(),
         ]);
         const [last, topics] = await Promise.all([
           ctx.store.lastMessageDates(all),
@@ -437,8 +437,8 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
         const album = (await ctx.store.albumOf(message)).filter(
           (item) => item.date >= chat.visible_from,
         );
-        const presented = formatPresses(presses, ctx.userId);
-        const reacted = formatReactions(reactions, ctx.userId);
+        const presented = formatPresses(presses, ctx.owner.id);
+        const reacted = formatReactions(reactions, ctx.owner.id);
         const render = await renderer(ctx, [chat], [...album, ...chain], [presented, reacted]);
         const parts = [render.fence.note(), render.message(message, { full: true, album })];
         const files = album.filter((item) => item.file_id).map((item) => item.message_id);

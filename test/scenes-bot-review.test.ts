@@ -513,11 +513,11 @@ describe("the bot layer's minor findings", () => {
     });
     let reads = 0;
     hook(
-      "getUser",
+      "getOwner",
       (original) =>
-        function (this: Store, id: number) {
+        function (this: Store) {
           reads++;
-          return original.call(this, id);
+          return original.call(this);
         },
     );
     expect((await press(BOB, at, "add")).text).toBe("This button is only for @alice.");

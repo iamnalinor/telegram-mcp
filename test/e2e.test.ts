@@ -271,9 +271,7 @@ describe("linking groups needs a connected assistant", () => {
     h.telegram.chats.set(TEAM.id, TEAM);
     const reply = (await h.say(TEAM, BOB, "/connect"))._reply as { text: string };
     expect(reply.text).toContain("Connect your AI assistant");
-    const grants = h.db.raw
-      .query("SELECT COUNT(*) AS n FROM grants WHERE user_id = ?")
-      .get(BOB.id) as { n: number };
+    const grants = h.db.raw.query("SELECT COUNT(*) AS n FROM grants").get() as { n: number };
     expect(grants.n).toBe(0);
 
     await h.addBot({ id: -1009999, title: "Other" }, BOB, "member", { connected: false });

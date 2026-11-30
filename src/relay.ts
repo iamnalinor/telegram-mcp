@@ -167,12 +167,13 @@ export async function handleRelay(
 
   const token = /^Bearer (relay_[\w-]{20,64})$/.exec(request.headers.get("authorization") ?? "");
   const relay = token ? await store.relayByToken(await tokenHash(token[1])) : null;
-  if (!relay) return new Response("unknown relay token\n", { status: 401 });
+  const owner = relay && (await store.getOwner());
+  if (!relay || !owner) return new Response("unknown relay token\n", { status: 401 });
   const now = nowSeconds();
 
   if (pathname === "/relay/jobs" && request.method === "GET") {
     const params = new URL(request.url).searchParams;
-    await store.touchRelay(relay.user_id, now);
+    await store.touchRelay(now);
     // What it runs, and whether it sandboxes; a relay too old to say runs Claude only, and stays null.
     const said = params.get("runners");
     const runners =
@@ -180,10 +181,10 @@ export async function handleRelay(
         ? null
         : said.split(",").filter((kind) => Object.hasOwn(RUNS, kind) || kind === SANDBOX);
     const stored = runners === null ? null : runners.join(",");
-    if (stored !== relay.runners) await store.setRelayRunners(relay.user_id, stored);
+    if (stored !== relay.runners) await store.setRelayRunners(stored);
     // A relay (re)started after a new sign-in: give it a chance before calling it broken again.
     const start = params.get("start") === "1";
-    if (start && relay.login_failed_at) await store.setRelayLogin(relay.user_id, null);
+    if (start && relay.login_failed_at) await store.setRelayLogin(null);
     // Signed out of Claude: its jobs wait, and Codex's still go. Busy: they wait, and do not expire.
     const busy = (params.get("busy") ?? "").split(",");
     const kinds = relayRuns({ ...relay, runners: stored }).filter(
@@ -193,7 +194,7 @@ export async function handleRelay(
     // Sandboxed Codex runs it cannot box fail here, before it is handed one: the user hears why.
     const sandboxes = relaySandboxes({ ...relay, runners: stored });
     if (kinds.includes("codex") && !sandboxes) {
-      const unboxed = await store.failUnboxedJobs(relay.user_id, UNBOXED);
+      const unboxed = await store.failUnboxedJobs(UNBOXED);
       if (unboxed.length) {
         const ctx = await botFor();
         for (const job of unboxed) await fallBack(ctx, job, "failed");
@@ -208,7 +209,6 @@ export async function handleRelay(
       // A relay that hung up (restarted, say) must not be handed a job it will never see.
       if (request.signal?.aborted) return new Response(null, { status: 499 });
       const jobs = await store.takeJobs(
-        relay.user_id,
         JOBS_PER_POLL,
         kinds.flatMap((kind) => RUNS[kind]),
         sandboxes,
@@ -231,7 +231,7 @@ export async function handleRelay(
                     token: (
                       await mintSessionToken(
                         ctx,
-                        relay.user_id,
+                        owner.user_id,
                         job.target_session,
                         CODEX_TAKEN_SECONDS,
                       )
@@ -256,47 +256,47 @@ export async function handleRelay(
     return new Response("expected JSON\n", { status: 400 });
   }
   // A report is a sign of life too: a long job must not make the relay look gone.
-  await store.touchRelay(relay.user_id, now);
+  await store.touchRelay(now);
   const thread =
     typeof report.thread === "string" && THREAD.test(report.thread) ? report.thread : null;
   if (path?.[2]) {
     // A Codex start runs on; the thread it made can take messages once it is done.
-    const job = await store.getJob(relay.user_id, id);
+    const job = await store.getJob(id);
     if (job?.status !== "taken" || job.runner !== "codex-start" || !thread) {
       return new Response(null, { status: 404 });
     }
-    await store.setAgentThread(relay.user_id, job.target_session, thread);
+    await store.setAgentThread(job.target_session, thread);
     return new Response(null, { status: 204 });
   }
-  const job = await store.finishJob(relay.user_id, id, {
+  const job = await store.finishJob(id, {
     ok: report.ok === true,
     error: report.ok === true ? null : errorOf(report.error),
   });
   if (!job) return new Response(null, { status: 404 });
   // The thread may come only with the report, if the relay could not tell it sooner.
   if (job.runner === "codex-start" && thread) {
-    await store.setAgentThread(relay.user_id, job.target_session, thread);
+    await store.setAgentThread(job.target_session, thread);
   }
   if (job.status === "done" && job.runner === "codex-start" && !thread) {
     // Done, yet no thread was ever told: nothing can follow it.
-    const session = await store.getAgentSession(relay.user_id, job.target_session);
+    const session = await store.getAgentSession(job.target_session);
     if (!session?.external_id) {
       await fallBack(await botFor(), { ...job, error: "Codex told no thread id" }, "failed");
     }
   } else if (job.status === "done") {
     if (job.runner === "claude-continue" && relay.login_failed_at) {
-      await store.setRelayLogin(relay.user_id, null);
+      await store.setRelayLogin(null);
     }
   } else {
     const login =
       job.runner === "claude-continue" &&
       /session expired|\/login|not logged in|sign in again/i.test(job.error ?? "");
     if (login && !relay.login_failed_at) {
-      await store.setRelayLogin(relay.user_id, now);
-      await tellUser(await botFor(), relay.user_id, "login");
+      await store.setRelayLogin(now);
+      await tellUser(await botFor(), owner.user_id, "login");
     }
     console.error(
-      JSON.stringify({ event: "relay_job_failed", user: relay.user_id, error: job.error }),
+      JSON.stringify({ event: "relay_job_failed", user: owner.user_id, error: job.error }),
     );
     await fallBack(await botFor(), job, login ? "login" : "failed");
   }
@@ -311,7 +311,7 @@ const errorOf = (error: unknown) =>
 
 /**
  * Stale jobs fail; a Telegram reply among them starts a session instead. A
- * relay gone quiet with work waiting is told to the user once — unless it is
+ * relay gone quiet with work waiting is told to the owner once — unless it is
  * signed out, which they heard about already. A few jobs a sweep, each failed
  * only as what becomes of it runs: the rest wait for the next sweep.
  */
@@ -334,36 +334,29 @@ export async function sweepRelays(
   );
   if (!stale.length) return;
   const ctx = await botFor();
-  const seen = new Set<number>();
+  let told = false;
   const restarted = new Set<string>();
-  const relays = new Map<number, RelayRow | null>();
+  const row = await store.getRelay();
   for (const found of stale) {
     const job = await store.expireJob(found);
     // Taken, reported or folded into another since it was found: it is not stale any more.
     if (!job) continue;
     // The day's messages for one session start one new session; the rest join it.
-    const day = `${job.user_id}:${job.target_session}`;
-    if (job.kind === "day" && restarted.has(day)) {
+    if (job.kind === "day" && restarted.has(job.target_session)) {
       if (job.chat_id !== null && job.message_id !== null) {
         await ctx.store.endFire(job.chat_id, job.message_id, { status: "joined" });
       }
       continue;
     }
-    if (job.kind === "day") restarted.add(day);
-    if (!relays.has(job.user_id)) relays.set(job.user_id, await store.getRelay(job.user_id));
-    const row = relays.get(job.user_id) ?? null;
+    if (job.kind === "day") restarted.add(job.target_session);
     // Claude's sign-in is no matter for Codex.
     const claude = job.runner === "claude-continue";
     const state = claude ? relayState(row, now) : codexRelayState(row, now);
     // A Codex job that waited out a long start, with the relay there, is no sign it went quiet.
-    if (!seen.has(job.user_id) && job.taken_at === null && (claude || state !== "online")) {
-      seen.add(job.user_id);
-      if (
-        state !== "login" &&
-        state !== "noclaude" &&
-        (await store.noteRelayOffline(job.user_id, now))
-      ) {
-        await tellUser(ctx, job.user_id, "offline");
+    if (!told && job.taken_at === null && (claude || state !== "online")) {
+      told = true;
+      if (state !== "login" && state !== "noclaude" && (await store.noteRelayOffline(now))) {
+        if (ctx.owner) await tellUser(ctx, ctx.owner.id, "offline");
       }
     }
     await fallBack(
@@ -375,7 +368,7 @@ export async function sweepRelays(
 }
 
 async function tellUser(ctx: BotContext, userId: number, what: "login" | "offline"): Promise<void> {
-  const t = texts((await ctx.store.getUser(userId))?.language);
+  const t = texts((await ctx.store.getOwner())?.language);
   await ctx.api
     .call("sendMessage", {
       chat_id: userId,

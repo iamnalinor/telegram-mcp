@@ -117,16 +117,16 @@ export function memoryTitle(chat: { kind: string; title: string | null }, me: st
  * first change it covers. A notice that cannot be sent never fails the write.
  */
 async function notify(ctx: ToolContext, chat: ChatView, historyId: number): Promise<void> {
-  const user = await ctx.store.getUser(ctx.userId);
+  const user = await ctx.store.getOwner();
   const t = texts(user?.language);
   const client = ctx.client ?? t.someAssistant;
-  const previous = await ctx.store.getMemoryNotice(ctx.userId, chat.chat_id, client);
+  const previous = await ctx.store.getMemoryNotice(chat.chat_id, client);
   const fresh = previous && nowSeconds() - previous.sent_at < NOTICE_WINDOW ? previous : null;
   const firstId = fresh ? fresh.first_history_id : historyId;
 
   // History keeps a few versions; a long run of changes may outlive its first.
-  const first = await ctx.store.getMemoryChange(ctx.userId, firstId);
-  const doc = await ctx.store.getMemory(ctx.userId, chat.chat_id);
+  const first = await ctx.store.getMemoryChange(firstId);
+  const doc = await ctx.store.getMemory(chat.chat_id);
   const before = first ? first.content_before : null;
   const diff = lineDiff(before, doc?.content ?? null, t.memoryMoreLines);
   const body = {
@@ -145,7 +145,7 @@ async function notify(ctx: ToolContext, chat: ChatView, historyId: number): Prom
   try {
     if (fresh) {
       await ctx.api.call("editMessageText", {
-        chat_id: ctx.userId,
+        chat_id: ctx.owner.id,
         message_id: fresh.message_id,
         ...body,
       });
@@ -157,12 +157,11 @@ async function notify(ctx: ToolContext, chat: ChatView, historyId: number): Prom
   }
   try {
     const sent = await ctx.api.call<Message>("sendMessage", {
-      chat_id: ctx.userId,
+      chat_id: ctx.owner.id,
       disable_notification: true,
       ...body,
     });
     await ctx.store.setMemoryNotice({
-      user_id: ctx.userId,
       chat_id: chat.chat_id,
       client,
       message_id: sent.message_id,
@@ -181,7 +180,7 @@ async function save(ctx: ToolContext, chat: ChatView, content: string | null): P
       `The memory for ${name(chat)} would be ${content.length} characters; the limit is ${MEMORY_LIMIT}. Shorten it.`,
     );
   }
-  const historyId = await ctx.store.writeMemory(ctx.userId, chat.chat_id, content, ctx.client);
+  const historyId = await ctx.store.writeMemory(chat.chat_id, content, ctx.client);
   await notify(ctx, chat, historyId);
 }
 
@@ -196,17 +195,17 @@ async function memoryChat(ctx: ToolContext, arg: string | number | undefined): P
 }
 
 async function list(ctx: ToolContext): Promise<string> {
-  const docs = await ctx.store.listMemory(ctx.userId);
+  const docs = await ctx.store.listMemory();
   if (!docs.length) return 'No memory yet. Create one with command "create" and a chat.';
   const groups = new Map(
-    (await ctx.store.listGrants(ctx.userId)).map((grant) => [grant.chat_id, grant.title]),
+    (await ctx.store.listGrants()).map((grant) => [grant.chat_id, grant.title]),
   );
   const lines = docs.map((doc) => {
     const chat =
-      doc.chat_id === ctx.userId
+      doc.chat_id === ctx.owner.id
         ? '"me"'
         : JSON.stringify(groups.get(doc.chat_id) ?? String(doc.chat_id));
-    return `${doc.length}\t${chat} (chat ${doc.chat_id === ctx.userId ? "me" : doc.chat_id})`;
+    return `${doc.length}\t${chat} (chat ${doc.chat_id === ctx.owner.id ? "me" : doc.chat_id})`;
   });
   return `Here are the chats with memory, size in characters:\n${lines.join("\n")}`;
 }
@@ -268,7 +267,7 @@ export function registerMemoryTools(server: McpServer, ctx: ToolContext): void {
       try {
         if (args.command === "view" && args.chat === undefined) return text(await list(ctx));
         const chat = await memoryChat(ctx, args.chat);
-        const doc = await ctx.store.getMemory(ctx.userId, chat.chat_id);
+        const doc = await ctx.store.getMemory(chat.chat_id);
         const missing = () =>
           new ToolError(`There is no memory for ${name(chat)} yet. Create it with "create".`);
 

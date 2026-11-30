@@ -189,7 +189,7 @@ export interface BusinessMessagesDeleted {
 
 type ChatMemberStatus = "creator" | "administrator" | "member" | "restricted" | "left" | "kicked";
 
-export interface ChatMember {
+interface ChatMember {
   status: ChatMemberStatus;
   user: User;
   /** Only for "restricted": whether they are still in the chat. */
@@ -295,12 +295,6 @@ export interface WebhookInfo {
   allowed_updates?: string[];
   pending_update_count: number;
   last_error_message?: string;
-}
-
-export function isMember(member: ChatMember): boolean {
-  if (member.status === "left" || member.status === "kicked") return false;
-  if (member.status === "restricted") return member.is_member !== false;
-  return true;
 }
 
 export function displayName(user: Pick<User, "first_name" | "last_name">): string {

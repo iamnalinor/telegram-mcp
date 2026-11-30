@@ -602,9 +602,8 @@ async function issueTokens(
   userId: number,
   resolveSession: () => Promise<RefreshSession | null>,
 ) {
-  await deps.store.markConnected(userId);
-  const user = await deps.store.getUser(userId);
-  const version = user?.token_version ?? 0;
+  await deps.store.markConnected();
+  const version = (await deps.store.getOwner())?.token_version ?? 0;
   const payload = { u: userId, v: version };
   const session = await resolveSession();
   if (!session) return null;
@@ -640,20 +639,19 @@ async function rotate(
   const id = blob.s ?? (await sha256Base64Url(token));
   const presented = blob.g ?? 0;
   const expiresAt = nowSeconds() + REFRESH_TTL;
-  if (await deps.store.advanceRefresh(id, blob.u, presented, expiresAt)) {
+  if (await deps.store.advanceRefresh(id, presented, expiresAt)) {
     return { id, generation: presented + 1 };
   }
   const current = await deps.store.getRefreshSession(id);
   if (
     current &&
     !current.revoked &&
-    current.user_id === blob.u &&
     current.generation === presented + 1 &&
     nowSeconds() - current.rotated_at <= ROTATION_GRACE
   ) {
     return { id, generation: current.generation };
   }
-  await deps.store.revokeRefreshSession(id, blob.u, expiresAt);
+  await deps.store.revokeRefreshSession(id, expiresAt);
   console.warn(JSON.stringify({ event: "refresh_reuse", user: blob.u, session: id.slice(0, 8) }));
   return null;
 }
@@ -671,9 +669,9 @@ async function stillValid(
   kind: "access" | "refresh",
 ): Promise<{ username: string | null; name: string | null; client: string | null } | null> {
   if (!isOwner(deps, blob.u)) return null;
-  const state = await deps.store.tokenState(blob.u, blob.s ?? null);
+  const state = await deps.store.tokenState(blob.s ?? null);
   // Sessions from before connected_at existed get it on their first call.
-  if (state && state.connected_at === null) await deps.store.markConnected(blob.u);
+  if (state && state.connected_at === null) await deps.store.markConnected();
   if ((state?.token_version ?? 0) !== blob.v) return null;
   if (blob.s && state?.session_revoked === 1) return null;
   if (blob.s && kind === "access" && state?.session_revoked !== 0) return null;
@@ -743,7 +741,7 @@ async function handleToken(request: Request, deps: OAuthDeps): Promise<Response>
 
   const fresh = { id: randomId(), generation: 0 };
   const tokens = await issueTokens(deps, code.u, async () => {
-    await deps.store.createSignIn(fresh.id, code.u, code.cn ?? null, nowSeconds() + REFRESH_TTL);
+    await deps.store.createSignIn(fresh.id, code.cn ?? null, nowSeconds() + REFRESH_TTL);
     return fresh;
   });
   return jsonResponse(tokens);
@@ -773,12 +771,10 @@ export async function mintSessionToken(
   session: string,
   ttl = SESSION_TOKEN_TTL,
 ): Promise<{ token: string; expiresAt: number; signIn: string; version: number }> {
-  const user = await deps.store.getUser(userId);
-  const version = user?.token_version ?? 0;
+  const version = (await deps.store.getOwner())?.token_version ?? 0;
   const expiresAt = nowSeconds() + ttl;
-  // Listed and revoked like any other sign-in; ending the user's agents revokes it too (src/store.ts).
+  // Listed and revoked like any other sign-in; ending the owner's agents revokes it too (src/store.ts).
   const signIn = await deps.store.workerSignIn(
-    userId,
     providerOf(session) === "codex" ? CODEX_SIGN_IN : AGENTS_SIGN_IN,
     nowSeconds() + REFRESH_TTL,
     randomId(),

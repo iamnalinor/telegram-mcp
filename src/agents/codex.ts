@@ -59,7 +59,7 @@ export async function loadCodex(
   key: CryptoKey,
   userId: number,
 ): Promise<CodexConfig | "none" | "broken"> {
-  const sealed = await store.getAgentConfig(userId, "codex");
+  const sealed = await store.getAgentConfig("codex");
   if (!sealed) return "none";
   const plain = await decrypt(key, sealed, sealedFor(userId));
   if (!plain) return "broken";
@@ -77,7 +77,6 @@ export async function saveCodex(
   config: CodexConfig,
 ): Promise<void> {
   await store.setAgentConfig(
-    userId,
     "codex",
     await encrypt(key, JSON.stringify(config), sealedFor(userId)),
   );
@@ -111,8 +110,8 @@ function byOf(request: StartRequest): "user" | "other" {
   return request.kind === "test" || request.by === "user" ? "user" : "other";
 }
 
-async function username(ctx: AgentContext, holder: number): Promise<string | null> {
-  return (await ctx.store.getUser(holder))?.username ?? null;
+async function username(ctx: AgentContext): Promise<string | null> {
+  return (await ctx.store.getOwner())?.username ?? null;
 }
 
 export const codex: Provider = {
@@ -120,7 +119,7 @@ export const codex: Provider = {
 
   async status(ctx, holder) {
     const config = await loadCodex(ctx.store, ctx.config.secretKey, holder);
-    const relay = codexRelayState(await ctx.store.getRelay(holder));
+    const relay = codexRelayState(await ctx.store.getRelay());
     return {
       start: typeof config === "string" ? config : "set",
       reach: relay === "online" ? "online" : relay === "none" ? "none" : "offline",
@@ -130,7 +129,7 @@ export const codex: Provider = {
   async start(ctx, holder, request) {
     const config = await loadCodex(ctx.store, ctx.config.secretKey, holder);
     if (typeof config === "string") return { ok: false, reason: config, detail: config };
-    const row = await ctx.store.getRelay(holder);
+    const row = await ctx.store.getRelay();
     const relay = codexRelayState(row);
     if (relay !== "online") return { ok: false, reason: "relay", detail: `relay ${relay}` };
     const by = byOf(request);
@@ -141,7 +140,6 @@ export const codex: Provider = {
     const id = `cx_${bytesToHex(crypto.getRandomValues(new Uint8Array(12)))}`;
     await ctx.store.reserveAgentSession({
       id,
-      user_id: holder,
       provider: "codex",
       kind: "chat",
       token_exp: null,
@@ -150,10 +148,9 @@ export const codex: Provider = {
       origin: by,
       sandboxed: boxed,
     });
-    const prompt = assistantPrompt(await username(ctx, holder), CODEX_PREAMBLE);
+    const prompt = assistantPrompt(await username(ctx), CODEX_PREAMBLE);
     await ctx.store.enqueueJob({
       id: `ask_${randomId(9)}`,
-      user_id: holder,
       target_session: id,
       body: `${prompt}\n\n---\n\n${payloadOf(request)}\nsession: ${id}`,
       origin: by,
@@ -170,19 +167,19 @@ export const codex: Provider = {
   },
 
   async deliver(ctx, holder, delivery) {
-    const row = await ctx.store.getAgentSession(holder, delivery.session);
+    const row = await ctx.store.getAgentSession(delivery.session);
     const config = await loadCodex(ctx.store, ctx.config.secretKey, holder);
     // Its start failed: there is no thread to carry on, so a new session takes it.
     if (!row || (row.told === "failed" && !row.external_id) || typeof config === "string") {
       return { ok: false, reach: "none" };
     }
-    const relay = codexRelayState(await ctx.store.getRelay(holder));
+    const relay = codexRelayState(await ctx.store.getRelay());
     if (relay !== "online") return { ok: false, reach: relay === "none" ? "none" : "offline" };
     // A thread a third party ever spoke into stays sandboxed: their words are in it.
     const byOther =
       delivery.job.origin !== "user" ||
       row.origin !== "user" ||
-      (await ctx.store.sessionHeardOthers(holder, row.id));
+      (await ctx.store.sessionHeardOthers(row.id));
     // The thread is where it started: one that needs the other side takes a new session.
     const boxed = sandboxed(config, byOther);
     if (boxed !== (row.sandboxed === 1)) return { ok: false, reach: "sandbox" };
@@ -190,7 +187,6 @@ export const codex: Provider = {
       ctx.store,
       {
         ...delivery.job,
-        user_id: holder,
         target_session: row.id,
         runner: "codex-resume",
         params: paramsOf(config, boxed),
@@ -211,9 +207,9 @@ export const codex: Provider = {
  */
 export async function codexStartFailed(
   store: Store,
-  job: Pick<RelayJob, "user_id" | "target_session" | "error">,
+  job: Pick<RelayJob, "target_session" | "error">,
 ): Promise<{ tell: boolean; error: string }> {
-  await store.failAgentSession(job.user_id, job.target_session, "its Codex start failed");
+  await store.failAgentSession(job.target_session, "its Codex start failed");
   return {
     tell: await store.tellOnce(job.target_session, "failed"),
     error: job.error ?? "unknown error",

@@ -14,7 +14,9 @@
  *   - Small, rarely written tables (grants, presses) get the indexes they need.
  */
 
-const SCHEMA_VERSION = 28;
+import { GUEST_BASE } from "./store";
+
+const SCHEMA_VERSION = 29;
 
 const MESSAGES_COLUMNS = `
     account_id INTEGER NOT NULL DEFAULT 0,
@@ -84,6 +86,184 @@ const USER_COLUMNS =
   "user_id, username, first_name, language, token_version, created_at, connected_at, " +
   "active_provider, openai_transcription";
 
+/*
+ * Tables that lost their user column in version 29 and had it in a key, so
+ * step 29 copies them: what they are now, and the columns it carries over.
+ * The one-row ones (`slot = 1`) are the owner's, as `owner` is.
+ */
+
+// `left_at`: the owner disconnected and the bot left; the history is kept until retention ends.
+const GRANTS_COLUMNS = `
+    chat_id INTEGER PRIMARY KEY,
+    source TEXT NOT NULL,
+    visible_from INTEGER NOT NULL,
+    granted_at INTEGER NOT NULL,
+    left_at INTEGER`;
+
+const MEMORY_DOCS_COLUMNS = `
+    chat_id INTEGER PRIMARY KEY,
+    content TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    updated_by TEXT`;
+
+const MEMORY_NOTICES_COLUMNS = `
+    chat_id INTEGER NOT NULL,
+    client TEXT NOT NULL,
+    message_id INTEGER NOT NULL,
+    first_history_id INTEGER NOT NULL,
+    sent_at INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, client)`;
+
+const ROUTINES_COLUMNS = `
+    slot INTEGER PRIMARY KEY CHECK (slot = 1),
+    trigger_id TEXT NOT NULL,
+    token_enc TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    test_session TEXT,
+    test_at INTEGER`;
+
+const AGENT_CONFIGS_COLUMNS = `
+    provider TEXT PRIMARY KEY,
+    config_enc TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    hook TEXT`;
+
+const RELAYS_COLUMNS = `
+    slot INTEGER PRIMARY KEY CHECK (slot = 1),
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    last_seen INTEGER,
+    login_failed_at INTEGER,
+    offline_noticed_at INTEGER,
+    runners TEXT`;
+
+const BUSINESS_COLUMNS = `
+    slot INTEGER PRIMARY KEY CHECK (slot = 1),
+    connection_id TEXT NOT NULL UNIQUE,
+    rights TEXT NOT NULL,
+    enabled INTEGER NOT NULL,
+    connected_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL`;
+
+const SCENE_TEMPLATES_COLUMNS = `
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    brief TEXT,
+    definition TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    uses INTEGER NOT NULL DEFAULT 0,
+    kept INTEGER NOT NULL DEFAULT 0,
+    shape TEXT,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL,
+    used INTEGER NOT NULL`;
+
+const PERSONAL_CHATS_COLUMNS = `
+    chat_id INTEGER PRIMARY KEY,
+    title TEXT,
+    username TEXT,
+    updated_at INTEGER NOT NULL`;
+
+/** Each copied table: its user column, and the columns kept (`slot` is set to 1 where it has one). */
+const COPIED: {
+  table: string;
+  columns: string;
+  withoutRowid?: true;
+  user: string;
+  kept: string;
+  slot?: true;
+}[] = [
+  {
+    table: "grants",
+    columns: GRANTS_COLUMNS,
+    user: "user_id",
+    kept: "chat_id, source, visible_from, granted_at",
+  },
+  {
+    table: "memory_docs",
+    columns: MEMORY_DOCS_COLUMNS,
+    user: "user_id",
+    kept: "chat_id, content, updated_at, updated_by",
+  },
+  {
+    table: "memory_notices",
+    columns: MEMORY_NOTICES_COLUMNS,
+    withoutRowid: true,
+    user: "user_id",
+    kept: "chat_id, client, message_id, first_history_id, sent_at",
+  },
+  {
+    table: "routines",
+    columns: ROUTINES_COLUMNS,
+    user: "user_id",
+    kept: "trigger_id, token_enc, updated_at, test_session, test_at",
+    slot: true,
+  },
+  {
+    table: "agent_configs",
+    columns: AGENT_CONFIGS_COLUMNS,
+    withoutRowid: true,
+    user: "user_id",
+    kept: "provider, config_enc, updated_at, hook",
+  },
+  {
+    table: "relays",
+    columns: RELAYS_COLUMNS,
+    user: "user_id",
+    kept: "token_hash, created_at, last_seen, login_failed_at, offline_noticed_at, runners",
+    slot: true,
+  },
+  {
+    table: "business_connections",
+    columns: BUSINESS_COLUMNS,
+    user: "user_id",
+    kept: "connection_id, rights, enabled, connected_at, updated_at",
+    slot: true,
+  },
+  {
+    table: "scene_templates",
+    columns: SCENE_TEMPLATES_COLUMNS,
+    user: "owner",
+    kept: "id, name, title, brief, definition, version, uses, kept, shape, created, updated, used",
+  },
+  {
+    table: "personal_chats",
+    columns: PERSONAL_CHATS_COLUMNS,
+    user: "account_id",
+    kept: "chat_id, title, username, updated_at",
+  },
+];
+
+/**
+ * Tables that keep their shape but for the user column, which goes; with it
+ * the indexes that named it, which SCHEMA makes again without it.
+ */
+const TRIMMED: { table: string; user: string; indexes?: string[] }[] = [
+  { table: "refresh_sessions", user: "user_id" },
+  {
+    table: "agent_sessions",
+    user: "user_id",
+    indexes: ["agent_sessions_by_kind", "agent_sessions_by_provider"],
+  },
+  { table: "relay_jobs", user: "user_id", indexes: ["relay_jobs_by_user"] },
+  { table: "fires", user: "user_id", indexes: ["fires_by_user"] },
+  { table: "claude_chats", user: "user_id" },
+  { table: "guest_calls", user: "user_id" },
+  { table: "memory_history", user: "user_id", indexes: ["memory_history_by_doc"] },
+  { table: "scenes", user: "owner" },
+];
+
+/** The owner's id inside a statement; NULL while the deployment is unbound. */
+const OWNER_ID = "(SELECT user_id FROM owner)";
+
+/**
+ * A chat of the bot's own account that is no longer anyone's: neither the
+ * owner's private chat, nor a group they have a grant for, nor a guest chat.
+ */
+const FOREIGN_CHAT = `chat_id < ${GUEST_BASE} AND chat_id IS NOT ${OWNER_ID}
+  AND chat_id NOT IN (SELECT chat_id FROM grants)`;
+
 const SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
@@ -103,21 +283,12 @@ const SCHEMA: string[] = [
     updated_at INTEGER NOT NULL
   )`,
 
-  `CREATE TABLE IF NOT EXISTS grants (
-    user_id INTEGER NOT NULL,
-    chat_id INTEGER NOT NULL,
-    source TEXT NOT NULL,
-    visible_from INTEGER NOT NULL,
-    granted_at INTEGER NOT NULL,
-    verified_at INTEGER NOT NULL,
-    PRIMARY KEY (user_id, chat_id)
-  ) WITHOUT ROWID`,
-  `CREATE INDEX IF NOT EXISTS grants_by_chat ON grants (chat_id)`,
+  `CREATE TABLE IF NOT EXISTS grants (${GRANTS_COLUMNS})`,
 
   // Keyed by the account the message belongs to, as in Telegram itself: message
-  // ids count per account, and a business connection shows a user's private
+  // ids count per account, and a business connection shows the owner's private
   // chats under the other person's id. 0 is the bot's own account (its DM with
-  // each user, and groups); otherwise the user whose personal chat it is.
+  // the owner, and groups); otherwise the owner's, for their personal chats.
   `CREATE TABLE IF NOT EXISTS messages (${MESSAGES_COLUMNS}
   ) WITHOUT ROWID`,
 
@@ -157,10 +328,6 @@ const SCHEMA: string[] = [
   // a chat, so this turns "since <date>" into a primary-key range and keeps
   // reads proportional to the window searched, not the whole chat. Written at
   // most once per chat per day.
-  // The first message id of each chat on each UTC day. Message ids grow within
-  // a chat, so this turns "since <date>" into a primary-key range and keeps
-  // reads proportional to the window searched, not the whole chat. Written at
-  // most once per chat per day.
   `CREATE TABLE IF NOT EXISTS day_marks (${DAY_MARKS_COLUMNS}
   ) WITHOUT ROWID`,
 
@@ -173,7 +340,6 @@ const SCHEMA: string[] = [
   // its refresh token is current. Written once per refresh, about daily.
   `CREATE TABLE IF NOT EXISTS refresh_sessions (
     id TEXT PRIMARY KEY,
-    user_id INTEGER NOT NULL,
     generation INTEGER NOT NULL,
     rotated_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
@@ -182,63 +348,33 @@ const SCHEMA: string[] = [
     created_at INTEGER
 ) WITHOUT ROWID`,
 
-  // Memory: one Markdown document per user and chat, written by their
-  // assistants. The private chat with the bot is the user's own id.
-  `CREATE TABLE IF NOT EXISTS memory_docs (
-    user_id INTEGER NOT NULL,
-    chat_id INTEGER NOT NULL,
-    content TEXT NOT NULL,
-    updated_at INTEGER NOT NULL,
-    updated_by TEXT,
-    PRIMARY KEY (user_id, chat_id)
-  ) WITHOUT ROWID`,
+  // Memory: one Markdown document per chat, written by the owner's
+  // assistants. The private chat with the bot is the owner's own id.
+  `CREATE TABLE IF NOT EXISTS memory_docs (${MEMORY_DOCS_COLUMNS})`,
 
   // What each document read before a change: for undo. A few per document.
   `CREATE TABLE IF NOT EXISTS memory_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
     chat_id INTEGER NOT NULL,
     content_before TEXT,
     changed_at INTEGER NOT NULL,
     changed_by TEXT
   )`,
-  `CREATE INDEX IF NOT EXISTS memory_history_by_doc ON memory_history (user_id, chat_id, id)`,
+  `CREATE INDEX IF NOT EXISTS memory_history_by_doc ON memory_history (chat_id, id)`,
 
   // The last notice about changes to a document, so changes in quick
   // succession edit one message instead of sending many.
-  `CREATE TABLE IF NOT EXISTS memory_notices (
-    user_id INTEGER NOT NULL,
-    chat_id INTEGER NOT NULL,
-    client TEXT NOT NULL,
-    message_id INTEGER NOT NULL,
-    first_history_id INTEGER NOT NULL,
-    sent_at INTEGER NOT NULL,
-    PRIMARY KEY (user_id, chat_id, client)
-  ) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS memory_notices (${MEMORY_NOTICES_COLUMNS}) WITHOUT ROWID`,
 
-  // The user's Claude Code routine, started when they tag Claude in Telegram.
+  // The owner's Claude Code routine, started when they tag Claude in Telegram.
   // The API token is encrypted with a key derived from the bot token.
-  `CREATE TABLE IF NOT EXISTS routines (
-    user_id INTEGER PRIMARY KEY,
-    trigger_id TEXT NOT NULL,
-    token_enc TEXT NOT NULL,
-    updated_at INTEGER NOT NULL,
-    test_session TEXT,
-    test_at INTEGER
-  )`,
+  `CREATE TABLE IF NOT EXISTS routines (${ROUTINES_COLUMNS})`,
 
   // Other providers' settings (src/agents/openai.ts): one encrypted JSON per
-  // user and provider, kept when the user switches to another one. `hook`: a
-  // hash of the path the provider's webhooks come to, which finds the user
+  // provider, kept when the owner switches to another one. `hook`: a hash of
+  // the path the provider's webhooks come to, which finds the provider
   // without decrypting anything.
-  `CREATE TABLE IF NOT EXISTS agent_configs (
-    user_id INTEGER NOT NULL,
-    provider TEXT NOT NULL,
-    config_enc TEXT NOT NULL,
-    updated_at INTEGER NOT NULL,
-    hook TEXT,
-    PRIMARY KEY (user_id, provider)
-  ) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS agent_configs (${AGENT_CONFIGS_COLUMNS}) WITHOUT ROWID`,
   `CREATE INDEX IF NOT EXISTS agent_configs_by_hook ON agent_configs (hook)`,
 
   // Sessions under ids the Worker gives them (oa_…, cx_…), and the provider's
@@ -252,7 +388,6 @@ const SCHEMA: string[] = [
   // sessions started from Telegram, whose start in `fires` says it.
   `CREATE TABLE IF NOT EXISTS agent_sessions (
     id TEXT PRIMARY KEY,
-    user_id INTEGER NOT NULL,
     provider TEXT NOT NULL,
     external_id TEXT,
     kind TEXT NOT NULL,
@@ -265,14 +400,13 @@ const SCHEMA: string[] = [
     sandboxed INTEGER
   ) WITHOUT ROWID`,
   // The hourly cap on tasks, and a provider's sessions found by its own id.
-  `CREATE INDEX IF NOT EXISTS agent_sessions_by_kind ON agent_sessions (user_id, kind, created_at)`,
-  `CREATE INDEX IF NOT EXISTS agent_sessions_by_provider ON agent_sessions (user_id, provider, external_id)`,
+  `CREATE INDEX IF NOT EXISTS agent_sessions_by_kind ON agent_sessions (kind, created_at)`,
+  `CREATE INDEX IF NOT EXISTS agent_sessions_by_provider ON agent_sessions (provider, external_id)`,
 
-  // Chats where a tag starts the routine, and for whom: one user per chat,
-  // whoever turned it on first. `others`: tags from other members count too.
+  // Chats where a tag starts the owner's assistant. `others`: tags from other
+  // members count too.
   `CREATE TABLE IF NOT EXISTS claude_chats (
     chat_id INTEGER PRIMARY KEY,
-    user_id INTEGER NOT NULL,
     others INTEGER NOT NULL DEFAULT 0,
     others_limit INTEGER NOT NULL DEFAULT 20,
     since INTEGER NOT NULL
@@ -286,7 +420,6 @@ const SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS fires (
     chat_id INTEGER NOT NULL,
     message_id INTEGER NOT NULL,
-    user_id INTEGER NOT NULL,
     by_other INTEGER NOT NULL,
     status TEXT NOT NULL,
     session_id TEXT,
@@ -298,21 +431,13 @@ const SCHEMA: string[] = [
     charged INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (chat_id, message_id)
   ) WITHOUT ROWID`,
-  `CREATE INDEX IF NOT EXISTS fires_by_user ON fires (user_id, at)`,
+  `CREATE INDEX IF NOT EXISTS fires_by_at ON fires (at)`,
 
-  // The user's relay: a machine signed in to Claude Code that passes messages
+  // The owner's relay: a machine signed in to Claude Code that passes messages
   // into cloud sessions (`claude -p --cloud`), and runs Codex if it has it.
   // Only a hash of its token is kept. `runners`: what it said it can run, comma
   // separated; null from a relay too old to say, which runs Claude only.
-  `CREATE TABLE IF NOT EXISTS relays (
-    user_id INTEGER PRIMARY KEY,
-    token_hash TEXT NOT NULL UNIQUE,
-    created_at INTEGER NOT NULL,
-    last_seen INTEGER,
-    login_failed_at INTEGER,
-    offline_noticed_at INTEGER,
-    runners TEXT
-  )`,
+  `CREATE TABLE IF NOT EXISTS relays (${RELAYS_COLUMNS})`,
 
   // Messages for the relay to pass on, and answers to them. `origin` is who
   // stands behind the message by the bot's own records, never by the sender's word.
@@ -320,7 +445,6 @@ const SCHEMA: string[] = [
   // that runner's settings as JSON (model, sandbox, working directory).
   `CREATE TABLE IF NOT EXISTS relay_jobs (
     id TEXT PRIMARY KEY,
-    user_id INTEGER NOT NULL,
     target_session TEXT NOT NULL,
     body TEXT NOT NULL,
     origin TEXT NOT NULL,
@@ -339,12 +463,11 @@ const SCHEMA: string[] = [
     created_at INTEGER NOT NULL,
     taken_at INTEGER
   ) WITHOUT ROWID`,
-  `CREATE INDEX IF NOT EXISTS relay_jobs_by_user ON relay_jobs (user_id, status, created_at)`,
   `CREATE INDEX IF NOT EXISTS relay_jobs_by_status ON relay_jobs (status, created_at)`,
 
   // Chats the bot was called in without being a member (guest mode). Such a
   // chat's id may coincide with one of the bot's own chats, so each gets a key
-  // of its own (GUEST_BASE + id, see src/store.ts) under which its holder
+  // of its own (GUEST_BASE + id, see src/store.ts) under which its switch
   // (`claude_chats`), its starts (`fires`) and its relay jobs are filed.
   `CREATE TABLE IF NOT EXISTS guest_chats (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -359,7 +482,6 @@ const SCHEMA: string[] = [
   // message carries now, and `scene_id` the scene that runs on it, if any.
   `CREATE TABLE IF NOT EXISTS guest_calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
     chat_key INTEGER NOT NULL,
     query_id TEXT NOT NULL UNIQUE,
     inline_message_id TEXT,
@@ -378,16 +500,9 @@ const SCHEMA: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS guest_calls_by_inline ON guest_calls (inline_message_id)`,
 
-  // A user's Telegram Business connection: the bot reads their private chats,
-  // and acts in them only as far as `rights` (set by the user in Telegram) allow.
-  `CREATE TABLE IF NOT EXISTS business_connections (
-    user_id INTEGER PRIMARY KEY,
-    connection_id TEXT NOT NULL UNIQUE,
-    rights TEXT NOT NULL,
-    enabled INTEGER NOT NULL,
-    connected_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-  )`,
+  // The owner's Telegram Business connection: the bot reads their private chats,
+  // and acts in them only as far as `rights` (set by the owner in Telegram) allow.
+  `CREATE TABLE IF NOT EXISTS business_connections (${BUSINESS_COLUMNS})`,
 
   // Scenes: a message whose state and rules live here, run by the bot on every
   // press, vote or reply (src/bot/scenes.ts). `def` is the compiled definition;
@@ -395,12 +510,11 @@ const SCHEMA: string[] = [
   // a write. `messages` lists the scene's live messages, the first being the
   // main one (`view` is what it shows); `posts` the times of recent posts.
   // `session_id` takes the owner's wakes, `others_session_id` third parties':
-  // the session the user works in never hears a third party.
+  // the session the owner works in never hears a third party.
   `CREATE TABLE IF NOT EXISTS scenes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     chat_id INTEGER NOT NULL,
     thread_id INTEGER,
-    owner INTEGER NOT NULL,
     session_id TEXT,
     others_session_id TEXT,
     agent TEXT,
@@ -451,7 +565,7 @@ const SCHEMA: string[] = [
     PRIMARY KEY (scene_id, seq)
   ) WITHOUT ROWID`,
 
-  // Saved scenes: each user's library of definitions, as written (not
+  // Saved scenes: the owner's library of definitions, as written (not
   // compiled), to start again or change. create_scene saves every new one.
   // `version` makes a change conditional on what its writer read; `used` is
   // when one last started a scene, for making room in a full library, where
@@ -459,22 +573,7 @@ const SCHEMA: string[] = [
   // `shape` is a hash of the definition but for its title and state, which a
   // start from a saved scene may change: a scene that differs only there is
   // not saved again.
-  `CREATE TABLE IF NOT EXISTS scene_templates (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    owner INTEGER NOT NULL,
-    name TEXT NOT NULL,
-    title TEXT NOT NULL,
-    brief TEXT,
-    definition TEXT NOT NULL,
-    version INTEGER NOT NULL DEFAULT 1,
-    uses INTEGER NOT NULL DEFAULT 0,
-    kept INTEGER NOT NULL DEFAULT 0,
-    shape TEXT,
-    created INTEGER NOT NULL,
-    updated INTEGER NOT NULL,
-    used INTEGER NOT NULL,
-    UNIQUE (owner, name)
-  )`,
+  `CREATE TABLE IF NOT EXISTS scene_templates (${SCENE_TEMPLATES_COLUMNS})`,
   // Earlier versions of each saved scene: the last few, to read or go back to.
   `CREATE TABLE IF NOT EXISTS scene_template_history (
     template_id INTEGER NOT NULL,
@@ -485,14 +584,7 @@ const SCHEMA: string[] = [
   ) WITHOUT ROWID`,
 
   // Who each personal chat is with, for listings and resolving names.
-  `CREATE TABLE IF NOT EXISTS personal_chats (
-    account_id INTEGER NOT NULL,
-    chat_id INTEGER NOT NULL,
-    title TEXT,
-    username TEXT,
-    updated_at INTEGER NOT NULL,
-    PRIMARY KEY (account_id, chat_id)
-  ) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS personal_chats (${PERSONAL_CHATS_COLUMNS})`,
 ];
 
 /**
@@ -510,7 +602,10 @@ const UPGRADES: {
   target: number;
   check?: (db: D1Database, hint: number | null) => Promise<void>;
   alter?: string[];
-  rebuild?: (db: D1Database, hint: number | null) => D1PreparedStatement[];
+  rebuild?: (
+    db: D1Database,
+    hint: number | null,
+  ) => D1PreparedStatement[] | Promise<D1PreparedStatement[]>;
 }[] = [
   { target: 2, alter: ["ALTER TABLE users ADD COLUMN connected_at INTEGER"] },
   {
@@ -686,6 +781,66 @@ const UPGRADES: {
           ]),
     ],
   },
+  {
+    // One owner: only their rows stay, and nothing names a user any more.
+    // Other accounts' messages are many, and go by the nightly sweep
+    // (Store.sweepForeignAccounts), not in one transaction here.
+    target: 29,
+    rebuild: async (db) => {
+      const { results } = await db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .all<{ name: string }>();
+      // A database from before a table existed gets it from SCHEMA, already new.
+      const has = new Set(results.map((row) => row.name));
+      const sql: string[] = [];
+      for (const t of COPIED.filter((t) => has.has(t.table))) {
+        const columns = t.slot ? `slot, ${t.kept}` : t.kept;
+        const values = t.slot ? `1, ${t.kept}` : t.kept;
+        sql.push(
+          `CREATE TABLE ${t.table}_v29 (${t.columns})${t.withoutRowid ? " WITHOUT ROWID" : ""}`,
+          `INSERT INTO ${t.table}_v29 (${columns})
+           SELECT ${values} FROM ${t.table} WHERE ${t.user} = ${OWNER_ID}`,
+          `DROP TABLE ${t.table}`,
+          `ALTER TABLE ${t.table}_v29 RENAME TO ${t.table}`,
+        );
+      }
+      if (has.has("scenes")) {
+        sql.push(
+          ...["scene_links", "scene_events"].map(
+            (table) =>
+              `DELETE FROM ${table} WHERE scene_id IN
+               (SELECT id FROM scenes WHERE owner IS NOT ${OWNER_ID})`,
+          ),
+        );
+      }
+      if (has.has("scene_template_history")) {
+        sql.push(
+          `DELETE FROM scene_template_history
+           WHERE template_id NOT IN (SELECT id FROM scene_templates)`,
+        );
+      }
+      for (const t of TRIMMED.filter((t) => has.has(t.table))) {
+        sql.push(
+          ...(t.indexes ?? []).map((index) => `DROP INDEX IF EXISTS ${index}`),
+          `DELETE FROM ${t.table} WHERE ${t.user} IS NOT ${OWNER_ID}`,
+          `ALTER TABLE ${t.table} DROP COLUMN ${t.user}`,
+        );
+      }
+      // Groups nobody has a grant for any more, and other users' private chats.
+      for (const table of [
+        "claude_chats",
+        "fires",
+        "button_presses",
+        "reactions",
+        "topics",
+        "chats",
+      ]) {
+        if (has.has(table)) sql.push(`DELETE FROM ${table} WHERE ${FOREIGN_CHAT}`);
+      }
+      sql.push("DELETE FROM meta WHERE key LIKE 'limit_prompt:%'", "DROP TABLE IF EXISTS users");
+      return sql.map((statement) => db.prepare(statement));
+    },
+  },
 ];
 
 const ready = new WeakSet<D1Database>();
@@ -728,7 +883,7 @@ async function migrate(db: D1Database, hint: number | null): Promise<void> {
           db
             .prepare("INSERT INTO meta (key, value) VALUES (?, '1')")
             .bind(`upgrade_${step.target}`),
-          ...step.rebuild(db, hint),
+          ...(await step.rebuild(db, hint)),
         ])
         .catch(async (error: unknown) => {
           // Fine only if another isolate claimed this step: its claim commits with its rebuild.

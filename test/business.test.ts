@@ -456,12 +456,8 @@ describe("personal chats: review fixes", () => {
     expect((await put()).status).toBe(200);
   });
 
-  it("a stored connection of someone but the owner keeps nothing, even without word from Telegram", async () => {
+  it("a connection of someone but the owner keeps nothing, even without word from Telegram", async () => {
     await aliceConnected(ALL);
-    // As one from before the deployment had a single owner.
-    h.db.raw.exec(`INSERT INTO business_connections
-      (user_id, connection_id, rights, enabled, connected_at, updated_at)
-      VALUES (${BOB.id}, 'bc-${BOB.id}', '{}', 1, 1, 1)`);
     await h.businessSay(BOB, ANNA, "not for this bot");
     const count = (table: string, column: string) =>
       (
@@ -470,8 +466,7 @@ describe("personal chats: review fixes", () => {
         }
       ).n;
     expect(count("messages", "account_id")).toBe(0);
-    expect(count("personal_chats", "account_id")).toBe(0);
-    expect(count("business_connections", "user_id")).toBe(0);
+    expect(h.db.raw.query("SELECT chat_id FROM personal_chats").all()).toEqual([]);
   });
 
   it("a stranger's name cannot break out of its quotes", async () => {

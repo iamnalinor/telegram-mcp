@@ -56,7 +56,7 @@ export async function loadOpenAI(
   key: CryptoKey,
   userId: number,
 ): Promise<OpenAIConfig | "none" | "broken"> {
-  const sealed = await store.getAgentConfig(userId, "openai");
+  const sealed = await store.getAgentConfig("openai");
   if (!sealed) return "none";
   const plain = await decrypt(key, sealed, sealedFor(userId));
   if (!plain) return "broken";
@@ -81,7 +81,6 @@ export async function saveOpenAI(
   // The first save gives the webhooks their address, kept from then on.
   const saved = { ...config, webhookPath: config.webhookPath ?? randomId(24) };
   await store.setAgentConfig(
-    userId,
     "openai",
     await encrypt(key, JSON.stringify(saved), sealedFor(userId)),
     await hookHash(saved.webhookPath),
@@ -215,7 +214,6 @@ async function open(
   const { token, expiresAt, signIn, version } = await mintSessionToken(ctx, holder, id);
   await ctx.store.reserveAgentSession({
     id,
-    user_id: holder,
     provider: "openai",
     kind: p.kind,
     token_exp: expiresAt,
@@ -252,18 +250,18 @@ async function open(
 
 /**
  * Whether the token the session was last handed still works: its sign-in not
- * ended, the user not disconnected since. A session whose token does not is
+ * ended, the owner not disconnected since. A session whose token does not is
  * cut off from this MCP; whatever is passed into it would be a paid turn that
  * can do nothing.
  */
-async function tokenStands(ctx: AgentContext, holder: number, row: AgentSession) {
+async function tokenStands(ctx: AgentContext, row: AgentSession) {
   if (!row.signin) return false;
-  const state = await ctx.store.tokenState(holder, row.signin);
+  const state = await ctx.store.tokenState(row.signin);
   return state?.token_version === row.token_version && state.session_revoked === 0;
 }
 
-async function username(ctx: AgentContext, holder: number): Promise<string | null> {
-  return (await ctx.store.getUser(holder))?.username ?? null;
+async function username(ctx: AgentContext): Promise<string | null> {
+  return (await ctx.store.getOwner())?.username ?? null;
 }
 
 const DAY = 86_400;
@@ -284,7 +282,7 @@ export const openai: Provider = {
     const result = await open(ctx, holder, config, {
       kind: "chat",
       key: requestKey(request),
-      instructions: assistantPrompt(await username(ctx, holder), OPENAI_PREAMBLE),
+      instructions: assistantPrompt(await username(ctx), OPENAI_PREAMBLE),
       origin: request.kind === "test" || request.by === "session" ? "unknown" : request.by,
       fire:
         request.kind === "message" ? { chat: request.chat, message: request.message } : undefined,
@@ -295,11 +293,11 @@ export const openai: Provider = {
   },
 
   async deliver(ctx, holder, delivery) {
-    const row = await ctx.store.getAgentSession(holder, delivery.session);
+    const row = await ctx.store.getAgentSession(delivery.session);
     const config = await loadOpenAI(ctx.store, ctx.config.secretKey, holder);
     if (!row?.external_id || typeof config === "string") return { ok: false, reach: "none" };
     // Its sign-in ended or the user disconnected: it cannot use the tools, so a new session takes it.
-    if (!(await tokenStands(ctx, holder, row))) return { ok: false, reach: "none" };
+    if (!(await tokenStands(ctx, row))) return { ok: false, reach: "none" };
     const path = `/${encodeURIComponent(row.external_id)}`;
     // Gone at OpenAI (404, 410): a new session takes it, told which one it continues. Any other
     // failure — a rate limit, an outage, a refused key — would fail a new session the same way.
@@ -323,12 +321,11 @@ export const openai: Provider = {
     const body = `Your session id: ${row.id}\n${await delivery.envelope(ask)}`;
     // The running agent may call MCP before the events request returns.
     await ctx.store.enqueueJob(
-      { ...delivery.job, id: ask, user_id: holder, target_session: row.id, body },
+      { ...delivery.job, id: ask, target_session: row.id, body },
       "posting",
     );
     const posted = await call(config.key, `${path}/events`, inputEvent(body));
     await ctx.store.settleOpenAIDelivery(
-      holder,
       ask,
       posted.ok ? "done" : posted.reason === "other" ? "failed" : "rejected",
     );
