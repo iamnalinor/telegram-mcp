@@ -97,7 +97,7 @@ describe("setting OpenAI up", () => {
     };
     expect(row.provider).toBe("openai");
     expect(row.config_enc).not.toContain(KEY);
-    const user = h.db.raw.query("SELECT active_provider FROM users WHERE user_id = 111").get();
+    const user = h.db.raw.query("SELECT active_provider FROM owner WHERE user_id = 111").get();
     expect(user).toEqual({ active_provider: "openai" });
     // The private chat answers from now on.
     expect(h.db.raw.query("SELECT user_id FROM claude_chats WHERE chat_id = 111").get()).toEqual({
@@ -861,7 +861,7 @@ describe("switching providers", () => {
     screen = await press("m:as");
     expect(String(screen!.text)).toContain("✓ OpenAI");
     await press("m:ap:claude");
-    expect(h.db.raw.query("SELECT active_provider FROM users WHERE user_id = 111").get()).toEqual({
+    expect(h.db.raw.query("SELECT active_provider FROM owner WHERE user_id = 111").get()).toEqual({
       active_provider: "claude",
     });
     expect(h.db.raw.query("SELECT * FROM agent_configs").all()).toHaveLength(1);
@@ -881,7 +881,7 @@ describe("switching providers", () => {
     await press("m:oadel");
     await press("m:oadely");
     expect(h.db.raw.query("SELECT * FROM agent_configs").get()).toBeNull();
-    expect(h.db.raw.query("SELECT active_provider FROM users WHERE user_id = 111").get()).toEqual({
+    expect(h.db.raw.query("SELECT active_provider FROM owner WHERE user_id = 111").get()).toEqual({
       active_provider: "claude",
     });
     // Claude is still set up: the chats it answers in stay.
@@ -891,7 +891,7 @@ describe("switching providers", () => {
   it("starts nothing while no assistant is chosen, and says so", async () => {
     await h.say(dm(ALICE), ALICE, `${TRIGGER} ${TOKEN}`);
     await h.say(dm(ALICE), ALICE, KEY);
-    h.db.raw.exec("UPDATE users SET active_provider = NULL");
+    h.db.raw.exec("UPDATE owner SET active_provider = NULL");
     h.fires.length = 0;
     const before = starts().length;
     await h.say(dm(ALICE), ALICE, "hello");

@@ -155,15 +155,15 @@ describe("the access report", () => {
 describe("reading and driving a scene", () => {
   it("only the owner reads a scene", async () => {
     const id = idOf(await create(COUNTER));
-    await h.say(dm(BOB), BOB, "/start");
-    const bob = (await h.connect(BOB)).access_token;
+    // As one left from before the deployment had a single owner.
+    h.db.raw.exec(`UPDATE scenes SET owner = ${BOB.id}`);
     for (const [tool, args] of [
       ["get_scene", {}],
       ["update_scene", { finish: true }],
       ["wait_for_scene", { timeout_seconds: 1 }],
     ] as const) {
-      const theirs = await h.tool(bob, tool, { scene: id, ...args });
-      const missing = await h.tool(bob, tool, { scene: id + 100, ...args });
+      const theirs = await h.tool(alice, tool, { scene: id, ...args });
+      const missing = await h.tool(alice, tool, { scene: id + 100, ...args });
       expect(theirs).toMatchObject({ isError: true, text: "No such scene." });
       expect(missing.text).toBe(theirs.text);
     }

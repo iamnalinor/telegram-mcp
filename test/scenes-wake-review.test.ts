@@ -428,15 +428,12 @@ describe("waking from every source", () => {
     expect(h.fires).toHaveLength(0);
   });
 
-  it("an owner taken off the allowlist wakes nobody, and the rule waits", async () => {
+  it("a scene of someone but the deployment's owner wakes nobody, and the rule waits", async () => {
     const at = await create();
-    h.restore();
-    const db = h.db;
-    h = new Harness({ ALLOWED_USER_IDS: String(BOB.id) });
-    h.db = db;
-    h.env.DB = db.asD1();
+    // As one left from before the deployment had a single owner.
+    h.db.raw.exec(`UPDATE scenes SET owner = ${BOB.id}`);
     // Something is set up, but cannot be reached: refused, to be tried again, not run unwoken.
-    expect((await press(ALICE, at)).text).toBe("Nobody can answer right now. Try again later.");
+    expect((await press(BOB, at)).text).toBe("Nobody can answer right now. Try again later.");
     expect(JSON.parse(scene(at.id).state)).toMatchObject({ n: 0 });
     expect(h.fires).toHaveLength(0);
   });
@@ -570,10 +567,9 @@ describe("the tools' and menu's minor findings", () => {
 
   it("state and act on someone else's scene are no such scene", async () => {
     const at = await create();
-    await h.say(dm(BOB), BOB, "/start");
-    const bob = (await h.connect(BOB)).access_token;
+    h.db.raw.exec(`UPDATE scenes SET owner = ${BOB.id}`);
     for (const args of [{ state: { n: 5 } }, { act: { name: "say" } }]) {
-      expect(await h.tool(bob, "update_scene", { scene: at.id, ...args })).toMatchObject({
+      expect(await h.tool(alice, "update_scene", { scene: at.id, ...args })).toMatchObject({
         isError: true,
         text: "No such scene.",
       });

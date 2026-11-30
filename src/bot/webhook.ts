@@ -19,7 +19,7 @@
 
 import { rightsOf } from "../access";
 import { nowSeconds, timingSafeEqual } from "../crypto";
-import { isAllowed } from "../env";
+import { isOwner, ownerConnected } from "../context";
 import { holdsSecret } from "../secrets";
 import { TelegramError } from "../telegram/api";
 import { isTelegramIp } from "../telegram/ip";
@@ -38,7 +38,7 @@ import {
   type WidgetQuery,
 } from "../telegram/types";
 import { BOT_ACCOUNT, type Guard } from "../store";
-import { hasConnected, type BotContext, type WebhookReply } from "./context";
+import { notOwnerText, type BotContext, type WebhookReply } from "./context";
 import { handleAssistantButton, handleChatShared, handleCommand, handleRevoke } from "./commands";
 import { handleMemoryUndo, handleMenu, takeLimitAnswer } from "./menu";
 import { handleGuestPress, onGuestMessage } from "./guest";
@@ -65,7 +65,7 @@ function webhookAllowed(request: Request, ctx: Pick<BotContext, "config">): bool
 /** Which guard a chat's messages are written under, or null when they never are. */
 function guardFor(ctx: BotContext, message: Message): Guard | null {
   const chat = message.chat;
-  if (chat.type === "private") return isAllowed(ctx.config, chat.id) ? "dm" : null;
+  if (chat.type === "private") return isOwner(ctx, chat.id) ? "dm" : null;
   if (chat.type === "group" || chat.type === "supergroup") return "group";
   return null;
 }
@@ -116,6 +116,16 @@ async function onMessage(
     holdsSecret(message.text ?? message.caption)
   ) {
     return handleSecret(ctx, { ...message, from: message.from });
+  }
+
+  // Nobody owns the bot yet: whoever writes to it hears how to claim it.
+  if (!ctx.owner && !edited && message.chat.type === "private" && message.from) {
+    return {
+      method: "sendMessage",
+      chat_id: message.chat.id,
+      text: notOwnerText(ctx, message.from),
+      parse_mode: "HTML",
+    };
   }
 
   const guard = guardFor(ctx, message);
@@ -195,13 +205,13 @@ async function onMyChatMember(
   const isAdmin = now === "administrator" || now === "creator";
 
   if (!present(was)) {
-    // Just added. Whoever added the bot gets access, if they may use it at all.
+    // Just added. The owner adding the bot gets access; anyone else, nothing.
     const adder = update.from;
-    if (!isAllowed(ctx.config, adder.id) || adder.is_bot) {
+    if (!isOwner(ctx, adder.id) || adder.is_bot) {
       await ctx.api.call("leaveChat", { chat_id: chat.id }).catch(() => undefined);
       return null;
     }
-    if (!(await hasConnected(ctx, adder.id))) {
+    if (!ownerConnected(ctx)) {
       // Say why before going, so the adder knows what to do.
       await ctx.api
         .call("sendMessage", {
@@ -293,13 +303,11 @@ async function onCallback(ctx: BotContext, query: CallbackQuery): Promise<Webhoo
 
   const revoke = /^rv:(-?\d+)$/.exec(data);
   if (revoke) {
-    if (!isAllowed(ctx.config, query.from.id)) {
+    if (!isOwner(ctx, query.from.id)) {
       return {
         method: "answerCallbackQuery",
         callback_query_id: query.id,
-        text: texts(query.from.language_code)
-          .notAllowed(query.from.id)
-          .replace(/<[^>]+>/g, ""),
+        text: notOwnerText(ctx, query.from).replace(/<[^>]+>/g, ""),
       };
     }
     return handleRevoke(ctx, query, Number(revoke[1]));
@@ -387,9 +395,9 @@ async function onBusinessConnection(
   });
 
   connectionOwners.delete(connection.id);
-  if (!isAllowed(ctx.config, owner.id)) {
+  if (!isOwner(ctx, owner.id)) {
     await ctx.store.dropPersonal(owner.id);
-    return connection.is_enabled ? say(t.notAllowed(owner.id)) : null;
+    return connection.is_enabled ? say(notOwnerText(ctx, owner)) : null;
   }
   if (!connection.is_enabled) {
     await ctx.store.dropPersonal(owner.id);
@@ -421,7 +429,7 @@ async function onBusinessConnection(
       read: rights.can_read_messages === true,
       delete: rights.can_delete_sent_messages === true,
       retention: ctx.config.retentionDays,
-      signedIn: await hasConnected(ctx, owner.id),
+      signedIn: ownerConnected(ctx),
     }),
   );
 }
@@ -435,8 +443,8 @@ async function onBusinessMessage(
   if (message.chat.type !== "private") return;
   const owner = await ownerOf(ctx, message.business_connection_id);
   if (owner === null) return;
-  if (!isAllowed(ctx.config, owner)) {
-    // Taken off the allowlist since connecting: nothing of theirs may stay.
+  if (!isOwner(ctx, owner)) {
+    // Not the owner (any more): nothing of theirs may stay.
     connectionOwners.delete(message.business_connection_id!);
     await ctx.store.dropPersonal(owner);
     return;

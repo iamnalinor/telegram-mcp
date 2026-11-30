@@ -83,14 +83,13 @@ describe("memory tool", () => {
     );
   });
 
-  it("keeps memory for a group the user is in, and refuses other chats and personal ones", async () => {
+  it("keeps memory for a connected group, and refuses chats the bot was not given", async () => {
     await h.addBot(TEAM, ALICE);
     expect(
       (await memory({ command: "create", chat: "Team chat", text: "@kolya — frontend" })).isError,
     ).toBe(false);
-    const bob = (await h.connect(BOB)).access_token;
-    expect((await memory({ command: "view", chat: TEAM.id }, bob)).isError).toBe(true);
-    expect((await memory({ command: "view", chat: "me" }, bob)).text).toContain("no memory");
+    expect((await memory({ command: "view", chat: -1009 })).isError).toBe(true);
+    expect((await memory({ command: "view", chat: "me" })).text).toContain("no memory");
   });
 
   it("refuses a document over the limit", async () => {
@@ -169,13 +168,17 @@ describe("memory notices", () => {
     expect((await memory({ command: "view", chat: "me" })).text).toContain("no memory");
   });
 
-  it("refuses an undo for someone else's change", async () => {
-    const bob = (await h.connect(BOB)).access_token;
-    await memory({ command: "create", chat: "me", text: "bob's" }, bob);
+  it("refuses an undo of a change that is not the owner's", async () => {
+    // As one left from before the deployment had a single owner.
+    h.db.raw.exec(`INSERT INTO memory_docs (user_id, chat_id, content, updated_at)
+      VALUES (${BOB.id}, ${BOB.id}, 'bob''s', 1);
+      INSERT INTO memory_history (user_id, chat_id, content_before, changed_at)
+      VALUES (${BOB.id}, ${BOB.id}, NULL, 1);`);
     const id = (h.db.raw.query("SELECT id FROM memory_history").get() as { id: number }).id;
     const answer = await press(`mu:${id}:${id}`);
     expect(answer.text).toContain("too old");
-    expect((await memory({ command: "view", chat: "me" }, bob)).text).toContain("bob's");
+    const doc = h.db.raw.query("SELECT content FROM memory_docs").get();
+    expect(doc).toEqual({ content: "bob's" });
   });
 });
 

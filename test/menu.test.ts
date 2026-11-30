@@ -35,7 +35,9 @@ async function press(user: { id: number }, data: string, id = "q1") {
 }
 
 describe("menu", () => {
-  it("/start before any assistant signed in offers only how to connect", async () => {
+  it("/start before the owner signed an assistant in offers only how to connect", async () => {
+    h.restore();
+    h = new Harness({ OWNER_USER_ID: String(ALICE.id) });
     const reply = (await h.say(dm(ALICE), ALICE, "/start"))._reply as Reply;
     expect(reply.method).toBe("sendMessage");
     expect(reply.text).toContain("<code>111</code>");
@@ -81,18 +83,16 @@ describe("menu", () => {
     expect(String(screen!.text)).toContain("/connect@test_mcp_bot");
   });
 
-  it("shows the list, not the group, to someone without access to it", async () => {
+  it("shows nothing to someone else and lets them revoke nothing", async () => {
     await h.addBot(TEAM, ALICE);
-    h.markConnected(BOB);
-    const screen = await press(BOB, `m:g:${TEAM.id}`);
-    expect(String(screen!.text)).not.toContain("Team chat");
+    expect(await press(BOB, `m:g:${TEAM.id}`)).toBeUndefined();
     await press(BOB, `m:rv:${TEAM.id}`, "q2");
     const grants = h.db.raw.query("SELECT COUNT(*) AS n FROM grants").get() as { n: number };
     expect(grants.n).toBe(1);
   });
 
   it("ignores menu presses on messages outside the presser's private chat", async () => {
-    h.markConnected(ALICE, BOB);
+    h.markConnected(ALICE);
     for (const chat of [TEAM, dm(BOB)]) {
       await h.update({
         callback_query: {

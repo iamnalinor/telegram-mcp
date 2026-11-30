@@ -14,7 +14,7 @@
  *   - Small, rarely written tables (grants, presses) get the indexes they need.
  */
 
-const SCHEMA_VERSION = 27;
+const SCHEMA_VERSION = 28;
 
 const MESSAGES_COLUMNS = `
     account_id INTEGER NOT NULL DEFAULT 0,
@@ -62,25 +62,35 @@ const DAY_MARKS_COLUMNS = `
     first_id INTEGER NOT NULL,
     PRIMARY KEY (account_id, chat_id, day)`;
 
+// The one account the deployment belongs to (src/context.ts); no row until it is bound.
+const OWNER_COLUMNS = `
+    slot INTEGER PRIMARY KEY CHECK (slot = 1),
+    user_id INTEGER NOT NULL,
+    username TEXT,
+    first_name TEXT,
+    language TEXT,
+    token_version INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    -- When the owner first signed an assistant in. Groups are linked only after that.
+    connected_at INTEGER,
+    -- Whose sessions new starts go to (src/agents/route.ts); null: none chosen, nothing starts.
+    active_provider TEXT,
+    openai_transcription INTEGER NOT NULL DEFAULT 1,
+    -- What the bot does when someone else adds it to a group: 'notify' or 'leave'.
+    stranger_adds TEXT NOT NULL DEFAULT 'notify'`;
+
+/** The columns `owner` takes over from the `users` table of version 27. */
+const USER_COLUMNS =
+  "user_id, username, first_name, language, token_version, created_at, connected_at, " +
+  "active_provider, openai_transcription";
+
 const SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   ) WITHOUT ROWID`,
 
-  `CREATE TABLE IF NOT EXISTS users (
-    user_id INTEGER PRIMARY KEY,
-    username TEXT,
-    first_name TEXT,
-    language TEXT,
-    token_version INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL,
-    -- When the user first signed an assistant in. Only such users may link groups.
-    connected_at INTEGER,
-    -- Whose sessions new starts go to (src/agents/route.ts); null: none chosen, nothing starts.
-    active_provider TEXT,
-    openai_transcription INTEGER NOT NULL DEFAULT 1
-  )`,
+  `CREATE TABLE IF NOT EXISTS owner (${OWNER_COLUMNS})`,
 
   `CREATE TABLE IF NOT EXISTS chats (
     chat_id INTEGER PRIMARY KEY,
@@ -488,27 +498,35 @@ const SCHEMA: string[] = [
 /**
  * Steps bringing a database from the version before `target` up to it.
  *
- * `alter` statements run one by one and tolerate a racing isolate's
- * "duplicate column", and a table an older version never had: SCHEMA creates
- * it afterwards, already with the column. `rebuild` runs as one transaction
- * whose first statement claims the step in `meta`: a second isolate fails on
- * that claim and rolls back, so a table is never rebuilt twice.
+ * `check` runs first and throws when the step cannot be taken as the data
+ * stands, before anything of it is written. `alter` statements run one by one
+ * and tolerate a racing isolate's "duplicate column", and a table an older
+ * version never had: SCHEMA creates it afterwards, already with the column.
+ * `rebuild` runs as one transaction whose first statement claims the step in
+ * `meta`: a second isolate fails on that claim and rolls back, so a table is
+ * never rebuilt twice. `hint` is the owner the environment names, if any.
  */
-const UPGRADES: { target: number; alter?: string[]; rebuild?: string[] }[] = [
+const UPGRADES: {
+  target: number;
+  check?: (db: D1Database, hint: number | null) => Promise<void>;
+  alter?: string[];
+  rebuild?: (db: D1Database, hint: number | null) => D1PreparedStatement[];
+}[] = [
   { target: 2, alter: ["ALTER TABLE users ADD COLUMN connected_at INTEGER"] },
   {
     // account_id joins the primary keys, which SQLite can only do by copying the table.
     target: 4,
-    rebuild: [
-      `CREATE TABLE messages_v4 (${MESSAGES_COLUMNS}) WITHOUT ROWID`,
-      `INSERT INTO messages_v4 (${V2_MESSAGE_COLUMNS}) SELECT ${V2_MESSAGE_COLUMNS} FROM messages`,
-      "DROP TABLE messages",
-      "ALTER TABLE messages_v4 RENAME TO messages",
-      `CREATE TABLE day_marks_v4 (${DAY_MARKS_COLUMNS}) WITHOUT ROWID`,
-      "INSERT INTO day_marks_v4 (chat_id, day, first_id) SELECT chat_id, day, first_id FROM day_marks",
-      "DROP TABLE day_marks",
-      "ALTER TABLE day_marks_v4 RENAME TO day_marks",
-    ],
+    rebuild: (db) =>
+      [
+        `CREATE TABLE messages_v4 (${MESSAGES_COLUMNS}) WITHOUT ROWID`,
+        `INSERT INTO messages_v4 (${V2_MESSAGE_COLUMNS}) SELECT ${V2_MESSAGE_COLUMNS} FROM messages`,
+        "DROP TABLE messages",
+        "ALTER TABLE messages_v4 RENAME TO messages",
+        `CREATE TABLE day_marks_v4 (${DAY_MARKS_COLUMNS}) WITHOUT ROWID`,
+        "INSERT INTO day_marks_v4 (chat_id, day, first_id) SELECT chat_id, day, first_id FROM day_marks",
+        "DROP TABLE day_marks",
+        "ALTER TABLE day_marks_v4 RENAME TO day_marks",
+      ].map((sql) => db.prepare(sql)),
   },
   {
     target: 5,
@@ -625,17 +643,61 @@ const UPGRADES: { target: number; alter?: string[]; rebuild?: string[] }[] = [
       "UPDATE fires SET charged = 1 WHERE by_other = 1 AND charged = 0",
     ],
   },
+  {
+    // One owner per deployment: the one the environment names, else the one
+    // account that signed in; none signed in leaves the deployment unbound.
+    target: 28,
+    check: async (db, hint) => {
+      if (hint !== null) return;
+      const { results } = await db
+        .prepare("SELECT user_id FROM users WHERE connected_at IS NOT NULL ORDER BY user_id")
+        .all<{ user_id: number }>();
+      if (results.length > 1) {
+        throw new Error(
+          `Several Telegram accounts use this deployment (ids ${results.map((row) => row.user_id).join(", ")}). ` +
+            "Set OWNER_USER_ID to the one that keeps it and redeploy. Nothing has been changed.",
+        );
+      }
+    },
+    // Without a hint the check holds inside the batch too: a second signed-in
+    // account would be a second row for slot 1, and the whole step rolls back.
+    rebuild: (db, hint) => [
+      db.prepare(`CREATE TABLE owner (${OWNER_COLUMNS})`),
+      hint === null
+        ? db.prepare(
+            `INSERT INTO owner (slot, ${USER_COLUMNS})
+             SELECT 1, ${USER_COLUMNS} FROM users WHERE connected_at IS NOT NULL`,
+          )
+        : db
+            .prepare(
+              `INSERT INTO owner (slot, ${USER_COLUMNS})
+               SELECT 1, ${USER_COLUMNS} FROM users WHERE user_id = ?`,
+            )
+            .bind(hint),
+      // A hint for someone the bot never met: the owner, with nothing else known yet.
+      ...(hint === null
+        ? []
+        : [
+            db
+              .prepare(
+                "INSERT INTO owner (slot, user_id, created_at) VALUES (1, ?, unixepoch()) ON CONFLICT DO NOTHING",
+              )
+              .bind(hint),
+          ]),
+    ],
+  },
 ];
 
 const ready = new WeakSet<D1Database>();
 
-export async function ensureSchema(db: D1Database): Promise<void> {
+/** `hint`: the owner the environment names (Config.ownerHint), for the step that binds one. */
+export async function ensureSchema(db: D1Database, hint: number | null): Promise<void> {
   if (ready.has(db)) return;
-  await migrate(db);
+  await migrate(db, hint);
   ready.add(db);
 }
 
-async function migrate(db: D1Database): Promise<void> {
+async function migrate(db: D1Database, hint: number | null): Promise<void> {
   // Only a missing meta table means a fresh database. Any other failure must
   // stop here: taken for "fresh", it would stamp the latest version on old tables.
   const current = await db
@@ -651,6 +713,7 @@ async function migrate(db: D1Database): Promise<void> {
   // A database made by an older version is brought up step by step.
   for (const step of UPGRADES) {
     if (version === 0 || version >= step.target) continue;
+    await step.check?.(db, hint);
     for (const sql of step.alter ?? []) {
       await db
         .prepare(sql)
@@ -665,7 +728,7 @@ async function migrate(db: D1Database): Promise<void> {
           db
             .prepare("INSERT INTO meta (key, value) VALUES (?, '1')")
             .bind(`upgrade_${step.target}`),
-          ...step.rebuild.map((sql) => db.prepare(sql)),
+          ...step.rebuild(db, hint),
         ])
         .catch(async (error: unknown) => {
           // Fine only if another isolate claimed this step: its claim commits with its rebuild.

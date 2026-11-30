@@ -53,32 +53,15 @@ describe("concurrent updates", () => {
     expect(row.text).toBe("v2");
   });
 
-  it("a revoke racing a /connect never takes the newcomer's grant", async () => {
-    await h.addBot(TEAM, ALICE);
-    h.markConnected(BOB);
-    await Promise.all([
-      h.update({
-        callback_query: { id: "r", from: { ...ALICE, is_bot: false }, data: `rv:${TEAM.id}` },
-      }),
-      h.say(TEAM, BOB, "/connect"),
-    ]);
-    expect(
-      count("SELECT COUNT(*) AS n FROM grants WHERE chat_id = ? AND user_id = ?", TEAM.id, BOB.id),
-    ).toBe(1);
-    expect(count("SELECT COUNT(*) AS n FROM chats WHERE chat_id = ?", TEAM.id)).toBe(1);
-  });
-
   it("revokeGrant purges history only when no grant is left at commit", async () => {
     const store = new Store(h.db.asD1());
     await h.addBot(TEAM, ALICE);
-    h.markConnected(BOB);
-    await h.say(TEAM, BOB, "/connect");
     await h.say(TEAM, BOB, "hello");
-    expect(await store.revokeGrant(ALICE.id, TEAM.id)).toBe(false);
+    expect(await store.revokeGrant(BOB.id, TEAM.id)).toBe(false);
     expect(count("SELECT COUNT(*) AS n FROM messages WHERE chat_id = ?", TEAM.id)).toBeGreaterThan(
       0,
     );
-    expect(await store.revokeGrant(BOB.id, TEAM.id)).toBe(true);
+    expect(await store.revokeGrant(ALICE.id, TEAM.id)).toBe(true);
     expect(count("SELECT COUNT(*) AS n FROM messages WHERE chat_id = ?", TEAM.id)).toBe(0);
   });
 
@@ -93,9 +76,9 @@ describe("concurrent updates", () => {
 });
 
 describe("chat lifecycle", () => {
-  it("leaves a group added by someone outside the allowlist", async () => {
+  it("leaves a group added by someone other than the owner", async () => {
     h.restore();
-    h = new Harness({ ALLOWED_USER_IDS: String(ALICE.id) });
+    h = new Harness({ OWNER_USER_ID: String(ALICE.id) });
     await h.addBot(TEAM, BOB);
     expect(h.telegram.called("leaveChat")).toHaveLength(1);
     expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(0);

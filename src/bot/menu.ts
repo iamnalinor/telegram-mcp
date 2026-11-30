@@ -67,7 +67,7 @@
 
 import { nowSeconds } from "../crypto";
 import { formatTime } from "../format";
-import { isAllowed } from "../env";
+import { isOwner, ownerConnected } from "../context";
 import {
   CODEX_DEFAULTS,
   CODEX_MODELS,
@@ -86,7 +86,7 @@ import { GUEST_BASE, isGuestKey, type SceneRow, type SceneTemplateRow } from "..
 import { memoryTitle } from "../tools/memory";
 import { TelegramError } from "../telegram/api";
 import type { CallbackQuery, InlineKeyboardMarkup, Message, User } from "../telegram/types";
-import { hasConnected, type BotContext, type WebhookReply } from "./context";
+import { notOwnerText, type BotContext, type WebhookReply } from "./context";
 import { fallBack } from "./fallback";
 import { OPENAI_WEBHOOK_PATH } from "./openaiWebhook";
 import { testCodex, testOpenAI, testRoutine } from "./routine";
@@ -115,9 +115,9 @@ export function addToGroupUrl(ctx: BotContext): string {
   return `https://t.me/${ctx.bot.username}?startgroup=connect`;
 }
 
-export async function mainScreen(ctx: BotContext, user: User): Promise<Screen> {
+export function mainScreen(ctx: BotContext, user: User): Screen {
   const t = texts(user.language_code);
-  if (!(await hasConnected(ctx, user.id))) {
+  if (!ownerConnected(ctx)) {
     return {
       text: `${t.menuIntro(user.id)}\n\n${t.menuNotConnected}`,
       reply_markup: { inline_keyboard: [[button(t.buttonHelp, "help")]] },
@@ -989,7 +989,7 @@ async function render(
   name: string,
 ): Promise<Screen & { note?: string }> {
   const t = texts(user.language_code);
-  const connected = await hasConnected(ctx, user.id);
+  const connected = ownerConnected(ctx);
   if (name === "help") {
     return staticScreen(
       t.helpScreen({ retention: ctx.config.retentionDays, privacyOn: !ctx.bot.canReadAll }),
@@ -1624,7 +1624,7 @@ export async function handleMemoryUndo(
     text,
   });
   const message = query.message;
-  if (!message || message.chat.id !== query.from.id || !isAllowed(ctx.config, query.from.id)) {
+  if (!message || message.chat.id !== query.from.id || !isOwner(ctx, query.from.id)) {
     return answer(t.alreadyAnswered);
   }
   const change = await ctx.store.getMemoryChange(query.from.id, first);
@@ -1674,8 +1674,8 @@ export async function handleMenu(
   if (!message || message.chat.type !== "private" || message.chat.id !== query.from.id) {
     return answer(t.alreadyAnswered);
   }
-  if (!isAllowed(ctx.config, query.from.id)) {
-    return answer(t.notAllowed(query.from.id).replace(/<[^>]+>/g, ""));
+  if (!isOwner(ctx, query.from.id)) {
+    return answer(notOwnerText(ctx, query.from).replace(/<[^>]+>/g, ""));
   }
 
   const screen = await render(ctx, query.from, name);

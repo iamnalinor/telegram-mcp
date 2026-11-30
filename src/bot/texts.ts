@@ -39,8 +39,10 @@ const RELAY_LOGS =
   "Linux — <code>journalctl -u tg-relay</code>\nmacOS — <code>~/.tg-relay/relay.log</code>";
 
 const en = {
-  notAllowed: (id: number) =>
-    `This bot is private. Your Telegram ID is <code>${id}</code> — ask its owner to add it to <code>ALLOWED_USER_IDS</code>.`,
+  notOwner: (id: number) =>
+    `This bot belongs to another Telegram account. Your Telegram ID is <code>${id}</code>.`,
+  notSetUp:
+    "This bot is not set up yet. To claim it, add its address as a connector in Claude or ChatGPT and sign in with Telegram: the first account to sign in owns the bot.",
   menuIntro: (id: number) =>
     "Hi! I connect your AI assistant (Claude, ChatGPT, Codex) to Telegram: it can message you here, send files, ask you questions with buttons, and read what you send me or what is said in groups you connect.\n\n" +
     `Your Telegram ID: <code>${id}</code>`,
@@ -652,8 +654,10 @@ interface BusinessStatus {
 type Texts = typeof en;
 
 const ru: Texts = {
-  notAllowed: (id) =>
-    `Это приватный бот. Твой Telegram ID: <code>${id}</code> — попроси владельца добавить его в <code>ALLOWED_USER_IDS</code>.`,
+  notOwner: (id) =>
+    `Этот бот принадлежит другому аккаунту Telegram. Твой Telegram ID: <code>${id}</code>.`,
+  notSetUp:
+    "Бот ещё не настроен. Чтобы забрать его себе, добавь его адрес как коннектор в Claude или ChatGPT и войди через Telegram: бот принадлежит первому вошедшему аккаунту.",
   menuIntro: (id) =>
     "Привет! Я связываю твоего AI-ассистента (Claude, ChatGPT, Codex) с Telegram: он может писать тебе сюда, присылать файлы, задавать вопросы с кнопками и читать, что ты мне пишешь или что пишут в подключённых группах.\n\n" +
     `Твой Telegram ID: <code>${id}</code>`,

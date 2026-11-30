@@ -31,6 +31,7 @@ async function scene(definition: unknown): Promise<{ id: number; message: number
       store,
       bot: { id: 123456, username: "test_mcp_bot", canReadAll: true },
       config: await loadConfig(h.env),
+      owner: { id: ALICE.id, connected: true },
     },
     {
       chatId: TEAM.id,

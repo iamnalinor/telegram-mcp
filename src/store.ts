@@ -322,6 +322,7 @@ export interface TokenState {
   client_name: string | null;
 }
 
+/** The owner's row (table `owner`); named for the user it describes. */
 export interface UserRow {
   user_id: number;
   username: string | null;
@@ -333,6 +334,8 @@ export interface UserRow {
   /** Whose sessions new starts go to; null: none chosen, and nothing starts. */
   active_provider: string | null;
   openai_transcription: number;
+  /** What the bot does when someone else adds it to a group. */
+  stranger_adds: "notify" | "leave";
 }
 
 export interface ChatRow {
@@ -638,7 +641,7 @@ function guardSql(guard: Guard, message: ChatRef): [string, ...unknown[]] {
     case "always":
       return ["1"];
     case "dm":
-      return ["EXISTS (SELECT 1 FROM users WHERE user_id = ?)", message.chat_id];
+      return ["EXISTS (SELECT 1 FROM owner WHERE user_id = ?)", message.chat_id];
     case "group":
       return ["EXISTS (SELECT 1 FROM grants WHERE chat_id = ?)", message.chat_id];
     case "personal":
@@ -652,7 +655,7 @@ function guardSql(guard: Guard, message: ChatRef): [string, ...unknown[]] {
  */
 function personalOn(userParam: string): string {
   return `EXISTS (
-    SELECT 1 FROM business_connections b JOIN users u ON u.user_id = b.user_id
+    SELECT 1 FROM business_connections b JOIN owner u ON u.user_id = b.user_id
     WHERE b.user_id = ${userParam} AND b.enabled = 1 AND u.connected_at IS NOT NULL
   )`;
 }
@@ -748,8 +751,33 @@ export class Store {
     await this.db.prepare("DELETE FROM meta WHERE key = ?").bind(`limit_prompt:${userId}`).run();
   }
 
-  // --- users ---------------------------------------------------------------
+  // --- owner ---------------------------------------------------------------
 
+  /** The deployment's owner, or null while it is unbound. */
+  getOwner(): Promise<UserRow | null> {
+    return this.db.prepare("SELECT * FROM owner").first<UserRow>();
+  }
+
+  /**
+   * Make `userId` the owner unless someone already is. Returns whoever is the
+   * owner afterwards: of two racing first sign-ins, both get the same answer.
+   */
+  async bindOwner(
+    userId: number,
+    profile: { username?: string | null; first_name?: string | null },
+  ): Promise<number> {
+    await this.db
+      .prepare(
+        `INSERT INTO owner (slot, user_id, username, first_name, created_at)
+         VALUES (1, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+      )
+      .bind(userId, profile.username ?? null, profile.first_name ?? null, nowSeconds())
+      .run();
+    const row = await this.db.prepare("SELECT user_id FROM owner").first<{ user_id: number }>();
+    return row!.user_id;
+  }
+
+  /** Refresh the owner's profile; anyone else's is not kept. */
   async upsertUser(user: {
     user_id: number;
     username?: string | null;
@@ -759,34 +787,28 @@ export class Store {
     // The WHERE keeps an unchanged profile from costing a row write.
     await this.db
       .prepare(
-        `INSERT INTO users (user_id, username, first_name, language, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT (user_id) DO UPDATE SET
-           username = excluded.username,
-           first_name = COALESCE(excluded.first_name, first_name),
-           language = COALESCE(excluded.language, language)
-         WHERE username IS NOT excluded.username
-            OR (excluded.first_name IS NOT NULL AND first_name IS NOT excluded.first_name)
-            OR (excluded.language IS NOT NULL AND language IS NOT excluded.language)`,
+        `UPDATE owner SET
+           username = ?2,
+           first_name = COALESCE(?3, first_name),
+           language = COALESCE(?4, language)
+         WHERE user_id = ?1
+           AND (username IS NOT ?2
+             OR (?3 IS NOT NULL AND first_name IS NOT ?3)
+             OR (?4 IS NOT NULL AND language IS NOT ?4))`,
       )
-      .bind(
-        user.user_id,
-        user.username ?? null,
-        user.first_name ?? null,
-        user.language ?? null,
-        nowSeconds(),
-      )
+      .bind(user.user_id, user.username ?? null, user.first_name ?? null, user.language ?? null)
       .run();
   }
 
+  /** The owner's row when `userId` is the owner. */
   getUser(userId: number): Promise<UserRow | null> {
-    return this.db.prepare("SELECT * FROM users WHERE user_id = ?").bind(userId).first<UserRow>();
+    return this.db.prepare("SELECT * FROM owner WHERE user_id = ?").bind(userId).first<UserRow>();
   }
 
-  /** Record that the user has signed an assistant in; written once. */
+  /** Record that the owner has signed an assistant in; written once. */
   async markConnected(userId: number): Promise<void> {
     await this.db
-      .prepare("UPDATE users SET connected_at = ? WHERE user_id = ? AND connected_at IS NULL")
+      .prepare("UPDATE owner SET connected_at = ? WHERE user_id = ? AND connected_at IS NULL")
       .bind(nowSeconds(), userId)
       .run();
   }
@@ -798,7 +820,7 @@ export class Store {
   async bumpTokenVersion(userId: number): Promise<void> {
     await this.db.batch([
       this.db
-        .prepare("UPDATE users SET token_version = token_version + 1 WHERE user_id = ?")
+        .prepare("UPDATE owner SET token_version = token_version + 1 WHERE user_id = ?")
         .bind(userId),
       this.db
         .prepare("UPDATE refresh_sessions SET revoked = 1 WHERE user_id = ? AND revoked = 0")
@@ -1614,14 +1636,6 @@ export class Store {
     ]);
   }
 
-  /** Users with a stored business connection, for dropping those no longer allowed. */
-  async businessUsers(): Promise<number[]> {
-    const { results } = await this.db
-      .prepare("SELECT user_id FROM business_connections")
-      .all<{ user_id: number }>();
-    return results.map((row) => row.user_id);
-  }
-
   /** Who a personal chat is with. Costs a write only when the name changed. */
   async upsertPersonalChat(chat: PersonalChatRow): Promise<void> {
     await this.db
@@ -1899,67 +1913,46 @@ export class Store {
     ]);
   }
 
-  /** Every provider's settings and sessions of the user, and the choice between them. */
-  async dropAgents(userId: number): Promise<void> {
-    await this.db.batch([
-      this.db.prepare("DELETE FROM agent_configs WHERE user_id = ?").bind(userId),
-      ...this.endAgentSessions(userId, null),
-      this.db.prepare("UPDATE users SET active_provider = NULL WHERE user_id = ?").bind(userId),
-    ]);
-  }
-
   /**
-   * The user's sessions with a provider (any, when null) end: no message is
-   * passed into them any more, and the sign-in their MCP tokens hang on is
-   * revoked, so a session still running loses the tools at once. The next
-   * session started gets a new sign-in.
+   * The user's sessions with a provider end: no message is passed into them
+   * any more, and the sign-in their MCP tokens hang on is revoked, so a
+   * session still running loses the tools at once. The next session started
+   * gets a new sign-in.
    */
-  private endAgentSessions(userId: number, provider: string | null): D1PreparedStatement[] {
+  private endAgentSessions(userId: number, provider: string): D1PreparedStatement[] {
     // Each provider's sessions hold tokens of a sign-in of its own (src/oauth.ts `mintSessionToken`).
-    const signIns =
-      provider === null
-        ? [AGENTS_SIGN_IN, CODEX_SIGN_IN]
-        : [provider === "codex" ? CODEX_SIGN_IN : AGENTS_SIGN_IN];
+    const signIn = provider === "codex" ? CODEX_SIGN_IN : AGENTS_SIGN_IN;
     return [
-      ...signIns.map((name) =>
-        this.db
-          .prepare(
-            "UPDATE refresh_sessions SET revoked = 1 WHERE user_id = ? AND client_name = ? AND revoked = 0",
-          )
-          .bind(userId, name),
-      ),
+      this.db
+        .prepare(
+          "UPDATE refresh_sessions SET revoked = 1 WHERE user_id = ? AND client_name = ? AND revoked = 0",
+        )
+        .bind(userId, signIn),
       // What the relay was still to run for them is not run.
       this.db
         .prepare(
           `UPDATE relay_jobs SET status = 'failed', error = 'its provider was removed'
            WHERE user_id = ?1 AND status = 'queued' AND target_session IN (
-             SELECT id FROM agent_sessions WHERE user_id = ?1 AND (?2 IS NULL OR provider = ?2))`,
+             SELECT id FROM agent_sessions WHERE user_id = ?1 AND provider = ?2)`,
         )
         .bind(userId, provider),
       this.db
-        .prepare("DELETE FROM agent_sessions WHERE user_id = ?1 AND (?2 IS NULL OR provider = ?2)")
+        .prepare("DELETE FROM agent_sessions WHERE user_id = ?1 AND provider = ?2")
         .bind(userId, provider),
     ];
-  }
-
-  async agentUsers(): Promise<number[]> {
-    const { results } = await this.db
-      .prepare("SELECT DISTINCT user_id FROM agent_configs")
-      .all<{ user_id: number }>();
-    return results.map((row) => row.user_id);
   }
 
   /** Null: none chosen. */
   async setActiveProvider(userId: number, provider: string | null): Promise<void> {
     await this.db
-      .prepare("UPDATE users SET active_provider = ? WHERE user_id = ?")
+      .prepare("UPDATE owner SET active_provider = ? WHERE user_id = ?")
       .bind(provider, userId)
       .run();
   }
 
   async setOpenAITranscription(userId: number, enabled: boolean): Promise<void> {
     await this.db
-      .prepare("UPDATE users SET openai_transcription = ? WHERE user_id = ?")
+      .prepare("UPDATE owner SET openai_transcription = ? WHERE user_id = ?")
       .bind(enabled ? 1 : 0, userId)
       .run();
   }
@@ -2389,21 +2382,6 @@ export class Store {
       .bind(userId, since, chatId)
       .first();
     return row !== null;
-  }
-
-  async routineUsers(): Promise<number[]> {
-    const { results } = await this.db
-      .prepare("SELECT user_id FROM routines")
-      .all<{ user_id: number }>();
-    return results.map((row) => row.user_id);
-  }
-
-  /** Users with any memory, for dropping those no longer allowed. */
-  async memoryUsers(): Promise<number[]> {
-    const { results } = await this.db
-      .prepare("SELECT DISTINCT user_id FROM memory_docs")
-      .all<{ user_id: number }>();
-    return results.map((row) => row.user_id);
   }
 
   // --- relay ---------------------------------------------------------------
@@ -3097,7 +3075,7 @@ export class Store {
       .prepare(
         `SELECT u.token_version, u.connected_at, u.username, u.first_name,
                 s.revoked AS session_revoked, s.client_name
-         FROM users u
+         FROM owner u
          LEFT JOIN refresh_sessions s ON s.id = ?2 AND s.user_id = u.user_id
          WHERE u.user_id = ?1`,
       )
@@ -3860,17 +3838,5 @@ export class Store {
       this.dropTemplatesStatements("owner = ? AND name = ?", [owner, name]),
     );
     return (results[2].meta.changes ?? 0) > 0;
-  }
-
-  async templateUsers(): Promise<number[]> {
-    const { results } = await this.db
-      .prepare("SELECT DISTINCT owner FROM scene_templates")
-      .all<{ owner: number }>();
-    return results.map((row) => row.owner);
-  }
-
-  /** Every saved scene of the user, with their versions. */
-  async wipeTemplates(owner: number): Promise<void> {
-    await this.db.batch(this.dropTemplatesStatements("owner = ?", [owner]));
   }
 }

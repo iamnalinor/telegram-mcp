@@ -68,7 +68,10 @@ export type Answer = {
 };
 
 /** What a scene's I/O needs; tools pass their own context, which has these too. */
-type SceneContext = Pick<BotContext, "api" | "store" | "bot" | "config" | "defer" | "sceneLimit">;
+type SceneContext = Pick<
+  BotContext,
+  "api" | "store" | "bot" | "config" | "owner" | "defer" | "sceneLimit"
+>;
 
 const ATTEMPTS = 3;
 /** Scenes one owner may run in one chat at once. */

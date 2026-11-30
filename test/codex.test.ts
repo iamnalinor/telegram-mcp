@@ -540,7 +540,7 @@ describe("switching providers", () => {
     await press("m:cxdely");
     const job = h.db.raw.query("SELECT status FROM relay_jobs").get();
     expect(job).toEqual({ status: "failed" });
-    expect(h.db.raw.query("SELECT active_provider FROM users WHERE user_id = 111").get()).toEqual({
+    expect(h.db.raw.query("SELECT active_provider FROM owner WHERE user_id = 111").get()).toEqual({
       active_provider: null,
     });
     expect(await poll()).toEqual([]);

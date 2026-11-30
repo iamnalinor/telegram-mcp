@@ -13,16 +13,72 @@ import { Store } from "./store";
 import { botIdentity, TelegramApi } from "./telegram/api";
 import type { ToolContext } from "./tools/common";
 
+/** The one Telegram account the deployment belongs to. */
+export interface Owner {
+  id: number;
+  /** Whether they have signed an assistant in yet: groups are linked only after that. */
+  connected: boolean;
+}
+
 export interface Base {
   config: Config;
   store: Store;
   api: TelegramApi;
+  /** Null while the deployment is unbound: the first sign-in binds it. */
+  owner: Owner | null;
 }
 
 export async function base(env: Env): Promise<Base> {
   const config = await loadConfig(env);
-  await ensureSchema(env.DB);
-  return { config, store: new Store(env.DB), api: new TelegramApi(config.botToken) };
+  await ensureSchema(env.DB, config.ownerHint);
+  const store = new Store(env.DB);
+  return {
+    config,
+    store,
+    api: new TelegramApi(config.botToken),
+    owner: await resolveOwner(env.DB, store, config.ownerHint),
+  };
+}
+
+/**
+ * The owner, once bound and signed in, never changes short of a database
+ * reset: kept per isolate from then on. Until then each request reads it, so
+ * a sign-in in another isolate shows at once. Cache only completed values.
+ */
+const owners = new WeakMap<D1Database, Owner>();
+
+async function resolveOwner(
+  db: D1Database,
+  store: Store,
+  hint: number | null,
+): Promise<Owner | null> {
+  let owner = owners.get(db);
+  if (!owner) {
+    let row = await store.getOwner();
+    if (!row && hint !== null) {
+      await store.bindOwner(hint, {});
+      row = await store.getOwner();
+    }
+    if (!row) return null;
+    owner = { id: row.user_id, connected: row.connected_at !== null };
+    if (owner.connected) owners.set(db, owner);
+  }
+  if (hint !== null && hint !== owner.id) {
+    throw new Error(
+      `OWNER_USER_ID is ${hint}, but the stored owner is ${owner.id}. Reset the database to hand the bot over.`,
+    );
+  }
+  return owner;
+}
+
+/** Whether `userId` is the owner. Nobody is, while the deployment is unbound. */
+export function isOwner(core: Pick<Base, "owner">, userId: number): boolean {
+  return core.owner !== null && core.owner.id === userId;
+}
+
+/** Whether the owner has signed an assistant in to this deployment. */
+export function ownerConnected(core: Pick<Base, "owner">): boolean {
+  return core.owner?.connected === true;
 }
 
 export async function botContext(

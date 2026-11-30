@@ -10,7 +10,7 @@
  */
 
 import { nowSeconds } from "../crypto";
-import { isAllowed } from "../env";
+import { isOwner, ownerConnected } from "../context";
 import { TelegramError } from "../telegram/api";
 import {
   displayName,
@@ -22,7 +22,7 @@ import {
 } from "../telegram/types";
 import { isChatGoneError } from "../access";
 import { BOT_ACCOUNT } from "../store";
-import { hasConnected, type BotContext, type WebhookReply } from "./context";
+import { notOwnerText, type BotContext, type WebhookReply } from "./context";
 import { topicOf, type Command } from "./extract";
 import { addToGroupUrl, mainScreen } from "./menu";
 import { revokeAccess, signOutAll } from "./scenes";
@@ -47,10 +47,6 @@ function replyTo(message: Message, text: string, extra: object = {}): WebhookRep
   };
 }
 
-function notAllowed(message: Message, user: User): WebhookReply {
-  return replyTo(message, texts(user.language_code).notAllowed(user.id));
-}
-
 export async function handleCommand(
   ctx: BotContext,
   message: Message,
@@ -63,7 +59,7 @@ export async function handleCommand(
 
   // In groups, stay quiet about commands that are not for us or not ours to answer.
   if (!isPrivate && command.name !== "connect") return null;
-  if (!isAllowed(ctx.config, user.id)) return notAllowed(message, user);
+  if (!isOwner(ctx, user.id)) return replyTo(message, notOwnerText(ctx, user));
 
   switch (command.name) {
     case "start":
@@ -74,12 +70,12 @@ export async function handleCommand(
         first_name: user.first_name,
         language: user.language_code,
       });
-      const screen = await mainScreen(ctx, user);
+      const screen = mainScreen(ctx, user);
       return replyTo(message, screen.text, { reply_markup: screen.reply_markup });
     }
 
     case "connect":
-      if (!(await hasConnected(ctx, user.id))) return replyTo(message, t.connectFirst);
+      if (!ownerConnected(ctx)) return replyTo(message, t.connectFirst);
       if (!isPrivate) return connectHere(ctx, message, user);
       return replyTo(message, t.connectInPrivate(ctx.bot.username), {
         reply_markup: {
@@ -140,7 +136,7 @@ async function connectHere(
  */
 async function connectChat(ctx: BotContext, user: User, chatId: number): Promise<string> {
   const t = texts(user.language_code);
-  if (!(await hasConnected(ctx, user.id))) return t.connectFirst;
+  if (!ownerConnected(ctx)) return t.connectFirst;
 
   let chat: ChatFullInfo;
   try {

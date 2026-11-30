@@ -288,33 +288,6 @@ describe("in a group", () => {
     expect(String((await press(ALICE, `m:gs:${TEAM.id}`))!.text)).toContain("Bob's channel");
   });
 
-  it("keeps the chat for whoever turned it on first, until they leave", async () => {
-    await signIn(BOB);
-    h.telegram.members.set(`${TEAM.id}:${BOB.id}`, "member");
-    await h.say(TEAM, BOB, "/connect@test_mcp_bot");
-    h.fires.length = 0;
-
-    const held = await press(BOB, `m:g:${TEAM.id}`);
-    expect(String(held!.text)).toContain("The assistant answers here for @alice");
-    await press(BOB, `m:gc:${TEAM.id}`);
-    const claim = () =>
-      (
-        h.db.raw.query("SELECT user_id FROM claude_chats WHERE chat_id = ?").get(TEAM.id) as {
-          user_id: number;
-        } | null
-      )?.user_id;
-    expect(claim()).toBe(ALICE.id);
-
-    // Alice's tag counts as someone else's for Bob: nothing, as he has not turned it on.
-    await h.say(TEAM, BOB, `${BOT} hi`);
-    expect(h.fires).toHaveLength(0);
-
-    // Telegram now says Alice is gone: the chat passes to Bob when he asks.
-    h.telegram.members.set(`${TEAM.id}:${ALICE.id}`, "left");
-    await press(BOB, `m:gc:${TEAM.id}`);
-    expect(claim()).toBe(BOB.id);
-  });
-
   it("lets go when the holder leaves, revokes the group or turns it off", async () => {
     const claims = () =>
       (

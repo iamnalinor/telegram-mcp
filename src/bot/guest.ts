@@ -24,7 +24,7 @@
  */
 
 import { nowSeconds } from "../crypto";
-import { isAllowed } from "../env";
+import { isOwner } from "../context";
 import { guestEnvelope } from "../agents/envelopes";
 import { activeProvider } from "../agents/route";
 import { providerOf, type Delivery } from "../agents/types";
@@ -81,14 +81,14 @@ async function holderOf(
   const type = chat.type === "private" ? `private:${callerId}` : chat.type;
   let known = await ctx.store.guestChat(type, chat.id);
   let claim = known ? await ctx.store.getClaudeChat(GUEST_BASE + known.id) : null;
-  if (claim && !isAllowed(ctx.config, claim.user_id)) {
+  if (claim && !isOwner(ctx, claim.user_id)) {
     // A holder who may no longer use the bot holds nothing.
     await releaseChat(ctx, claim.user_id, GUEST_BASE + known!.id);
     claim = null;
   }
   if (!claim) {
     // The first call binds the chat — for someone who could turn Claude on in a group, too.
-    if (!isAllowed(ctx.config, callerId) || !(await ctx.store.hasAssistant(callerId))) return null;
+    if (!isOwner(ctx, callerId) || !(await ctx.store.hasAssistant(callerId))) return null;
     known = await ctx.store.upsertGuestChat(type, chat.id, title);
     await ctx.store.claimClaudeChat(callerId, GUEST_BASE + known.id);
     claim = await ctx.store.getClaudeChat(GUEST_BASE + known.id);
@@ -118,7 +118,7 @@ async function tellHeld(
   chat: number,
 ): Promise<void> {
   const mark = `${chat}:${callerId}`;
-  if (toldHeld.has(mark) || !isAllowed(ctx.config, callerId)) return;
+  if (toldHeld.has(mark) || !isOwner(ctx, callerId)) return;
   if (!(await ctx.store.hasAssistant(callerId))) return;
   toldHeld.add(mark);
   const t = texts(message.from?.language_code);

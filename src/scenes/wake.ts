@@ -13,7 +13,7 @@
  * anything reaches, no assistant to start one), the rule runs and its
  * wake() only logs. A scene needs no assistant for anything else. Something
  * set up that cannot be reached now (the relay offline, settings that no
- * longer read, an owner taken off the allowlist) refuses, as a limit does:
+ * longer read, a scene owner who no longer owns the bot) refuses, as a limit does:
  * the press can be tried again.
  *
  * Like a group's sessions of the day, a scene keeps two audiences apart:
@@ -30,12 +30,12 @@ import { reachable, route } from "../agents/route";
 import type { Delivery } from "../agents/types";
 import { excerptOf, holderVoice } from "../bot/triggers";
 import { nowSeconds } from "../crypto";
-import { isAllowed } from "../env";
+import { isOwner } from "../context";
 import { messageLink } from "../links";
 import { isGuestKey, type RelayOrigin, type SceneRow } from "../store";
 import type { Actor } from "./engine";
 
-type WakeContext = Pick<BotContext, "api" | "store" | "bot" | "config">;
+type WakeContext = Pick<BotContext, "api" | "store" | "bot" | "config" | "owner">;
 
 /** Who stands behind an event, where it is not a person in Telegram: a session of the owner's. */
 export interface WakeSource {
@@ -92,7 +92,7 @@ export async function gateWake(
   const othersAllowed = claim?.user_id === scene.owner && claim.others === 1;
   if (!source && byOther && !othersAllowed) return { ok: false, answer: "not_for_you" };
 
-  if (!isAllowed(ctx.config, scene.owner)) return { ok: false, answer: "unreachable" };
+  if (!isOwner(ctx, scene.owner)) return { ok: false, answer: "unreachable" };
   const reach = await reachable(ctx, scene.owner, targetOf(scene, byOther && !source));
   if (reach === "none") return { ok: false, answer: "nobody" };
   if (reach !== true) return { ok: false, answer: "unreachable" };
@@ -283,7 +283,7 @@ export async function wakeFallback(
   const scene = await ctx.store.getScene(job.chat_id);
   const fireId = job.thread_id;
   if (!scene || fireId === null) return;
-  if (scene.status !== "active" || !isAllowed(ctx.config, scene.owner)) {
+  if (scene.status !== "active" || !isOwner(ctx, scene.owner)) {
     await ctx.store.endFire(scene.chat_id, fireId, { status: "failed" });
     return;
   }

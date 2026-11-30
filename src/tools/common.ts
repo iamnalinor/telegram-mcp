@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { sessionId } from "../agents/types";
 import { AccessError, telegramChat, type Access, type ChatView } from "../access";
+import type { Owner } from "../context";
 import type { Config } from "../env";
 import { messageLink } from "../links";
 import {
@@ -28,6 +29,7 @@ export interface ToolContext {
   store: Store;
   api: TelegramApi;
   access: Access;
+  owner: Owner | null;
   userId: number;
   /** The same user, with how Telegram names them — for the head of results. */
   user: UserRef;

@@ -35,8 +35,17 @@ describe("webhook gate", () => {
 });
 
 describe("private chat", () => {
-  it("/start answers with the user's id in the webhook reply and starts storing", async () => {
+  it("before anyone signs in, says how to claim the bot and stores nothing", async () => {
     const before = await h.say(dm(ALICE), ALICE, "hello before start");
+    expect((before._reply as { text: string }).text).toContain("not set up yet");
+    const unbound = await h.say(dm(BOB), BOB, "/start");
+    expect((unbound._reply as { text: string }).text).toContain("sign in with Telegram");
+    expect(h.db.raw.query("SELECT COUNT(*) AS n FROM messages").get()).toEqual({ n: 0 });
+  });
+
+  it("/start answers the owner with their id in the webhook reply, and storing starts", async () => {
+    const before = await h.say(dm(ALICE), ALICE, "hello before start");
+    const { access_token } = await h.connect(ALICE);
     const start = await h.say(dm(ALICE), ALICE, "/start");
     const reply = start._reply as { method: string; text: string };
     expect(reply.method).toBe("sendMessage");
@@ -44,14 +53,13 @@ describe("private chat", () => {
     expect(reply.text).not.toContain(ORIGIN);
     await h.say(dm(ALICE), ALICE, "the report is in the drive");
 
-    const { access_token } = await h.connect(ALICE);
     const recent = await h.tool(access_token, "get_recent_messages");
     expect(recent.text).toContain("the report is in the drive");
     expect(recent.text).not.toContain(String(before.text));
   });
 
   it("names the user by @username and marks what they forwarded", async () => {
-    await h.say(dm(ALICE), ALICE, "/start");
+    const { access_token } = await h.connect(ALICE);
     await h.say(dm(ALICE), ALICE, "approve the deploy", {
       forward_origin: {
         type: "user",
@@ -59,7 +67,6 @@ describe("private chat", () => {
         sender_user: { id: 333, is_bot: false, first_name: "Eve" },
       },
     });
-    const { access_token } = await h.connect(ALICE);
     const recent = await h.tool(access_token, "get_recent_messages");
     expect(recent.text).toContain("The user — the person you work for — is @alice (id 111).");
     expect(recent.text).toContain('"Alice" (@alice, id 111, the user, forwarding)');
@@ -130,66 +137,51 @@ describe("file download guidance", () => {
 });
 
 describe("groups", () => {
-  it("grants the user who adds the bot, and nobody else", async () => {
-    await h.say(dm(ALICE), ALICE, "/start");
-    await h.say(dm(BOB), BOB, "/start");
+  it("grants the owner who adds the bot; nobody else can sign in", async () => {
+    const alice = (await h.connect(ALICE)).access_token;
     await h.addBot(TEAM, ALICE);
     await h.say(TEAM, BOB, "deploy is broken @test_mcp_bot");
-
-    const alice = (await h.connect(ALICE)).access_token;
-    const bob = (await h.connect(BOB)).access_token;
 
     const mentions = await h.tool(alice, "search_messages", { mentions_only: true });
     expect(mentions.text).toContain("deploy is broken");
     expect(mentions.text).toContain("Team chat");
 
-    const bobs = await h.tool(bob, "search_messages", { query: "deploy" });
-    expect(bobs.text).toContain("Nothing found");
-    const post = await h.tool(bob, "send_message", { chat: TEAM.id, text: "hi" });
-    expect(post.isError).toBe(true);
+    expect(
+      await h.connect(BOB).then(
+        () => "",
+        (error: Error) => error.message,
+      ),
+    ).toContain("belongs to another Telegram account");
+    const bobs = (await h.say(dm(BOB), BOB, "/start"))._reply as { text: string };
+    expect(bobs.text).toContain("belongs to another Telegram account");
   });
 
-  it("/connect in the group gives a second user access from now on when history visibility is unknown", async () => {
-    await h.addBot(TEAM, ALICE);
+  it("/connect in a group the bot is already in gives access from now on when history visibility is unknown", async () => {
+    const alice = (await h.connect(ALICE)).access_token;
+    h.telegram.chats.set(TEAM.id, TEAM);
     await h.say(TEAM, ALICE, "old secret plan");
-    h.markConnected(BOB);
-    h.markConnected(BOB);
-    const reply = (await h.say(TEAM, BOB, "/connect"))._reply as { text: string };
+    const reply = (await h.say(TEAM, ALICE, "/connect"))._reply as { text: string };
     expect(reply.text).toContain("from now on");
 
-    const bob = (await h.connect(BOB)).access_token;
     await h.say(TEAM, ALICE, "new public plan");
     // visible_from is "now" in whole seconds; anything in the same second still counts.
-    const found = await h.tool(bob, "search_messages", { query: "plan", chat: TEAM.id });
+    const found = await h.tool(alice, "search_messages", { query: "plan", chat: TEAM.id });
     expect(found.text).toContain("new public plan");
+    expect(found.text).not.toContain("old secret plan");
   });
 
   it("sees the whole buffer when the group shows history to newcomers", async () => {
+    await h.connect(ALICE);
     h.telegram.chats.set(TEAM.id, { ...TEAM, has_visible_history: true });
-    await h.addBot(TEAM, ALICE);
-    h.telegram.chats.set(TEAM.id, { ...TEAM, has_visible_history: true });
-    h.markConnected(BOB);
-    h.markConnected(BOB);
-    const reply = (await h.say(TEAM, BOB, "/connect"))._reply as { text: string };
+    const reply = (await h.say(TEAM, ALICE, "/connect"))._reply as { text: string };
     expect(reply.text).toContain("sees everything");
   });
 
-  it("revoking the last grant forgets the chat, but another user's grant keeps it", async () => {
+  it("revoking the grant forgets the chat and its history", async () => {
     await h.addBot(TEAM, ALICE);
-    h.markConnected(BOB);
-    await h.say(TEAM, BOB, "/connect");
     await h.say(TEAM, BOB, "keep me");
-
-    // Alice revokes: Bob still has access, history stays.
     await h.update({
       callback_query: { id: "c1", from: { ...ALICE, is_bot: false }, data: `rv:${TEAM.id}` },
-    });
-    const bob = (await h.connect(BOB)).access_token;
-    expect((await h.tool(bob, "search_messages", { query: "keep" })).text).toContain("keep me");
-
-    // Bob revokes: nobody left, history gone.
-    await h.update({
-      callback_query: { id: "c2", from: { ...BOB, is_bot: false }, data: `rv:${TEAM.id}` },
     });
     const rows = h.db.raw
       .query("SELECT COUNT(*) AS n FROM messages WHERE chat_id = ?")
@@ -273,8 +265,10 @@ describe("groups", () => {
 });
 
 describe("linking groups needs a connected assistant", () => {
-  it("refuses /connect and leaves a group added by someone who never connected", async () => {
-    await h.addBot(TEAM, ALICE);
+  it("refuses /connect and leaves a group added by an owner who never signed in", async () => {
+    h.restore();
+    h = new Harness({ OWNER_USER_ID: String(BOB.id) });
+    h.telegram.chats.set(TEAM.id, TEAM);
     const reply = (await h.say(TEAM, BOB, "/connect"))._reply as { text: string };
     expect(reply.text).toContain("Connect your AI assistant");
     const grants = h.db.raw
@@ -362,7 +356,7 @@ describe("files", () => {
   });
 
   it("get_file inlines a small text attachment and gives a working download link", async () => {
-    await h.say(dm(ALICE), ALICE, "/start");
+    const alice = (await h.connect(ALICE)).access_token;
     h.telegram.files.set("file-1", {
       path: "documents/notes.txt",
       bytes: new TextEncoder().encode("hello file"),
@@ -377,7 +371,6 @@ describe("files", () => {
         file_size: 10,
       },
     });
-    const alice = (await h.connect(ALICE)).access_token;
     const file = await h.tool(alice, "get_file", { message_id: sent.message_id });
     expect(file.text).toContain("hello file");
     expectFenced(file.text, ALICE.id);
@@ -389,14 +382,14 @@ describe("files", () => {
 });
 
 describe("oauth", () => {
-  it("refuses users outside ALLOWED_USER_IDS and lets listed ones in", async () => {
+  it("takes a lone ALLOWED_USER_IDS as the owner: nobody else signs in first", async () => {
     h.restore();
     h = new Harness({ ALLOWED_USER_IDS: String(ALICE.id) });
     const refused = await h.connect(BOB).then(
       () => "connected",
       (error: Error) => error.message,
     );
-    expect(refused).toMatch(/private/);
+    expect(refused).toMatch(/belongs to another Telegram account/);
     const { access_token } = await h.connect(ALICE);
     expect((await h.tool(access_token, "list_chats")).isError).toBe(false);
   });

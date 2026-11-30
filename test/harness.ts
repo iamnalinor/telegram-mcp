@@ -460,23 +460,35 @@ export class Harness {
     return message;
   }
 
-  /** Tables exist only after the Worker's first request; tests poking SQL first need them now. */
+  /**
+   * Tables exist only after the Worker's first request (and an owner the
+   * environment names is bound then); tests poking SQL first need them now.
+   */
   async ensureSchema(): Promise<void> {
-    await this.fetch("/health");
-    const { ensureSchema } = await import("../src/schema");
-    await ensureSchema(this.env.DB);
+    await this.fetch("/nowhere");
   }
 
-  /** As if the user had signed an assistant in (the precondition for linking groups). */
-  markConnected(...users: { id: number; first_name?: string }[]): void {
-    for (const user of users) {
-      this.db.raw
-        .query(
-          `INSERT INTO users (user_id, first_name, created_at, connected_at) VALUES (?, ?, 1, 1)
-           ON CONFLICT (user_id) DO UPDATE SET connected_at = COALESCE(connected_at, 1)`,
-        )
-        .run(user.id, user.first_name ?? null);
-    }
+  /**
+   * As if the user had signed an assistant in (the precondition for linking
+   * groups): they become the owner, unless someone else already is.
+   */
+  markConnected(user: { id: number; first_name?: string }): void {
+    this.db.raw
+      .query(
+        `INSERT INTO owner (slot, user_id, first_name, created_at, connected_at) VALUES (1, ?, ?, 1, 1)
+         ON CONFLICT (slot) DO UPDATE SET connected_at = COALESCE(connected_at, 1)
+         WHERE user_id = excluded.user_id`,
+      )
+      .run(user.id, user.first_name ?? null);
+  }
+
+  /** A new handle on the same database, as a fresh isolate holds: its per-isolate caches start empty. */
+  reopen(): void {
+    const db = this.db;
+    this.env.DB = {
+      prepare: (sql: string) => db.prepare(sql),
+      batch: (statements: Parameters<SqliteD1["batch"]>[0]) => db.batch(statements),
+    } as unknown as D1Database;
   }
 
   async addBot(
@@ -525,6 +537,14 @@ export class Harness {
     user: { id: number; first_name?: string; username?: string },
     client: { redirect?: string; name?: string } = {},
   ) {
+    return (await this.beginLogin(client))(user);
+  }
+
+  /**
+   * The OAuth dance up to Telegram's login page. The returned function signs
+   * `user` in there and redeems the code, so tests can race two sign-ins.
+   */
+  async beginLogin(client: { redirect?: string; name?: string } = {}) {
     const redirect = client.redirect ?? "https://claude.ai/api/mcp/auth_callback";
     const register = await this.fetch("/register", {
       method: "POST",
@@ -540,27 +560,29 @@ export class Harness {
     );
     const consent = await consentLink(authorize);
 
-    const finish = await this.fetch(consent.returnTo, {
-      method: "POST",
-      headers: { "content-type": "application/json", cookie: consent.cookie },
-      body: JSON.stringify(await this.loginPayload(user)),
-    });
-    const body = await finish.json<{ redirect?: string; error?: string }>();
-    if (!body.redirect) throw new Error(`login failed: ${body.error}`);
-    const code = new URL(body.redirect).searchParams.get("code")!;
+    return async (user: { id: number; first_name?: string; username?: string }) => {
+      const finish = await this.fetch(consent.returnTo, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: consent.cookie },
+        body: JSON.stringify(await this.loginPayload(user)),
+      });
+      const body = await finish.json<{ redirect?: string; error?: string }>();
+      if (!body.redirect) throw new Error(`login failed: ${body.error}`);
+      const code = new URL(body.redirect).searchParams.get("code")!;
 
-    const token = await this.fetch("/token", {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "authorization_code",
-        code,
-        code_verifier: verifier,
-        redirect_uri: redirect,
-        client_id,
-      }),
-    });
-    return token.json<{ access_token: string; refresh_token: string }>();
+      const token = await this.fetch("/token", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          code_verifier: verifier,
+          redirect_uri: redirect,
+          client_id,
+        }),
+      });
+      return token.json<{ access_token: string; refresh_token: string }>();
+    };
   }
 
   private rpcId = 1;

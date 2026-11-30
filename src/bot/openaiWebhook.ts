@@ -12,10 +12,9 @@
 
 import { hookHash, loadOpenAI } from "../agents/openai";
 import { bytesToBase64, hmac, hmacKey, nowSeconds, timingSafeEqual } from "../crypto";
-import { isAllowed } from "../env";
+import { isOwner, type Base } from "../context";
 import { messageLink } from "../links";
-import { isGuestKey, type Store } from "../store";
-import type { Config } from "../env";
+import { isGuestKey } from "../store";
 import type { BotContext } from "./context";
 import { texts } from "./texts";
 
@@ -61,13 +60,13 @@ interface Event {
 export async function handleOpenAIWebhook(
   request: Request,
   pathname: string,
-  core: { store: Store; config: Config },
+  core: Pick<Base, "store" | "config" | "owner">,
   botFor: () => Promise<BotContext>,
 ): Promise<Response> {
   const path = pathname.slice(OPENAI_WEBHOOK_PATH.length);
   if (request.method !== "POST" || !/^[\w-]{16,64}$/.test(path)) return rejected();
   const owner = await core.store.agentByHook(await hookHash(path));
-  if (owner?.provider !== "openai" || !isAllowed(core.config, owner.user_id)) return rejected();
+  if (owner?.provider !== "openai" || !isOwner(core, owner.user_id)) return rejected();
   const config = await loadOpenAI(core.store, core.config.secretKey, owner.user_id);
   if (
     typeof config === "string" ||

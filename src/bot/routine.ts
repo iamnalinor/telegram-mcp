@@ -9,11 +9,11 @@
 
 import { codex } from "../agents/codex";
 import { loadOpenAI, MODELS, openai, saveOpenAI } from "../agents/openai";
-import { isAllowed } from "../env";
+import { isOwner, ownerConnected } from "../context";
 import { fire, firePayload, loadRoutine, parseRoutine, saveRoutine } from "../routine";
 import { openaiKey, TOO_LONG, webhookSecret } from "../secrets";
 import type { Message, User } from "../telegram/types";
-import { hasConnected, type BotContext, type WebhookReply } from "./context";
+import type { BotContext, WebhookReply } from "./context";
 import { texts } from "./texts";
 
 function say(ctx: BotContext, chatId: number, text: string): Promise<unknown> {
@@ -152,11 +152,7 @@ export async function handleSecret(
   const routine = parseRoutine(text);
   const key = routine ? null : openaiKey(text);
   const hook = routine || key ? null : webhookSecret(text);
-  if (
-    !(routine || key || hook) ||
-    !isAllowed(ctx.config, user.id) ||
-    !(await hasConnected(ctx, user.id))
-  ) {
+  if (!(routine || key || hook) || !isOwner(ctx, user.id) || !ownerConnected(ctx)) {
     await say(ctx, message.chat.id, t.secretDropped(deleted) + after);
     return null;
   }

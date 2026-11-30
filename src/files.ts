@@ -13,7 +13,7 @@
 
 import { AccessError, type ChatView } from "./access";
 import { randomId, sign, verify } from "./crypto";
-import { isAllowed } from "./env";
+import { isOwner } from "./context";
 import { humanSize } from "./format";
 import { allow, clientIp, tooManyRequests } from "./limits";
 import type { StoredMessage } from "./store";
@@ -128,11 +128,11 @@ function plain(body: string, status: number): Response {
 }
 
 /**
- * A link stops working the moment its user may no longer connect: removed
- * from the allowlist, or signed out with /disconnect (token version bumped).
+ * A link stops working the moment its user may no longer connect: not the
+ * owner, or signed out with /disconnect (token version bumped).
  */
 async function stillValid(ctx: ToolContext, userId: number, version: number | undefined) {
-  if (!isAllowed(ctx.config, userId)) return false;
+  if (!isOwner(ctx, userId)) return false;
   const user = await ctx.store.getUser(userId);
   return (user?.token_version ?? 0) === (version ?? 0);
 }

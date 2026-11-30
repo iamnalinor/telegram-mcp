@@ -269,11 +269,11 @@ describe("the 🎬 Scenes menu", () => {
   it("does not reach someone else's saved scenes", async () => {
     await create();
     const id = templateId("guess")!;
-    h.markConnected(BOB);
-    await h.say(dm(BOB), BOB, "/start");
+    // As one left from before the deployment had a single owner.
+    h.db.raw.exec(`UPDATE scene_templates SET owner = ${BOB.id}`);
     const sends = h.telegram.called("sendMessage").length;
     for (const data of [`m:st:${id}`, `m:sgo:${id}`, `m:sdely:${id}`]) {
-      const screen = await menu(data, BOB);
+      const screen = await menu(data);
       expect(screen.note).toBe("That is gone already.");
     }
     expect(h.telegram.called("sendMessage")).toHaveLength(sends);

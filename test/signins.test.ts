@@ -66,18 +66,31 @@ describe("sign-ins", () => {
     expect(await works(second.access_token)).toBe(true);
   });
 
-  it("cannot sign out someone else's sign-in", async () => {
-    const bob = await h.connect({ id: 222, first_name: "Bob" });
+  it("lets no second account sign in, and keeps nothing of it", async () => {
     await h.connect(ALICE);
-    const row = h.db.raw.query("SELECT id FROM refresh_sessions WHERE user_id = 222").get() as {
-      id: string;
-    };
-    await press(`m:sx:${row.id}`);
-    expect(await works(bob.access_token)).toBe(true);
-    const rows = h.db.raw.query("SELECT COUNT(*) AS n FROM refresh_sessions").get() as {
-      n: number;
-    };
-    expect(rows.n).toBe(2);
+    expect(
+      await h.connect({ id: 222, first_name: "Bob" }).then(
+        () => "",
+        (error: Error) => error.message,
+      ),
+    ).toContain(
+      "login failed: This bot belongs to another Telegram account. Your Telegram ID is 222.",
+    );
+    expect(h.db.raw.query("SELECT user_id FROM owner").all()).toEqual([{ user_id: ALICE.id }]);
+    const theirs = h.db.raw
+      .query("SELECT COUNT(*) AS n FROM refresh_sessions WHERE user_id = 222")
+      .get() as { n: number };
+    expect(theirs.n).toBe(0);
+  });
+
+  it("of two first sign-ins at once, binds exactly one", async () => {
+    const [one, two] = [await h.beginLogin(), await h.beginLogin()];
+    const results = await Promise.allSettled([one(ALICE), two({ id: 222, first_name: "Bob" })]);
+    expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const owners = h.db.raw.query("SELECT user_id FROM owner").all() as { user_id: number }[];
+    expect(owners).toHaveLength(1);
+    const signedIn = h.db.raw.query("SELECT DISTINCT user_id FROM refresh_sessions").all();
+    expect(signedIn).toEqual(owners);
   });
 
   it("signing out everywhere asks first, then ends every sign-in", async () => {

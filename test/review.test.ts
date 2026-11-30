@@ -19,42 +19,10 @@ beforeEach(() => {
 afterEach(() => h.restore());
 
 describe("isolation between users", () => {
-  it("one user cannot read or post to another's private chat or group", async () => {
-    await h.say(dm(ALICE), ALICE, "/start");
-    await h.say(dm(ALICE), ALICE, "alice secret");
-    await h.addBot(TEAM, ALICE);
-    const bob = (await h.connect(BOB)).access_token;
-
-    for (const chat of [ALICE.id, String(ALICE.id), TEAM.id, "Team"]) {
-      const read = await h.tool(bob, "get_recent_messages", { chat });
-      expect(read.text).not.toContain("alice secret");
-      const post = await h.tool(bob, "send_message", { chat, text: "x" });
-      if (chat !== String(ALICE.id) && chat !== ALICE.id) expect(post.isError).toBe(true);
-    }
-    // Bob's "me" is Bob's own chat, never Alice's.
-    await h.tool(bob, "send_message", { text: "hi" });
-    expect(h.telegram.called("sendMessage").at(-1)!.params.chat_id).toBe(BOB.id);
-  });
-
-  it("in a shared group, one user's assistant cannot edit or delete the other's messages", async () => {
-    await h.addBot(TEAM, ALICE);
-    h.markConnected(BOB);
-    await h.say(TEAM, BOB, "/connect");
-    const alice = (await h.connect(ALICE)).access_token;
-    const bob = (await h.connect(BOB)).access_token;
-    const sent = await h.tool(alice, "send_message", { chat: TEAM.id, text: "alice's note" });
-    const id = Number(/#(\d+)/.exec(sent.text)![1]);
-
-    expect(
-      (await h.tool(bob, "edit_message", { chat: TEAM.id, message_id: id, text: "x" })).isError,
-    ).toBe(true);
-    expect((await h.tool(bob, "delete_message", { chat: TEAM.id, message_id: id })).isError).toBe(
-      true,
-    );
-    expect(
-      (await h.tool(alice, "edit_message", { chat: TEAM.id, message_id: id, text: "fixed" }))
-        .isError,
-    ).toBe(false);
+  it("a token for anyone but the owner opens nothing, even one signed with the right key", async () => {
+    await h.connect(ALICE);
+    const forged = await sign(await h.signingKey(), "access", { u: BOB.id, v: 0 }, 3600);
+    expect((await h.mcp(forged, "tools/list")).status).toBe(401);
   });
 
   it("a revoke button pressed by someone without the grant changes nothing", async () => {

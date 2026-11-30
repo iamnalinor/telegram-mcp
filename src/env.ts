@@ -10,7 +10,12 @@ import { aesKey, bytesToHex, hmac, hmacKey, sha256 } from "./crypto";
 
 export interface Env {
   BOT_TOKEN: string;
-  /** Comma-separated Telegram user ids. Empty or absent: anyone may connect. */
+  /**
+   * The Telegram user id the deployment belongs to. Absent: the first account
+   * to sign in owns it. Once the owner is stored, it only has to agree with it.
+   */
+  OWNER_USER_ID?: string;
+  /** Deprecated: a single id here stands in for OWNER_USER_ID. */
   ALLOWED_USER_IDS?: string;
   /** Comma-separated extra usernames of the bot (a secondary "…agent" or a collectible one), without @. */
   BOT_USERNAMES?: string;
@@ -32,8 +37,8 @@ export interface Env {
 export interface Config {
   botToken: string;
   botId: number;
-  /** Null means open to everyone. */
-  allowed: Set<number> | null;
+  /** Who the environment names as the owner: OWNER_USER_ID, or a lone ALLOWED_USER_IDS. */
+  ownerHint: number | null;
   retentionDays: number;
   /** The bot's usernames besides the one getMe reports. */
   aliases: string[];
@@ -50,18 +55,16 @@ export interface Config {
 
 const DEFAULT_RETENTION_DAYS = 30;
 
-export function parseAllowed(raw: string | undefined): Set<number> | null {
-  const ids = (raw ?? "")
-    .split(/[\s,]+/)
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .map(Number)
-    .filter((id) => Number.isSafeInteger(id) && id > 0);
-  return ids.length ? new Set(ids) : null;
-}
+const parseUserId = (raw: string) => {
+  const id = Number(raw.trim());
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+};
 
-export function isAllowed(config: Pick<Config, "allowed">, userId: number): boolean {
-  return config.allowed === null || config.allowed.has(userId);
+function ownerHint(env: Env): number | null {
+  const owner = parseUserId(env.OWNER_USER_ID ?? "");
+  if (owner !== null) return owner;
+  const allowed = (env.ALLOWED_USER_IDS ?? "").split(/[\s,]+/).filter(Boolean);
+  return allowed.length === 1 ? parseUserId(allowed[0]) : null;
 }
 
 /** Cache only completed values, never a promise owned by another request. */
@@ -70,6 +73,7 @@ const cache = new Map<string, Config>();
 export async function loadConfig(env: Env): Promise<Config> {
   const cacheKey = [
     env.BOT_TOKEN,
+    env.OWNER_USER_ID,
     env.ALLOWED_USER_IDS,
     env.RETENTION_DAYS,
     env.DEV_SKIP_IP_CHECK,
@@ -99,7 +103,7 @@ async function buildConfig(env: Env): Promise<Config> {
   return {
     botToken,
     botId,
-    allowed: parseAllowed(env.ALLOWED_USER_IDS),
+    ownerHint: ownerHint(env),
     retentionDays:
       Number.isFinite(retention) && retention >= 1 ? Math.floor(retention) : DEFAULT_RETENTION_DAYS,
     aliases: (env.BOT_USERNAMES ?? "")

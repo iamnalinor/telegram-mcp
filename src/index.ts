@@ -24,7 +24,7 @@ import { handleWebhook } from "./bot/webhook";
 import { handleOpenAIWebhook, OPENAI_WEBHOOK_PATH } from "./bot/openaiWebhook";
 import { base, botContext, toolContext, type Base } from "./context";
 import { nowSeconds } from "./crypto";
-import { isAllowed, type Env } from "./env";
+import type { Env } from "./env";
 import { handleDownload, handleUpload } from "./files";
 import { allow, tokenKey, tooManyRequests } from "./limits";
 import { createServer } from "./mcp";
@@ -57,7 +57,13 @@ const handler: McpHttpHandler = createMcpHandler((ctx) => {
 
 async function oauthDeps(core: Base, env: Env) {
   const me = await botIdentity(core.api);
-  return { env, config: core.config, store: core.store, botUsername: me.username ?? "" };
+  return {
+    env,
+    config: core.config,
+    store: core.store,
+    owner: core.owner,
+    botUsername: me.username ?? "",
+  };
 }
 
 async function statusPage(request: Request, core: Base): Promise<Response> {
@@ -229,15 +235,10 @@ export default {
     const purged = await core.store.purge(cutoff);
     console.log(JSON.stringify({ event: "retention_purge", purged, cutoff }));
 
-    // Claims of users no longer allowed go; a holder who left a group quietly
-    // must not keep it from the others. Before the scenes: the ones a revoke
-    // ends here are drawn below.
+    // A holder who left a group quietly must not keep it from the others.
+    // Before the scenes: the ones a revoke ends here are drawn below.
     for (const claim of await core.store.someClaudeChats(40)) {
-      if (!isAllowed(core.config, claim.user_id)) await core.store.dropClaudeChats(claim.user_id);
-      else if (
-        claim.chat_id < 0 &&
-        (await stillMember(core, claim.chat_id, claim.user_id)) === false
-      ) {
+      if (claim.chat_id < 0 && (await stillMember(core, claim.chat_id, claim.user_id)) === false) {
         await core.store.revokeGrant(claim.user_id, claim.chat_id);
       }
     }
@@ -256,22 +257,6 @@ export default {
     }
     await core.store.dropFinishedScenes(cutoff);
 
-    // Someone taken off ALLOWED_USER_IDS keeps no personal chats here, even if Telegram stays quiet.
-    for (const userId of await core.store.businessUsers()) {
-      if (!isAllowed(core.config, userId)) await core.store.dropPersonal(userId);
-    }
-    for (const userId of await core.store.memoryUsers()) {
-      if (!isAllowed(core.config, userId)) await core.store.wipeMemory(userId);
-    }
-    for (const userId of await core.store.templateUsers()) {
-      if (!isAllowed(core.config, userId)) await core.store.wipeTemplates(userId);
-    }
-    for (const userId of await core.store.routineUsers()) {
-      if (!isAllowed(core.config, userId)) await core.store.deleteRoutine(userId);
-    }
-    for (const userId of await core.store.agentUsers()) {
-      if (!isAllowed(core.config, userId)) await core.store.dropAgents(userId);
-    }
     const origin = await core.store.getMeta("public_origin");
     if (origin) {
       await ensureWebhook(core.api, core.config, core.store, origin).catch((error: unknown) =>

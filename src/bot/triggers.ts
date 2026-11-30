@@ -27,7 +27,7 @@
  */
 
 import { nowSeconds } from "../crypto";
-import { isAllowed } from "../env";
+import { isOwner } from "../context";
 import { messageLink } from "../links";
 import { replyEnvelope } from "../agents/envelopes";
 import { activeProvider, route } from "../agents/route";
@@ -76,7 +76,7 @@ export async function maybeStart(
     return;
 
   const claim = await ctx.store.getClaudeChat(chat.id);
-  if (!claim || !isAllowed(ctx.config, claim.user_id)) return;
+  if (!claim || !isOwner(ctx, claim.user_id)) return;
   const holder = claim.user_id;
   const byOther = asChat !== undefined || from.id !== holder;
   if (byOther && (chat.type === "private" || !claim.others)) return;
