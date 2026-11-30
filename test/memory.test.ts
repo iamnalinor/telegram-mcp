@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import worker from "../src/index";
+import { Store } from "../src/store";
 import { Harness } from "./harness";
 
 const ALICE = { id: 111, first_name: "Alice", username: "alice", language_code: "en" };
@@ -18,7 +19,21 @@ beforeEach(async () => {
 });
 afterEach(() => h.restore());
 
-const memory = (args: Record<string, unknown>, token = alice) => h.tool(token, "memory", args);
+const raw = (args: Record<string, unknown>, token = alice) => h.tool(token, "memory", args);
+
+/** The version a write must name, read the way a model reads it. */
+async function versionOf(chat: unknown, token = alice): Promise<string> {
+  const view = (await raw({ command: "view", chat }, token)).text;
+  const general = chat === "general";
+  const match = (general ? /general version (\w+)/ : /chat version (\w+)/).exec(view);
+  return match ? match[1] : "new";
+}
+
+/** The tool as a well-behaved model calls it: writes name the version just read. */
+const memory = async (args: Record<string, unknown>, token = alice) =>
+  args.command === "view" || "if_version" in args
+    ? raw(args, token)
+    : raw({ ...args, if_version: await versionOf(args.chat, token) }, token);
 
 function notices() {
   return h.telegram
@@ -272,7 +287,7 @@ describe("general rules", () => {
     const view = await memory({ command: "view", chat: "general" });
     expect(view.text).toContain("     1\tBe brief.");
     expect(view.text).toMatch(/general version [0-9a-f]{12}/);
-    expect(view.text).not.toContain("memory_hash");
+    expect(view.text).toMatch(/memory_hash [0-9a-f]{12} for every chat without memory of its own/);
     expect(view.text).not.toContain('Chat "');
     const big = await memory({ command: "create", chat: "general", text: "x".repeat(4001) });
     expect(big.isError).toBe(true);
@@ -437,5 +452,87 @@ describe("general rules", () => {
   it("names the general target in the tool description and the instructions", async () => {
     const tools = await h.mcp(alice, "tools/list", {});
     expect(JSON.stringify(tools)).toContain('\\"general\\"');
+  });
+});
+
+describe("if_version", () => {
+  it("is required for writes", async () => {
+    const result = await raw({ command: "create", chat: "me", text: "x" });
+    expect(result.text).toContain("needs if_version");
+    expect((await raw({ command: "view", chat: "me" })).text).toContain("chat version new");
+  });
+
+  it("creates with new and returns the version and memory_hash", async () => {
+    const result = await raw({
+      command: "create",
+      chat: "me",
+      text: "Be brief",
+      if_version: "new",
+    });
+    expect(result.text).toMatch(/Version now [0-9a-f]{12}; memory_hash [0-9a-f]{12}\./);
+    expect(await versionOf("me")).toBe(/Version now (\w+)/.exec(result.text)![1]);
+  });
+
+  it("refuses new over an existing document and shows its current text", async () => {
+    await memory({ command: "create", chat: "me", text: "Keep me" });
+    const result = await raw({ command: "create", chat: "me", text: "Gone", if_version: "new" });
+    expect(result.text).toContain("Nothing was written");
+    expect(result.text).toContain("Keep me");
+    expect(result.text).toContain(`pass if_version ${await versionOf("me")}`);
+    expect((await raw({ command: "view", chat: "me" })).text).toContain("Keep me");
+  });
+
+  it("refuses a stale version for every write command", async () => {
+    await memory({ command: "create", chat: "me", text: "one\ntwo" });
+    const stale = await versionOf("me");
+    await memory({ command: "str_replace", chat: "me", old_str: "two", new_str: "three" });
+    for (const args of [
+      { command: "create", text: "x" },
+      { command: "str_replace", old_str: "one", new_str: "uno" },
+      { command: "insert", insert_line: 0, insert_text: "zero" },
+      { command: "delete" },
+    ]) {
+      const result = await raw({ ...args, chat: "me", if_version: stale });
+      expect(result.text).toContain("Nothing was written");
+      expect(result.text).toContain("three");
+    }
+    expect((await raw({ command: "view", chat: "me" })).text).toContain("one\n     2\tthree");
+  });
+
+  it("guards the general rules with their own version", async () => {
+    const created = await raw({
+      command: "create",
+      chat: "general",
+      text: "Rule",
+      if_version: "new",
+    });
+    expect(created.text).toMatch(/memory_hash [0-9a-f]{12} for every chat without memory/);
+    const stale = await raw({ command: "delete", chat: "general", if_version: "new" });
+    expect(stale.text).toContain("Nothing was written");
+  });
+
+  it("lets only one of two writes made on the same version through", async () => {
+    await memory({ command: "create", chat: "me", text: "base" });
+    const version = await versionOf("me");
+    const results = await Promise.all(
+      ["first", "second"].map((text) =>
+        raw({ command: "create", chat: "me", text, if_version: version }),
+      ),
+    );
+    expect(results.filter((r) => r.text.includes("saved")).length).toBe(1);
+    expect(results.filter((r) => r.text.includes("Nothing was written")).length).toBe(1);
+  });
+
+  it("refuses at the database when the document changes after the version check", async () => {
+    await memory({ command: "create", chat: "me", text: "read" });
+    // What a racing writer leaves between the check and the write.
+    const ownerId = ALICE.id;
+    const s = new Store(h.env.DB);
+    expect(await s.writeMemory(ownerId, "theirs", "other", "read")).not.toBeNull();
+    expect(await s.writeMemory(ownerId, "mine", "me", "read")).toBeNull();
+    expect((await s.getMemory(ownerId))?.content).toBe("theirs");
+    expect(await s.writeMemory(ownerId, null, "me", "stale")).toBeNull();
+    expect(await s.writeMemory(ownerId, null, "me", "theirs")).not.toBeNull();
+    expect(await s.getMemory(ownerId)).toBeNull();
   });
 });

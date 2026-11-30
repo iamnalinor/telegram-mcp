@@ -1686,29 +1686,46 @@ export class Store {
   /**
    * Replace a document (null deletes it), keeping what it read before for
    * undo. Returns the id of that history entry.
+   *
+   * With `expected` (the content the writer read, null for none), nothing is
+   * written unless the document still holds exactly that: every statement of
+   * the batch checks it, so a racing writer cannot slip in between. Null is
+   * returned then.
    */
-  async writeMemory(chatId: number, content: string | null, by: string | null): Promise<number> {
+  async writeMemory(
+    chatId: number,
+    content: string | null,
+    by: string | null,
+    expected?: string | null,
+  ): Promise<number | null> {
     const now = nowSeconds();
+    // ?4 is the content the writer read; unconditional writes bind null and never test it.
+    const holds =
+      expected === undefined
+        ? "?4 IS NULL"
+        : "(SELECT content FROM memory_docs WHERE chat_id = ?1) IS ?4";
+    const params = [chatId, now, by, expected ?? null];
     const results = await this.db.batch([
       this.db
         .prepare(
           `INSERT INTO memory_history (chat_id, content_before, changed_at, changed_by)
-           VALUES (?1, (SELECT content FROM memory_docs WHERE chat_id = ?1), ?2, ?3)
+           SELECT ?1, (SELECT content FROM memory_docs WHERE chat_id = ?1), ?2, ?3
+           WHERE ${holds}
            RETURNING id`,
         )
-        .bind(chatId, now, by),
+        .bind(...params),
       content === null
-        ? this.db.prepare("DELETE FROM memory_docs WHERE chat_id = ?").bind(chatId)
+        ? this.db.prepare(`DELETE FROM memory_docs WHERE chat_id = ?1 AND ${holds}`).bind(...params)
         : this.db
             .prepare(
               `INSERT INTO memory_docs (chat_id, content, updated_at, updated_by)
-               VALUES (?1, ?2, ?3, ?4)
+               SELECT ?1, ?5, ?2, ?3 WHERE ${holds}
                ON CONFLICT (chat_id) DO UPDATE SET
                  content = excluded.content,
                  updated_at = excluded.updated_at,
                  updated_by = excluded.updated_by`,
             )
-            .bind(chatId, content, now, by),
+            .bind(...params, content),
       this.db
         .prepare(
           `DELETE FROM memory_history WHERE chat_id = ?1 AND id NOT IN (
@@ -1716,7 +1733,8 @@ export class Store {
         )
         .bind(chatId, MEMORY_VERSIONS),
     ]);
-    return (results[0].results[0] as { id: number }).id;
+    const row = results[0].results[0] as { id: number } | undefined;
+    return row?.id ?? null;
   }
 
   getMemoryChange(id: number): Promise<MemoryChange | null> {
