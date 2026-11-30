@@ -83,10 +83,14 @@ describe("sign-ins", () => {
 
   it("of two first sign-ins at once, binds exactly one", async () => {
     const [one, two] = [await h.beginLogin(), await h.beginLogin()];
+    const users = [ALICE.id, 222];
     const results = await Promise.allSettled([one(ALICE), two({ id: 222, first_name: "Bob" })]);
     expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
     const owners = h.db.raw.query("SELECT user_id FROM owner").all() as { user_id: number }[];
-    expect(owners).toHaveLength(1);
+    // The account whose sign-in went through is the one that was bound.
+    expect(owners).toEqual([
+      { user_id: users[results.findIndex((result) => result.status === "fulfilled")] },
+    ]);
     expect(h.db.raw.query("SELECT COUNT(*) AS n FROM refresh_sessions").get()).toEqual({ n: 1 });
   });
 

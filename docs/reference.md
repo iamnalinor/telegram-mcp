@@ -409,7 +409,8 @@ wide searches.
 OWNER_USER_ID`, or **Settings → Variables and Secrets** with the type **Secret**), because a plain
 dashboard variable may be dropped by a later deploy. `ALLOWED_USER_IDS` is deprecated: a single ID
 there still acts as `OWNER_USER_ID`. If the variable disagrees with the stored owner, every request
-gets a 500 until the database is reset.
+except `/health` gets a 500 until `OWNER_USER_ID` matches the stored owner again. Reset the database
+only to hand the bot to another account.
 
 **Upgrading a multi-account deployment.** The migration to one owner refuses (500, nothing changed)
 until `OWNER_USER_ID` is set. Once it is, the other accounts' data is deleted.
@@ -426,7 +427,7 @@ document and `general`, each with a version, and a `memory_hash` for the pair.
 
 - Writes (`create`, `str_replace`, `insert`, `delete`) take `if_version`: the document's version as
   last viewed, `"new"` for none. A stale version writes nothing and returns the text as it is now. A
-  successful write returns the new version and the `memory_hash`. The menu's **Undo** is not
+  successful write returns the new version and the `memory_hash` when one applies. The menu's **Undo** is not
   conditional.
 - Tools that act in a chat (sending, editing, deleting, pinning, reacting, forwarding, scenes,
   answering as the user) take `memory_hash`. It is required once the chat or `general` has memory:

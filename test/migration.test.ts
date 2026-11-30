@@ -56,7 +56,7 @@ function backToV27(): void {
   ).map((row) => row.name);
   const rows = new Map(tables.map((t) => [t, raw.query(`SELECT * FROM ${t}`).all() as Row[]]));
   for (const t of tables) raw.exec(`DROP TABLE ${t}`);
-  raw.exec(`${V28_SCHEMA} DROP TABLE owner; ${V27_USERS};
+  raw.exec(`${V28_SCHEMA} DROP TABLE owner; DELETE FROM users;
     UPDATE meta SET value = '27' WHERE key = 'schema_version';`);
   rows.set("users", [owner]);
   for (const [table, list] of rows) {
@@ -241,6 +241,28 @@ describe("the owner the environment names", () => {
     h.reopen();
     expect((await request()).status).toBe(500);
   });
+
+  it("re-reads the database once when the cached owner disagrees", async () => {
+    h = new Harness();
+    await h.connect(ALICE);
+    await request(); // caches the connected owner
+    // The database is reset under a live isolate and bound to another account.
+    h.db.raw.run("UPDATE owner SET user_id = 222");
+    h.env.OWNER_USER_ID = String(BOB.id);
+    expect((await request()).status).toBe(404);
+  });
+
+  it("refuses an OWNER_USER_ID that is not a user id instead of treating it as unset", async () => {
+    for (const bad of ["alice", "-5", "0", "1.5", "12abc"]) {
+      h = new Harness({ OWNER_USER_ID: bad });
+      const response = await request();
+      expect(response.status).toBe(500);
+      expect(await response.text()).toContain(
+        "OWNER_USER_ID must be a Telegram user id (a positive integer).",
+      );
+      expect(hasOwnerTable()).toBe(false);
+    }
+  });
 });
 
 /**
@@ -359,7 +381,7 @@ describe("step 29: one owner's data", () => {
   function both(vars: Record<string, string>, connected: boolean): void {
     h = new Harness(vars);
     const at = connected ? "1" : "NULL";
-    h.db.raw.exec(`${V28_SCHEMA} DROP TABLE owner; ${V27_USERS};
+    h.db.raw.exec(`${V28_SCHEMA} DROP TABLE owner; DELETE FROM users;
       INSERT INTO users (${USER_COLUMNS}) VALUES
         (111, 'alice', 'Alice', 'en', 0, 1, ${at}, 'openai', 1),
         (222, 'bob', 'Bob', 'en', 0, 1, ${at}, 'openai', 1);
@@ -438,6 +460,8 @@ describe("step 29: one owner's data", () => {
     await request();
     expect(version()).toBe("29");
     expect(left()).toEqual(ALICES);
+    // The version-27 table a migrated v28 database still holds is gone.
+    expect(h.db.raw.query("SELECT 1 FROM sqlite_master WHERE name = 'users'").get()).toBeNull();
     const grants = h.db.raw.query("PRAGMA table_info(grants)").all() as { name: string }[];
     expect(grants.map((c) => c.name)).toEqual([
       "chat_id",

@@ -191,7 +191,7 @@ export async function memoryHash(
   chat: string | null,
 ): Promise<string | null> {
   if (!general && !chat) return null;
-  return digest(`${general ?? ""}\0${chat ?? ""}`);
+  return digest(JSON.stringify([general ?? "", chat ?? ""]));
 }
 
 export class Renderer {

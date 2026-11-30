@@ -179,6 +179,7 @@ const en = {
   addAlreadyConnected:
     "That group is already connected. To leave it, use /start → 👥 Groups → Leave and disconnect.",
   addGone: "I am not in that group any more: nothing to connect.",
+  addRetry: "Telegram didn't answer, try again in a moment.",
   strangerToggle: (leave: boolean): string =>
     leave ? "🚪 Added by someone else: leave silently" : "🔔 Added by someone else: tell me",
   strangerNotify: "I will tell you when someone else adds me to a group.",
@@ -806,6 +807,7 @@ const ru: Texts = {
   addAlreadyConnected:
     "Эта группа уже подключена. Чтобы выйти из неё: /start → 👥 Группы → Выйти и отключить.",
   addGone: "Меня уже нет в этой группе: подключать нечего.",
+  addRetry: "Telegram не ответил, попробуй ещё раз через минуту.",
   strangerToggle: (leave) =>
     leave ? "🚪 Добавил кто-то другой: выходить молча" : "🔔 Добавил кто-то другой: сообщить мне",
   strangerNotify: "Я буду сообщать тебе, когда кто-то другой добавит меня в группу.",

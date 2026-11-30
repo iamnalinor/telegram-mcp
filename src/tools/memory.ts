@@ -263,11 +263,19 @@ async function versions(ctx: ToolContext, chat: Target, content: string | null):
 }
 
 /** What the model must hear when its version is stale: the text as it is now. */
-async function conflict(ctx: ToolContext, chat: Target, given: string): Promise<ToolError> {
+async function conflict(
+  ctx: ToolContext,
+  chat: Target,
+  given: string | undefined,
+): Promise<ToolError> {
   const doc = await ctx.store.getMemory(chat.chat_id);
   const now = await docVersion(doc?.content ?? null);
+  const first =
+    given === undefined
+      ? `Nothing was written: if_version was missing, and the memory for ${name(chat)} is at version ${now}.`
+      : `Nothing was written: the memory for ${name(chat)} is at version ${now}, not ${given}.`;
   return new ToolError(
-    `Nothing was written: the memory for ${name(chat)} is at version ${now}, not ${given}. ` +
+    `${first} ` +
       `Someone changed it since you read it, or it was never read. Here it is now; redo your change ` +
       `on this text and pass if_version ${now}.\n\n${await render(ctx, chat, doc)}`,
   );
@@ -342,13 +350,7 @@ export function registerMemoryTools(server: McpServer, ctx: ToolContext): void {
           new ToolError(`There is no memory for ${name(chat)} yet. Create it with "create".`);
         const read = doc?.content ?? null;
         if (args.command !== "view") {
-          if (args.if_version === undefined) {
-            throw new ToolError(
-              `"${args.command}" needs if_version: the version of the memory for ${name(chat)} you read ` +
-                '(view it first; "new" when there is none).',
-            );
-          }
-          if (args.if_version !== (await docVersion(read))) {
+          if (args.if_version === undefined || args.if_version !== (await docVersion(read))) {
             throw await conflict(ctx, chat, args.if_version);
           }
         }
@@ -356,7 +358,7 @@ export function registerMemoryTools(server: McpServer, ctx: ToolContext): void {
           try {
             await save(ctx, chat, read, content);
           } catch (error) {
-            if (error instanceof Conflict) throw await conflict(ctx, chat, args.if_version ?? "");
+            if (error instanceof Conflict) throw await conflict(ctx, chat, args.if_version);
             throw error;
           }
           return versions(ctx, chat, content);

@@ -160,7 +160,8 @@ describe("groups", () => {
   it("/connect in a group the bot is already in gives access from now on when history visibility is unknown", async () => {
     const alice = (await h.connect(ALICE)).access_token;
     h.telegram.chats.set(TEAM.id, TEAM);
-    await h.say(TEAM, ALICE, "old secret plan");
+    // Clearly before the connect: the cutoff is in whole seconds, so "now" could tie with it.
+    await h.say(TEAM, ALICE, "old secret plan", { date: Math.floor(Date.now() / 1000) - 60 });
     const reply = (await h.say(TEAM, ALICE, "/connect"))._reply as { text: string };
     expect(reply.text).toContain("from now on");
 
@@ -678,6 +679,28 @@ describe("someone else adds the bot to a chat", () => {
     expect(String(edited()!.text)).toContain("not in that group any more");
     expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(0);
     expect(count("SELECT COUNT(*) AS n FROM chats")).toBe(0);
+  });
+
+  it("a Connect during a Telegram failure keeps the notice and its buttons for a retry", async () => {
+    await added(TEAM, STRANGER);
+    h.telegram.chats.set(TEAM.id, TEAM);
+    const getChat = h.telegram.handlers.get("getChat")!;
+    h.telegram.handlers.set("getChat", () => {
+      throw new TgError(429, "Too Many Requests: retry after 5", { retry_after: 5 });
+    });
+    const response = await (await press(ALICE, `add:c:${TEAM.id}`)).text();
+    expect(response).toContain("Telegram didn't answer, try again in a moment.");
+    expect(h.telegram.called("editMessageText")).toHaveLength(0);
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(0);
+
+    // /connect inside the group says so too, instead of staying silent.
+    const reply = (await h.say(TEAM, ALICE, "/connect"))._reply as { text: string };
+    expect(reply.text).toBe("Telegram didn't answer, try again in a moment.");
+
+    // The press works once Telegram does.
+    h.telegram.handlers.set("getChat", getChat);
+    await press(ALICE, `add:c:${TEAM.id}`);
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(1);
   });
 
   it("a Connect still works while the bot is restricted but a member", async () => {

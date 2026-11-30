@@ -308,7 +308,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const from = await ctx.access.resolve(args.from_chat);
+        const from = await ctx.access.resolve(args.from_chat, "read");
         const to = await actIn(ctx, args.to_chat, args.memory_hash);
         // The bot is not a member of a personal chat, so Telegram has nothing for it to copy from.
         notPersonal(from, "quote the message instead, or fetch its attachment with get_file.");

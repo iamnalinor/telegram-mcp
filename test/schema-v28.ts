@@ -1,5 +1,5 @@
 /**
- * The schema as version 28 left it, for tests that start from an older
+ * The schema as version 28 left it (its `users` table included), for tests that start from an older
  * database: it stands where SCHEMA stood before step 29.
  */
 export const V28_SCHEMA = `
@@ -353,4 +353,18 @@ export const V28_SCHEMA = `
       updated_at INTEGER NOT NULL,
       PRIMARY KEY (account_id, chat_id)
     ) WITHOUT ROWID;
+  -- Step 28 left the version-27 users table in place (step 29 drops it), with its row.
+  CREATE TABLE users (
+      user_id INTEGER PRIMARY KEY,
+      username TEXT,
+      first_name TEXT,
+      language TEXT,
+      token_version INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      connected_at INTEGER,
+      active_provider TEXT,
+      openai_transcription INTEGER NOT NULL DEFAULT 1
+    );
+  INSERT INTO users (user_id, username, first_name, created_at, connected_at)
+    VALUES (111, 'alice', 'Alice', 1, 1);
   INSERT INTO meta VALUES ('schema_version', '28');`;

@@ -465,7 +465,10 @@ export class Harness {
    * environment names is bound then); tests poking SQL first need them now.
    */
   async ensureSchema(): Promise<void> {
-    await this.fetch("/nowhere");
+    const response = await this.fetch("/nowhere");
+    if (response.status >= 500) {
+      throw new Error(`bootstrap failed (${response.status}): ${await response.text()}`);
+    }
   }
 
   /**

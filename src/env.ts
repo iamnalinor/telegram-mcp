@@ -61,8 +61,15 @@ const parseUserId = (raw: string) => {
 };
 
 function ownerHint(env: Env): number | null {
-  const owner = parseUserId(env.OWNER_USER_ID ?? "");
-  if (owner !== null) return owner;
+  const raw = env.OWNER_USER_ID?.trim();
+  if (raw) {
+    // A typo must not read as "unset": the first sign-in would then claim the bot.
+    const owner = parseUserId(raw);
+    if (owner === null) {
+      throw new Error("OWNER_USER_ID must be a Telegram user id (a positive integer).");
+    }
+    return owner;
+  }
   const allowed = (env.ALLOWED_USER_IDS ?? "").split(/[\s,]+/).filter(Boolean);
   return allowed.length === 1 ? parseUserId(allowed[0]) : null;
 }

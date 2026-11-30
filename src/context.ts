@@ -53,6 +53,7 @@ async function resolveOwner(
   hint: number | null,
 ): Promise<Owner | null> {
   let owner = owners.get(db);
+  const cached = owner !== undefined;
   if (!owner) {
     let row = await store.getOwner();
     if (!row && hint !== null) {
@@ -64,6 +65,11 @@ async function resolveOwner(
     if (owner.connected) owners.set(db, owner);
   }
   if (hint !== null && hint !== owner.id) {
+    if (cached) {
+      // The database may have been reset under a live isolate: read it once more.
+      owners.delete(db);
+      return resolveOwner(db, store, hint);
+    }
     throw new Error(
       `OWNER_USER_ID is ${hint}, but the stored owner is ${owner.id}. Reset the database to hand the bot over.`,
     );

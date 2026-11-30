@@ -142,22 +142,34 @@ export async function isInChat(ctx: BotContext, chatId: number, userId: number):
     : !["left", "kicked"].includes(member.status);
 }
 
+/** Whether Telegram says the chat, or the bot's place in it, is gone, as opposed to failing. */
+function chatIsGone(error: TelegramError): boolean {
+  return (
+    error.code === 403 ||
+    (error.code === 400 &&
+      /chat not found|not a member|kicked|chat was deleted|PEER_ID_INVALID/i.test(
+        error.description,
+      ))
+  );
+}
+
 /**
  * Grant the owner access to a group, deciding how much of the stored history
  * they may see: all of it only when the group shows history to new members,
  * which only an admin bot can tell. `gone` when Telegram no longer shows the
- * bot the group: there is nowhere to answer.
+ * bot the group: there is nowhere to answer. `retry` when Telegram failed for
+ * another reason (rate limit, outage): nothing is known about the group.
  */
 async function connectGroup(
   ctx: BotContext,
   user: User,
   chatId: number,
-): Promise<{ title: string; full: boolean } | "gone" | "not a group"> {
+): Promise<{ title: string; full: boolean } | "gone" | "not a group" | "retry"> {
   let chat: ChatFullInfo;
   try {
     chat = await ctx.api.call<ChatFullInfo>("getChat", { chat_id: chatId });
   } catch (error) {
-    if (error instanceof TelegramError) return "gone";
+    if (error instanceof TelegramError) return chatIsGone(error) ? "gone" : "retry";
     throw error;
   }
   if (chat.type !== "group" && chat.type !== "supergroup") return "not a group";
@@ -193,6 +205,7 @@ async function connectChat(ctx: BotContext, user: User, chatId: number): Promise
   const done = await connectGroup(ctx, user, chatId);
   if (done === "gone") return null;
   if (done === "not a group") return t.notAGroup;
+  if (done === "retry") return t.addRetry;
   return t.connected({
     ...done,
     retention: ctx.config.retentionDays,
@@ -291,6 +304,10 @@ export async function handleAddPress(
     const done = (await isInChat(ctx, chatId, ctx.bot.id))
       ? await connectGroup(ctx, query.from, chatId)
       : "gone";
+    // Keep the notice and its buttons: the press can be repeated.
+    if (done === "retry") {
+      return { method: "answerCallbackQuery", callback_query_id: query.id, text: t.addRetry };
+    }
     text =
       done === "gone"
         ? t.addGone

@@ -456,9 +456,11 @@ describe("general rules", () => {
 });
 
 describe("if_version", () => {
-  it("is required for writes", async () => {
+  it("is required for writes: a missing one answers like a stale one", async () => {
     const result = await raw({ command: "create", chat: "me", text: "x" });
-    expect(result.text).toContain("needs if_version");
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("Nothing was written: if_version was missing");
+    expect(result.text).toContain(`pass if_version ${await versionOf("me")}`);
     expect((await raw({ command: "view", chat: "me" })).text).toContain("chat version new");
   });
 

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
+import { memoryHash } from "../src/format";
 import { Harness } from "./harness";
 
 const ALICE = { id: 111, first_name: "Alice", username: "alice", language_code: "en" };
@@ -32,7 +33,33 @@ const write = async (chat: string | number, text: string) => {
 };
 const sends = () => h.telegram.called("sendMessage").length;
 
+describe("memoryHash", () => {
+  it("tells apart documents that differ only in where the boundary falls", async () => {
+    expect(await memoryHash("A\0B", "C")).not.toBe(await memoryHash("A", "B\0C"));
+    expect(await memoryHash(null, "")).toBeNull();
+    expect(await memoryHash("x", null)).toMatch(/^[0-9a-f]{12}$/);
+  });
+});
+
 describe("memory_hash gate", () => {
+  it("is not printed for a ranged view, only for the full one", async () => {
+    await write("me", "one\ntwo\nthree");
+    const full = (await h.tool(alice, "memory", { command: "view", chat: "me" })).text;
+    expect(full).toMatch(/memory_hash [0-9a-f]{12}/);
+    const ranged = (
+      await h.tool(alice, "memory", { command: "view", chat: "me", view_range: [2, 3] })
+    ).text;
+    expect(ranged).not.toMatch(/memory_hash [0-9a-f]{12}/);
+    expect(ranged).toContain("memory_hash: view without view_range to get it");
+    expect(ranged).toContain("chat version");
+    await write("general", "g1\ng2");
+    const general = (
+      await h.tool(alice, "memory", { command: "view", chat: "general", view_range: [1, 1] })
+    ).text;
+    expect(general).not.toMatch(/memory_hash [0-9a-f]{12}/);
+    expect(general).toContain("view without view_range");
+  });
+
   it("refuses without a token, shows both documents and the hash, and sends nothing", async () => {
     await write("general", "Rule for all");
     await write("me", "About the private chat");
@@ -161,6 +188,21 @@ describe("memory_hash gate", () => {
       message_id: id,
       from_chat: TEAM.id,
       to_chat: TEAM.id,
+    });
+    expect(ok.isError).toBe(false);
+  });
+
+  it("forwards from a group the bot has left: a source is only read", async () => {
+    const sent = await h.tool(alice, "send_message", { chat: TEAM.id, text: "note" });
+    const id = Number(/#(\d+)/.exec(sent.text)![1]);
+    h.db.raw.exec("UPDATE grants SET left_at = CAST(strftime('%s', 'now') AS INTEGER)");
+    const refused = await h.tool(alice, "send_message", { chat: TEAM.id, text: "again" });
+    expect(refused.isError).toBe(true);
+    h.telegram.handlers.set("copyMessage", () => ({ message_id: 901 }));
+    const ok = await h.tool(alice, "forward_message", {
+      message_id: id,
+      from_chat: TEAM.id,
+      to_chat: "me",
     });
     expect(ok.isError).toBe(false);
   });

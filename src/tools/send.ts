@@ -511,7 +511,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
         const media = [];
         for (const item of args.items) {
           if (item.message_id) {
-            const from = await ctx.access.resolve(item.from_chat);
+            const from = await ctx.access.resolve(item.from_chat, "read");
             notPersonal(from, "the bot cannot carry a personal chat's files elsewhere.");
             const stored = await ctx.store.getMessage(from, item.message_id);
             if (!stored?.file_id || stored.date < from.visible_from) {

@@ -12,6 +12,9 @@ export type MemoryTarget = Pick<ChatView, "chat_id" | "kind" | "title">;
 
 export const GENERAL: MemoryTarget = { chat_id: GENERAL_CHAT, kind: "group", title: "general" };
 
+/** A ranged view shows only part of the text, so it must not hand out the token for reading it all. */
+const NO_HASH_IN_RANGE = "memory_hash: view without view_range to get it";
+
 const NUMBERED_WIDTH = 6;
 
 export function numbered(lines: string[], from = 1): string {
@@ -39,7 +42,11 @@ export async function renderMemory(
     const hash = await memoryHash(doc, null);
     return (
       `${fence}\ngeneral version ${await docVersion(doc)}` +
-      (hash ? ` · memory_hash ${hash} for every chat without memory of its own` : "")
+      (range
+        ? ` · ${NO_HASH_IN_RANGE}`
+        : hash
+          ? ` · memory_hash ${hash} for every chat without memory of its own`
+          : "")
     );
   }
   const fence = memoryFence({
@@ -54,6 +61,6 @@ export async function renderMemory(
   ]);
   return (
     `${fence}\ngeneral version ${generalVersion} · chat version ${chatVersion} · ` +
-    (hash ? `memory_hash ${hash}` : "no memory_hash needed yet")
+    (range ? NO_HASH_IN_RANGE : hash ? `memory_hash ${hash}` : "no memory_hash needed yet")
   );
 }

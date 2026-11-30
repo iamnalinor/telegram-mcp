@@ -214,7 +214,11 @@ describe("owner hint", () => {
     expect(await hint({})).toBeNull();
     expect(await hint({ OWNER_USER_ID: " 42 " })).toBe(42);
     expect(await hint({ OWNER_USER_ID: "42", ALLOWED_USER_IDS: "7" })).toBe(42);
-    expect(await hint({ OWNER_USER_ID: "x", ALLOWED_USER_IDS: "7" })).toBe(7);
+    expect(await hint({ OWNER_USER_ID: "  ", ALLOWED_USER_IDS: "7" })).toBe(7);
+    // Set but not an id: a config error, never "unset".
+    expect(hint({ OWNER_USER_ID: "x", ALLOWED_USER_IDS: "7" })).rejects.toThrow(
+      "OWNER_USER_ID must be a Telegram user id",
+    );
     expect(await hint({ ALLOWED_USER_IDS: "7, 8" })).toBeNull();
     expect(await hint({ ALLOWED_USER_IDS: "-7" })).toBeNull();
   });
@@ -448,7 +452,7 @@ describe("schema upgrade", () => {
     token_version INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, connected_at INTEGER,
     active_provider TEXT, openai_transcription INTEGER NOT NULL DEFAULT 1)`;
   /** A database as schema v27 left it, for tests that go further back from there. */
-  const BACK_TO_V27 = `${V28_SCHEMA} DROP TABLE owner; ${V27_USERS};`;
+  const BACK_TO_V27 = `${V28_SCHEMA} DROP TABLE owner; DELETE FROM users;`;
   /** messages and day_marks as schema v1 to v3 made them, before account_id. */
   const V2_TABLES = `
     CREATE TABLE messages (

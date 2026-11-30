@@ -65,7 +65,7 @@ export function registerAudioTools(server: McpServer, ctx: ToolContext): void {
         if ((await ctx.store.getOwner())?.openai_transcription !== 1) {
           throw new ToolError("OpenAI API transcription is turned off in Assistant → OpenAI.");
         }
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await ctx.access.resolve(args.chat, "read");
         const message = await attachment(ctx, chat.chat_id, args.message_id);
         if (!(await ctx.store.reachedSession(session, message, BURST_SECONDS))) {
           throw new ToolError(

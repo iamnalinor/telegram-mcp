@@ -22,13 +22,15 @@ If you already have a bot and its connector URL, go to [Connect your assistant](
    send `/setdomain`, choose your bot, and enter the Worker's hostname, for example
    `telegram-mcp.<your-subdomain>.workers.dev`. Telegram sign-in uses this hostname.
 4. Connect your assistant (next section). The first account to complete sign-in owns the bot;
-   anyone else who tries is refused. To pin the owner instead, send `/start` to your bot, copy
-   the Telegram ID shown there and add it as `OWNER_USER_ID`. Add it as a secret
+   anyone else who tries is refused. To pin the owner instead, do it before you connect the
+   assistant: send `/start` to your bot, copy the Telegram ID shown there and add it as
+   `OWNER_USER_ID`. Add it as a secret
    (`bunx wrangler secret put OWNER_USER_ID`, or **Settings → Variables and Secrets** in
    Cloudflare with the type **Secret**): a plain dashboard variable may be dropped by a later
    deploy. `ALLOWED_USER_IDS` is deprecated; a single ID there still works as `OWNER_USER_ID`. If
-   `OWNER_USER_ID` names a different account than the stored owner, the Worker answers 500 until
-   the database is reset.
+   `OWNER_USER_ID` names a different account than the stored owner, the Worker answers 500 (every
+   request except `/health`) until `OWNER_USER_ID` matches the stored owner again. Reset the
+   database only to hand the bot to another account.
 
 <details>
 <summary>Deploy from a terminal</summary>
@@ -253,8 +255,9 @@ same. Do not press the Deploy button again: it creates a second Worker and a sec
 database schema updates itself on the first request after the deploy.
 
 If several accounts used your bot before this version, set `OWNER_USER_ID` before you update.
-Without it the migration refuses (the Worker answers 500 and nothing changes). With it, the data of
-the other accounts is deleted.
+Without it the migration refuses (the Worker answers 500 and nothing changes). With it, the other
+accounts' records are removed during the migration, and their messages are deleted over the
+following nights in bounded sweeps.
 
 After an update, refresh the connector's tool list in each assistant and set the tool
 permissions again, because tools and their parameters may have changed:
