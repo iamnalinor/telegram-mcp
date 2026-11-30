@@ -58,7 +58,7 @@ export async function handleCommand(
 
   // In groups, stay quiet about commands that are not for us or not ours to answer.
   if (!isPrivate && command.name !== "connect") return null;
-  if (!isOwner(ctx, user.id)) return replyTo(message, notOwnerText(ctx, user));
+  if (!isOwner(ctx, user.id)) return isPrivate ? replyTo(message, notOwnerText(ctx, user)) : null;
 
   switch (command.name) {
     case "start":
@@ -126,6 +126,20 @@ async function connectHere(
   if (message.sender_chat) return null;
   const text = await connectChat(ctx, user, message.chat.id);
   return text === null ? null : replyTo(message, text);
+}
+
+/** Whether `userId` is in `chatId`; Telegram refusing to say counts as no. */
+export async function isInChat(ctx: BotContext, chatId: number, userId: number): Promise<boolean> {
+  const member = await ctx.api
+    .call<{ status: string; is_member?: boolean }>("getChatMember", {
+      chat_id: chatId,
+      user_id: userId,
+    })
+    .catch(() => null);
+  if (!member) return false;
+  return member.status === "restricted"
+    ? member.is_member === true
+    : !["left", "kicked"].includes(member.status);
 }
 
 /**
@@ -257,6 +271,11 @@ export async function handleAddPress(
   const t = texts(query.from.language_code);
   let text: string;
   if (action === "l") {
+    // Connected since the notice went out: leaving now would take its history with it.
+    const grant = await ctx.store.getGrant(chatId);
+    if (grant && grant.left_at === null) {
+      return editNotice(ctx, query, t.addAlreadyConnected);
+    }
     const left = await ctx.api
       .call("leaveChat", { chat_id: chatId })
       .then(() => true)
@@ -268,7 +287,10 @@ export async function handleAddPress(
   } else if (!ownerConnected(ctx)) {
     text = t.connectFirst;
   } else {
-    const done = await connectGroup(ctx, query.from, chatId);
+    // getChat answers for a public group the bot is not in, so ask about the bot itself.
+    const done = (await isInChat(ctx, chatId, ctx.bot.id))
+      ? await connectGroup(ctx, query.from, chatId)
+      : "gone";
     text =
       done === "gone"
         ? t.addGone
@@ -276,6 +298,15 @@ export async function handleAddPress(
           ? t.notAGroup
           : t.addConnected({ ...done, retention: ctx.config.retentionDays });
   }
+  return editNotice(ctx, query, text);
+}
+
+/** Replace the notice with `text`, buttons gone, and answer the press. */
+async function editNotice(
+  ctx: BotContext,
+  query: CallbackQuery,
+  text: string,
+): Promise<WebhookReply> {
   if (query.message) {
     await ctx.api
       .call("editMessageText", {

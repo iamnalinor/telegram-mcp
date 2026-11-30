@@ -234,19 +234,23 @@ On macOS the relay keeps its own log: past 5 MB it moves to `relay.log.1`, repla
 
 ## Updating
 
-The Deploy to Cloudflare button copies this repository into your Git account, and Cloudflare
-deploys that copy on every push. To update it, pull in the changes from this repository:
+The Deploy to Cloudflare button creates a new repository in your Git account (not a fork) and
+Cloudflare deploys it on every push. Its history is most likely unrelated to this repository's, so
+the first update merges the two. Clone your copy, then:
 
 ```bash
 git remote add upstream https://github.com/iamnalinor/telegram-mcp.git
 git fetch upstream
-git merge upstream/main
+git merge upstream/main --allow-unrelated-histories   # first time only
 git push
 ```
 
-If your copy is a fork, GitHub's **Sync fork** button does the same. Do not press the Deploy
-button again: it creates a second Worker and a second database. The database schema updates
-itself on the first request after the deploy.
+Resolve the conflicts of the first merge by taking this repository's version of each file, except
+in `wrangler.jsonc`: keep your own `name`, `database_name` and any `database_id` (changing them
+deploys a second Worker or database). Later updates are a plain `git merge upstream/main` and
+`git push`. If you forked the repository by hand instead, GitHub's **Sync fork** button does the
+same. Do not press the Deploy button again: it creates a second Worker and a second database. The
+database schema updates itself on the first request after the deploy.
 
 If several accounts used your bot before this version, set `OWNER_USER_ID` before you update.
 Without it the migration refuses (the Worker answers 500 and nothing changes). With it, the data of

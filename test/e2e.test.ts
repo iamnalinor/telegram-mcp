@@ -234,6 +234,31 @@ describe("groups", () => {
     expect(groups.text).toContain("No groups connected");
   });
 
+  it("get_file still reads an attachment from a group the bot has left", async () => {
+    await h.addBot(TEAM, ALICE);
+    const alice = (await h.connect(ALICE)).access_token;
+    h.telegram.files.set("file-2", {
+      path: "documents/g.txt",
+      bytes: new TextEncoder().encode("group file"),
+    });
+    const sent = await h.say(TEAM, BOB, "", {
+      text: undefined,
+      document: {
+        file_id: "file-2",
+        file_unique_id: "u2",
+        file_name: "g.txt",
+        mime_type: "text/plain",
+        file_size: 10,
+      },
+    });
+    await h.update({
+      callback_query: { id: "c1", from: { ...ALICE, is_bot: false }, data: `rv:${TEAM.id}` },
+    });
+    const file = await h.tool(alice, "get_file", { chat: TEAM.id, message_id: sent.message_id });
+    expect(file.isError).toBe(false);
+    expect(file.text).toContain("group file");
+  });
+
   it("the daily run drops a left group, with what remains of it, once retention has passed", async () => {
     await h.addBot(TEAM, ALICE);
     await h.say(TEAM, BOB, "keep me");
@@ -517,6 +542,7 @@ describe("someone else adds the bot to a chat", () => {
     by: { id: number; first_name?: string; username?: string; is_bot?: boolean },
   ) {
     await h.addBot(chat, by, "member", { connected: false });
+    h.telegram.members.set(`${chat.id}:${BOT.id}`, "member");
     return h.say(chat, by, "", { text: undefined, new_chat_members: [BOT] });
   }
   const notices = () =>
@@ -611,6 +637,7 @@ describe("someone else adds the bot to a chat", () => {
     await press(ALICE, `add:l:${TEAM.id}`);
     expect(h.telegram.called("leaveChat").map((call) => call.params.chat_id)).toEqual([TEAM.id]);
     expect(String(edited()!.text)).toContain("I left that group");
+    expect(String(edited()!.text)).not.toContain("stored nothing");
     expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(0);
   });
 
@@ -630,6 +657,68 @@ describe("someone else adds the bot to a chat", () => {
     });
     await press(ALICE, `add:l:${TEAM.id}`);
     expect(String(edited()!.text)).toContain("not in that group any more");
+  });
+
+  it("a stale Leave on a group that is connected now keeps it and its history", async () => {
+    await added(TEAM, STRANGER);
+    await press(ALICE, `add:c:${TEAM.id}`);
+    await h.say(TEAM, STRANGER, "keep me");
+    await press(ALICE, `add:l:${TEAM.id}`);
+    expect(h.telegram.called("leaveChat")).toHaveLength(0);
+    expect(String(edited()!.text)).toContain("already connected");
+    expect(count("SELECT COUNT(*) AS n FROM grants WHERE left_at IS NULL")).toBe(1);
+    expect(count("SELECT COUNT(*) AS n FROM messages")).toBe(1);
+  });
+
+  it("a Connect pressed when the bot is not a member any more grants nothing", async () => {
+    await added(TEAM, STRANGER);
+    // A public group answers getChat for anyone.
+    h.telegram.members.set(`${TEAM.id}:${BOT.id}`, "left");
+    await press(ALICE, `add:c:${TEAM.id}`);
+    expect(String(edited()!.text)).toContain("not in that group any more");
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(0);
+    expect(count("SELECT COUNT(*) AS n FROM chats")).toBe(0);
+  });
+
+  it("a Connect still works while the bot is restricted but a member", async () => {
+    await added(TEAM, STRANGER);
+    h.telegram.handlers.set("getChatMember", () => ({
+      status: "restricted",
+      is_member: true,
+      user: BOT,
+    }));
+    await press(ALICE, `add:c:${TEAM.id}`);
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(1);
+  });
+
+  it("a group a stranger creates with the bot in it is announced like an add", async () => {
+    h.telegram.chats.set(TEAM.id, TEAM);
+    await h.addBot(TEAM, STRANGER, "member", { connected: false });
+    const service = await h.say(TEAM, STRANGER, "", { text: undefined, group_chat_created: true });
+    expect(notices()).toHaveLength(1);
+    expect(String(notices()[0].params.text)).toContain(
+      `https://t.me/c/1234567890/${String(service.message_id)}`,
+    );
+    expect(buttonsOf(notices()[0]).map((b) => b.callback_data)).toEqual([
+      `add:c:${TEAM.id}`,
+      `add:l:${TEAM.id}`,
+    ]);
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(0);
+  });
+
+  it("a group the owner creates with the bot in it is theirs, with no notice", async () => {
+    h.telegram.chats.set(TEAM.id, TEAM);
+    await h.addBot(TEAM, ALICE);
+    await h.say(TEAM, ALICE, "", { text: undefined, group_chat_created: true });
+    expect(notices()).toHaveLength(0);
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(1);
+  });
+
+  it("is silent when a non-owner sends /connect in an unconnected group", async () => {
+    h.telegram.chats.set(TEAM.id, TEAM);
+    const response = await h.say(TEAM, STRANGER, "/connect");
+    expect(response._reply).toBeNull();
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(0);
   });
 
   it("only the owner's presses count", async () => {

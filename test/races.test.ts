@@ -127,3 +127,33 @@ describe("chat lifecycle", () => {
     expect(count("SELECT COUNT(*) AS n FROM messages")).toBe(1);
   });
 });
+
+describe("dropping left groups", () => {
+  it("keeps a group that was connected again after the selection", async () => {
+    await h.addBot(TEAM, ALICE);
+    await new Store(h.db.asD1()).leaveGrant(TEAM.id);
+    const db = h.db.asD1();
+    // The owner re-adds the bot right after the nightly run has read the list.
+    const racing = {
+      prepare: (sql: string) => {
+        const statement = db.prepare(sql);
+        if (!sql.startsWith("SELECT chat_id FROM grants WHERE left_at")) return statement;
+        return {
+          bind: (...args: unknown[]) => {
+            const bound = statement.bind(...args);
+            return {
+              all: async () => {
+                const rows = await bound.all();
+                h.db.raw.exec("UPDATE grants SET left_at = NULL");
+                return rows;
+              },
+            };
+          },
+        };
+      },
+      batch: db.batch.bind(db),
+    } as unknown as D1Database;
+    expect(await new Store(racing).dropLeftGrants(nowSeconds() + 100)).toBe(0);
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(1);
+  });
+});

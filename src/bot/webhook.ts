@@ -42,6 +42,7 @@ import { BOT_ACCOUNT, type Guard } from "../store";
 import { notOwnerText, type BotContext, type WebhookReply } from "./context";
 import {
   handleAddPress,
+  isInChat,
   handleAssistantButton,
   handleChatShared,
   handleCommand,
@@ -119,7 +120,9 @@ async function onMessage(
     (message.chat.type === "group" || message.chat.type === "supergroup") &&
     message.from &&
     (!isOwner(ctx, message.from.id) || message.from.is_bot) &&
-    message.new_chat_members?.some((member) => member.id === ctx.bot.id)
+    (message.new_chat_members?.some((member) => member.id === ctx.bot.id) ||
+      message.group_chat_created ||
+      message.supergroup_chat_created)
   ) {
     await notifyStranger(ctx, message.chat, message.from, message);
     return null;
@@ -197,20 +200,6 @@ async function onMessage(
   return null;
 }
 
-/** Whether the owner is in `chatId`; Telegram refusing to say counts as no. */
-async function ownerIsIn(ctx: BotContext, chatId: number, ownerId: number): Promise<boolean> {
-  const member = await ctx.api
-    .call<{ status: string; is_member?: boolean }>("getChatMember", {
-      chat_id: chatId,
-      user_id: ownerId,
-    })
-    .catch(() => null);
-  if (!member) return false;
-  return member.status === "restricted"
-    ? member.is_member === true
-    : !["left", "kicked"].includes(member.status);
-}
-
 /**
  * Someone other than the owner added the bot to a chat. Nothing of the chat
  * is stored and the bot says nothing there; the owner gets one message with
@@ -234,7 +223,7 @@ async function notifyStranger(
   const who = adder.username ? `${displayName(adder)} (@${adder.username})` : displayName(adder);
   const lines = [
     t.strangerAdded({ who, title: chat.title ?? String(chat.id), link }),
-    ...((await ownerIsIn(ctx, chat.id, owner.user_id)) ? [] : [t.strangerNotMember]),
+    ...((await isInChat(ctx, chat.id, owner.user_id)) ? [] : [t.strangerNotMember]),
     t.strangerSettingsHint,
   ];
   await ctx.api.call("sendMessage", {

@@ -98,6 +98,10 @@ export interface Message {
   via_bot?: User;
   /** Service message: these users joined or were added. */
   new_chat_members?: User[];
+  /** Service message: a basic group was created, with the bot in it when it is the recipient. */
+  group_chat_created?: true;
+  /** Service message: a supergroup was created. */
+  supergroup_chat_created?: true;
   /** Service message: a member left or was removed. */
   left_chat_member?: User;
   reply_to_message?: Message;

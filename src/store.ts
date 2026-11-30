@@ -1020,8 +1020,25 @@ export class Store {
       .prepare("SELECT chat_id FROM grants WHERE left_at IS NOT NULL AND left_at < ?")
       .bind(cutoff)
       .all<{ chat_id: number }>();
-    for (const { chat_id } of results) await this.revokeGrant(chat_id);
-    return results.length;
+    let dropped = 0;
+    for (const { chat_id } of results) {
+      // Deleted only while still left: a re-add since the selection keeps its grant and history.
+      const gone = await this.db
+        .prepare("DELETE FROM grants WHERE chat_id = ? AND left_at IS NOT NULL AND left_at < ?")
+        .bind(chat_id, cutoff)
+        .run();
+      if (!gone.meta.changes) continue;
+      await this.db.batch([
+        ...USER_CHAT_TABLES.map((table) =>
+          this.db.prepare(`DELETE FROM ${table} WHERE chat_id = ?`).bind(chat_id),
+        ),
+        this.db.prepare("DELETE FROM claude_chats WHERE chat_id = ?").bind(chat_id),
+        this.finishScenesStatement("chat_id = ?", [chat_id]),
+        ...this.purgeOrphanStatements(chat_id),
+      ]);
+      dropped++;
+    }
+    return dropped;
   }
 
   private purgeOrphanStatements(chatId: number): D1PreparedStatement[] {
@@ -3054,9 +3071,11 @@ export class Store {
    * them. Returns how many messages went: below `limit`, nothing is left.
    */
   async sweepForeignAccounts(ownerId: number, limit: number): Promise<number> {
+    // An empty sweep is final for this owner: nothing foreign can arrive since.
+    if ((await this.getMeta("foreign_swept")) === String(ownerId)) return 0;
     const foreign = `(account_id NOT IN (?1, ?2) OR (account_id = ?1 AND chat_id <> ?2
       AND NOT EXISTS (SELECT 1 FROM grants g WHERE g.chat_id = t.chat_id)))`;
-    const [messages] = await this.db.batch([
+    const [messages, days] = await this.db.batch([
       this.db
         .prepare(
           `DELETE FROM messages WHERE (account_id, chat_id, message_id) IN (
@@ -3070,7 +3089,10 @@ export class Store {
         )
         .bind(BOT_ACCOUNT, ownerId, limit),
     ]);
-    return messages.meta.changes ?? 0;
+    const swept = messages.meta.changes ?? 0;
+    if (swept === 0 && !(days.meta.changes ?? 0))
+      await this.setMeta("foreign_swept", String(ownerId));
+    return swept;
   }
 
   // --- scenes --------------------------------------------------------------

@@ -175,7 +175,9 @@ const en = {
     (p.full
       ? `Your assistant sees everything I have stored here (up to ${p.retention} days).`
       : "Your assistant sees messages from now on."),
-  addLeft: "🚪 I left that group and stored nothing.",
+  addLeft: "🚪 I left that group.",
+  addAlreadyConnected:
+    "That group is already connected. To leave it, use /start → 👥 Groups → Leave and disconnect.",
   addGone: "I am not in that group any more: nothing to connect.",
   strangerToggle: (leave: boolean): string =>
     leave ? "🚪 Added by someone else: leave silently" : "🔔 Added by someone else: tell me",
@@ -800,7 +802,9 @@ const ru: Texts = {
     (p.full
       ? `Ассистент видит всё, что я здесь сохранил (до ${p.retention} дн.).`
       : "Ассистент видит сообщения с этого момента."),
-  addLeft: "🚪 Я вышел из этой группы и ничего не сохранил.",
+  addLeft: "🚪 Я вышел из этой группы.",
+  addAlreadyConnected:
+    "Эта группа уже подключена. Чтобы выйти из неё: /start → 👥 Группы → Выйти и отключить.",
   addGone: "Меня уже нет в этой группе: подключать нечего.",
   strangerToggle: (leave) =>
     leave ? "🚪 Добавил кто-то другой: выходить молча" : "🔔 Добавил кто-то другой: сообщить мне",

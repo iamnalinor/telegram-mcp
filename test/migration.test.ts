@@ -389,6 +389,11 @@ describe("step 29: one owner's data", () => {
     expect(await store.sweepForeignAccounts(ALICE.id, 2)).toBe(2);
     expect(await store.sweepForeignAccounts(ALICE.id, 100)).toBe(1);
     expect(await store.sweepForeignAccounts(ALICE.id, 100)).toBe(0);
+    // An empty sweep is remembered for this owner: later nights skip the scan.
+    h.db.raw.exec("UPDATE messages SET account_id = 222 WHERE account_id = 111 AND chat_id = 501");
+    expect(await store.sweepForeignAccounts(ALICE.id, 100)).toBe(0);
+    expect(messages().filter((row) => row.account_id === 222)).toHaveLength(1);
+    h.db.raw.exec("UPDATE messages SET account_id = 111 WHERE account_id = 222");
     expect(messages()).toEqual([
       { account_id: 0, chat_id: -100 },
       { account_id: 0, chat_id: 111 },
