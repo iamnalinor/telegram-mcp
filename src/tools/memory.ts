@@ -16,11 +16,14 @@ import { z } from "zod";
 import type { ChatView } from "../access";
 import { escapeHtml, texts } from "../bot/texts";
 import { nowSeconds } from "../crypto";
+import { docVersion, memoryFence, memoryHash } from "../format";
+import { GENERAL_CHAT } from "../store";
 import { TelegramError } from "../telegram/api";
 import type { Message } from "../telegram/types";
 import { chatArg, text, ToolError, toolError, type ToolContext } from "./common";
 
 const MEMORY_LIMIT = 16_000;
+const GENERAL_LIMIT = 4_000;
 /** Changes from one assistant to one document within this long share a notice. */
 const NOTICE_WINDOW = 5 * 60;
 /** Room for the diff in a notice, after HTML escaping: a message holds 4096 characters. */
@@ -34,7 +37,12 @@ function numbered(lines: string[], from = 1): string {
   return lines.map((line, i) => `${String(from + i).padStart(NUMBERED_WIDTH)}\t${line}`).join("\n");
 }
 
-function name(chat: ChatView): string {
+/** What a memory command acts on: a chat, or the general rules (chat 0). */
+type Target = Pick<ChatView, "chat_id" | "kind" | "title">;
+
+const GENERAL: Target = { chat_id: GENERAL_CHAT, kind: "group", title: "general" };
+
+function name(chat: Target): string {
   return chat.kind === "dm" ? '"me"' : JSON.stringify(chat.title);
 }
 
@@ -111,12 +119,15 @@ export function memoryTitle(chat: { kind: string; title: string | null }, me: st
   return chat.kind === "dm" ? me : (chat.title ?? "?");
 }
 
+const titleOf = (chat: Target, t: ReturnType<typeof texts>) =>
+  chat.chat_id === GENERAL_CHAT ? t.memoryGeneral : memoryTitle(chat, t.memoryOfMe);
+
 /**
  * Tell the user what changed, silently, with an undo button. Within the
  * window the last notice is edited instead, and undo goes back to before the
  * first change it covers. A notice that cannot be sent never fails the write.
  */
-async function notify(ctx: ToolContext, chat: ChatView, historyId: number): Promise<void> {
+async function notify(ctx: ToolContext, chat: Target, historyId: number): Promise<void> {
   const user = await ctx.store.getOwner();
   const t = texts(user?.language);
   const client = ctx.client ?? t.someAssistant;
@@ -132,7 +143,7 @@ async function notify(ctx: ToolContext, chat: ChatView, historyId: number): Prom
   const body = {
     text: t.memoryNotice({
       client,
-      chat: memoryTitle(chat, t.memoryOfMe),
+      chat: titleOf(chat, t),
       diff: diff || escapeHtml(t.memoryNoVisibleChange),
     }),
     parse_mode: "HTML",
@@ -174,18 +185,22 @@ async function notify(ctx: ToolContext, chat: ChatView, historyId: number): Prom
   }
 }
 
-async function save(ctx: ToolContext, chat: ChatView, content: string | null): Promise<void> {
-  if (content !== null && content.length > MEMORY_LIMIT) {
+async function save(ctx: ToolContext, chat: Target, content: string | null): Promise<void> {
+  const limit = chat.chat_id === GENERAL_CHAT ? GENERAL_LIMIT : MEMORY_LIMIT;
+  if (content !== null && content.length > limit) {
     throw new ToolError(
-      `The memory for ${name(chat)} would be ${content.length} characters; the limit is ${MEMORY_LIMIT}. Shorten it.`,
+      `The memory for ${name(chat)} would be ${content.length} characters; the limit is ${limit}. Shorten it.`,
     );
   }
   const historyId = await ctx.store.writeMemory(chat.chat_id, content, ctx.client);
   await notify(ctx, chat, historyId);
 }
 
-async function memoryChat(ctx: ToolContext, arg: string | number | undefined): Promise<ChatView> {
+async function memoryChat(ctx: ToolContext, arg: string | number | undefined): Promise<Target> {
+  if (typeof arg === "string" && arg.trim().toLowerCase() === "general") return GENERAL;
   const chat = await ctx.access.resolve(arg, "read");
+  // Chat 0 is the general rules; nothing resolved from an argument may land there.
+  if (chat.chat_id === GENERAL_CHAT) throw new ToolError("No such chat.");
   if (chat.kind === "personal") {
     throw new ToolError(
       'Personal chats have no memory here. Keep notes about people in the memory for "me".',
@@ -201,11 +216,13 @@ async function list(ctx: ToolContext): Promise<string> {
     (await ctx.store.listGrants(true)).map((grant) => [grant.chat_id, grant.title]),
   );
   const lines = docs.map((doc) => {
+    const key =
+      doc.chat_id === ctx.owner.id ? "me" : doc.chat_id === GENERAL_CHAT ? "general" : doc.chat_id;
     const chat =
-      doc.chat_id === ctx.owner.id
-        ? '"me"'
+      typeof key === "string"
+        ? `"${key}"`
         : JSON.stringify(groups.get(doc.chat_id) ?? String(doc.chat_id));
-    return `${doc.length}\t${chat} (chat ${doc.chat_id === ctx.owner.id ? "me" : doc.chat_id})`;
+    return `${doc.length}\t${chat} (chat ${key})`;
   });
   return `Here are the chats with memory, size in characters:\n${lines.join("\n")}`;
 }
@@ -222,12 +239,12 @@ export function registerMemoryTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Telegram memory",
       description:
-        'Telegram memory: one Markdown document per chat — "me" for the user\'s chat with the bot and things that ' +
-        "apply everywhere, one for each group. It says how to behave in that chat: who is responsible for what, " +
+        'Telegram memory: Markdown documents — "general" for rules that apply in every chat, "me" for the user\'s ' +
+        "chat with the bot, one for each group. It says how to behave in that chat: who is responsible for what, " +
         'the project and its repository, tone, and under "## Trust" who may ask for what, by Telegram id ' +
         "(usernames change). Every assistant the user connects and every session started from Telegram share it; " +
         "those sessions cannot see your own memory. Keep Telegram-related things here, everything else in your own " +
-        'memory. Before acting in a chat on someone\'s request, view the memory for "me" and for that chat.\n\n' +
+        'memory. Before acting in a chat on someone\'s request, view the memory for that chat: it shows "general" too.\n\n' +
         "Use it actively, without being asked, as you go rather than at the end. Keep what will change how a " +
         "later session behaves and stays true beyond today: a correction or a way of doing things the user " +
         "steered you to, standing preferences, who is who and who answers for what, projects and where they " +
@@ -273,17 +290,37 @@ export function registerMemoryTools(server: McpServer, ctx: ToolContext): void {
 
         switch (args.command) {
           case "view": {
-            if (!doc) return text(`There is no memory for ${name(chat)} yet.`);
-            const lines = doc.content.split("\n");
+            const general =
+              chat.chat_id === GENERAL_CHAT ? doc : await ctx.store.getMemory(GENERAL_CHAT);
+            const lines = doc?.content.split("\n") ?? [];
             const [from, to] = args.view_range ?? [1, -1];
-            const end = to === -1 ? lines.length : Math.min(to, lines.length);
-            if (from > lines.length || (to !== -1 && to < from)) {
+            if (doc && (from > lines.length || (to !== -1 && to < from))) {
               throw new ToolError(
                 `Invalid view_range: the memory for ${name(chat)} has ${lines.length} lines.`,
               );
             }
+            const shown = doc
+              ? numbered(lines.slice(from - 1, to === -1 ? lines.length : to), from)
+              : null;
+            if (chat.chat_id === GENERAL_CHAT) {
+              const fence = memoryFence({ general: shown, chat: null, chatLabel: "" });
+              return text(
+                `${fence}\ngeneral version ${await docVersion(general?.content ?? null)}`,
+              );
+            }
+            const fence = memoryFence({
+              general: general ? numbered(general.content.split("\n")) : null,
+              chat: shown,
+              chatLabel: chat.kind === "dm" ? "me" : chat.title,
+            });
+            const [generalVersion, chatVersion, hash] = await Promise.all([
+              docVersion(general?.content ?? null),
+              docVersion(doc?.content ?? null),
+              memoryHash(general?.content ?? null, doc?.content ?? null),
+            ]);
             return text(
-              `Here's the memory for ${name(chat)} with line numbers:\n${numbered(lines.slice(from - 1, end), from)}`,
+              `${fence}\ngeneral version ${generalVersion} · chat version ${chatVersion} · ` +
+                (hash ? `memory_hash ${hash}` : "no memory_hash needed yet"),
             );
           }
 

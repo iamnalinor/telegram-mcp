@@ -16,9 +16,25 @@ import {
   isInlineImage,
   isTextual,
 } from "../files";
-import { Fence, formatPresses, formatReactions, formatTime, humanSize, Renderer } from "../format";
+import {
+  Fence,
+  formatPresses,
+  formatReactions,
+  formatTime,
+  humanSize,
+  memoryFence,
+  memoryHash,
+  Renderer,
+} from "../format";
 import { retentionNote } from "../prompts";
-import { BOT_ACCOUNT, MAX_SCOPES, refKey, type ChatRef, type StoredMessage } from "../store";
+import {
+  BOT_ACCOUNT,
+  GENERAL_CHAT,
+  MAX_SCOPES,
+  refKey,
+  type ChatRef,
+  type StoredMessage,
+} from "../store";
 import {
   chatArg,
   messageIdArg,
@@ -163,10 +179,13 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
     },
     async () => {
       try {
-        const [all, connection] = await Promise.all([
+        const [all, connection, general, docs] = await Promise.all([
           ctx.access.all(),
           ctx.store.getBusinessConnection(),
+          ctx.store.getMemory(GENERAL_CHAT),
+          ctx.store.listMemory(),
         ]);
+        const withMemory = new Set(docs.map((doc) => doc.chat_id));
         const [last, topics] = await Promise.all([
           ctx.store.lastMessageDates(all),
           ctx.store.topics(all.filter((chat) => chat.is_forum).map((chat) => chat.chat_id)),
@@ -186,6 +205,7 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
                 : `history from ${formatTime(chat.visible_from)} UTC`,
             seen ? `last message ${formatTime(seen)} UTC` : "no messages stored",
             chat.history_until === undefined ? null : leftGroupNote(chat.history_until),
+            withMemory.has(chat.chat_id) ? "memory: yes" : null,
             chat.link,
           ].filter(Boolean);
           const chatTopics = topics.filter((topic) => topic.chat_id === chat.chat_id);
@@ -211,7 +231,16 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
           ? personalChats(personal, rightsOf(connection), last)
           : "Personal chats: not connected. The user can add the bot in Telegram → Settings → Telegram Business → " +
             "Chatbots to let you read their own chats with other people.";
-        return text(`${lines.join("\n")}\n\n${personalSection}\n\n${notes.join("\n")}`);
+        const hash = await memoryHash(general?.content ?? null, null);
+        const memory = general
+          ? `${memoryFence({ general: general.content, chat: null, chatLabel: "" })}\n`
+          : "";
+        const token = hash
+          ? `memory_hash ${hash} is valid for every chat below without "memory: yes"; for the others, view their memory.\n`
+          : "";
+        return text(
+          `${memory}${token}${memory || token ? "\n" : ""}${lines.join("\n")}\n\n${personalSection}\n\n${notes.join("\n")}`,
+        );
       } catch (error) {
         return toolError(error, ctx);
       }

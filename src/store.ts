@@ -671,6 +671,8 @@ const HISTORY_TABLES = ["button_presses", "reactions", "topics", "chats"];
 const USER_CHAT_TABLES = ["memory_docs", "memory_history", "memory_notices"];
 /** How many earlier versions of a memory document are kept for undo. */
 const MEMORY_VERSIONS = 20;
+/** The key of the general rules in `memory_docs`: no chat has this id. */
+export const GENERAL_CHAT = 0;
 /** How many earlier versions of a saved scene are kept. */
 const TEMPLATE_VERSIONS = 20;
 

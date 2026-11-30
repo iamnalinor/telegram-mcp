@@ -8,7 +8,7 @@
  *   m:rv:<id>     leave and disconnect that group, back to the list
  *   m:sa          what to do when someone else adds the bot to a group: tell the
  *                 owner, or leave silently (a switch at the foot of m:groups)
- *   m:mem         memory: the chats that have one
+ *   m:mem         memory: the chats that have one, and the general rules (id 0)
  *   m:mv:<id>     one chat's memory (sent as a file when long)
  *   m:md:<id>     delete it: asks first; m:mdy:<id> does it
  *   m:mwipe       erase all memory: asks first; m:mwipey does it
@@ -85,6 +85,7 @@ import { routinePrompt, tokenOf } from "../routine";
 import { compile, DefinitionError, outline } from "../scenes/definition";
 import { GAMES, type GameKey } from "../scenes/games";
 import {
+  GENERAL_CHAT,
   GUEST_BASE,
   isGuestKey,
   type ClaudeChat,
@@ -195,6 +196,7 @@ async function memoryChatTitle(
 ): Promise<string | null> {
   const t = texts(user.language_code);
   if (chatId === user.id) return t.memoryOfMe;
+  if (chatId === GENERAL_CHAT) return t.memoryGeneral;
   const grant = (await ctx.store.listGrants(true)).find((g) => g.chat_id === chatId);
   return grant ? memoryTitle({ kind: "group", title: grant.title }, t.memoryOfMe) : null;
 }

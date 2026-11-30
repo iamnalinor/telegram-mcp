@@ -88,6 +88,7 @@ const en = {
   buttonRevoke: "Leave and disconnect",
   someAssistant: "An assistant",
   memoryOfMe: "Chat with me",
+  memoryGeneral: "General rules",
   memoryNotice: (p: { client: string; chat: string; diff: string }) =>
     `📝 <b>${escapeHtml(p.client)}</b> changed the memory of <b>${escapeHtml(p.chat)}</b>\n\n<pre>${p.diff}</pre>`,
   memoryNoVisibleChange: "(only blank lines or order changed)",
@@ -713,6 +714,7 @@ const ru: Texts = {
   buttonRevoke: "Выйти и отключить",
   someAssistant: "Ассистент",
   memoryOfMe: "Чат со мной",
+  memoryGeneral: "Общие правила",
   memoryNotice: (p) =>
     `📝 <b>${escapeHtml(p.client)}</b> изменил память «<b>${escapeHtml(p.chat)}</b>»\n\n<pre>${p.diff}</pre>`,
   memoryNoVisibleChange: "(поменялись только пустые строки или порядок)",
