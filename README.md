@@ -21,10 +21,14 @@ If you already have a bot and its connector URL, go to [Connect your assistant](
 3. Open your deployed Worker in a browser and follow the instructions on the page. In BotFather,
    send `/setdomain`, choose your bot, and enter the Worker's hostname, for example
    `telegram-mcp.<your-subdomain>.workers.dev`. Telegram sign-in uses this hostname.
-4. Send `/start` to your bot in Telegram. To restrict who can connect, copy the Telegram ID shown
-   there and add it as `ALLOWED_USER_IDS` under the Worker's **Settings → Variables and Secrets**
-   in Cloudflare. Separate multiple IDs with commas. An empty list lets anyone connect their own
-   account.
+4. Connect your assistant (next section). The first account to complete sign-in owns the bot;
+   anyone else who tries is refused. To pin the owner instead, send `/start` to your bot, copy
+   the Telegram ID shown there and add it as `OWNER_USER_ID`. Add it as a secret
+   (`bunx wrangler secret put OWNER_USER_ID`, or **Settings → Variables and Secrets** in
+   Cloudflare with the type **Secret**): a plain dashboard variable may be dropped by a later
+   deploy. `ALLOWED_USER_IDS` is deprecated; a single ID there still works as `OWNER_USER_ID`. If
+   `OWNER_USER_ID` names a different account than the stored owner, the Worker answers 500 until
+   the database is reset.
 
 <details>
 <summary>Deploy from a terminal</summary>
@@ -228,6 +232,36 @@ it does not.
 
 On macOS the relay keeps its own log: past 5 MB it moves to `relay.log.1`, replacing the one before.
 
+## Updating
+
+The Deploy to Cloudflare button copies this repository into your Git account, and Cloudflare
+deploys that copy on every push. To update it, pull in the changes from this repository:
+
+```bash
+git remote add upstream https://github.com/iamnalinor/telegram-mcp.git
+git fetch upstream
+git merge upstream/main
+git push
+```
+
+If your copy is a fork, GitHub's **Sync fork** button does the same. Do not press the Deploy
+button again: it creates a second Worker and a second database. The database schema updates
+itself on the first request after the deploy.
+
+If several accounts used your bot before this version, set `OWNER_USER_ID` before you update.
+Without it the migration refuses (the Worker answers 500 and nothing changes). With it, the data of
+the other accounts is deleted.
+
+After an update, refresh the connector's tool list in each assistant and set the tool
+permissions again, because tools and their parameters may have changed:
+
+- **Claude** — **Settings → Connectors**, the connector's **⋯** menu, **Refresh tools list**. Then
+  open the connector's page and set each tool (or category) again to **Always allow**,
+  **Needs approval** or **Blocked**.
+- **ChatGPT** (developer mode) — **Settings → Connectors (Apps)**, choose the connector, **Refresh**.
+
+Menus move. If a label differs, look for the same action on the connector's page.
+
 ## Scenes and memory
 
 ### Scenes
@@ -247,6 +281,19 @@ that Design posts should be in English and keep our release checklist in this ch
 memory.” Your connected assistants share those notes. You get a private notice with
 **Undo** when memory changes. Manage saved notes in **/start → Memory**. Use the chat's **Trust**
 section to tell assistants who may use your resources or ask them to act for you.
+
+There are three kinds of notes: **general** rules for every chat (up to 4,000 characters),
+**me** for your private chat with the bot, and one per group (up to 16,000 characters each).
+Assistants must read the notes before they act in a chat, so rules in general memory
+apply everywhere.
+
+### Groups added by someone else
+
+If someone other than you adds the bot to a group, the bot stays silent there and stores nothing.
+You get a private message saying who added it, with **Connect** and **Leave** buttons. To leave
+such groups without a notice, use the switch at the bottom of **/start → Groups**. **Leave and
+disconnect** on a group makes the bot leave it: the assistant can no longer send there, and
+messages already stored stay readable until the retention period ends.
 
 ## Manage access and history
 

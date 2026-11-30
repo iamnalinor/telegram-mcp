@@ -9,9 +9,9 @@
     "traces": { "enabled": true },
   },
 
-  // The only thing to fill in. Get it from @BotFather. `ALLOWED_USER_IDS` is
-  // optional: leave it out and anyone may connect (each person still sees only
-  // their own chat with the bot and their own groups).
+  // The only thing to fill in. Get it from @BotFather. The deployment belongs to
+  // one Telegram account: the first to sign in, or `OWNER_USER_ID` if you set it
+  // (as a secret, so a deploy does not drop it).
   "secrets": {
     "required": ["BOT_TOKEN"],
   },
