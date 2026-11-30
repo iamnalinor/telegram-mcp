@@ -865,10 +865,22 @@ async function migrate(db: D1Database, hint: number | null): Promise<void> {
   const version = current ? Number(current.value) : 0;
   if (version >= SCHEMA_VERSION) return;
 
-  // A database made by an older version is brought up step by step.
+  // A database made by an older version is brought up step by step. A step
+  // whose rebuild is claimed already ran, in this isolate or another: its
+  // check may no longer hold (step 29 drops the table step 28 reads), and an
+  // isolate that died before stamping the version must not leave it unrunnable.
+  const claimed = async (target: number) =>
+    (await db.prepare("SELECT 1 FROM meta WHERE key = ?").bind(`upgrade_${target}`).first()) !==
+    null;
   for (const step of UPGRADES) {
     if (version === 0 || version >= step.target) continue;
-    await step.check?.(db, hint);
+    if (step.rebuild && (await claimed(step.target))) continue;
+    if (step.check) {
+      await step.check(db, hint).catch(async (error: unknown) => {
+        // A racing isolate may have run this step and the next since the look above.
+        if (!(step.rebuild && (await claimed(step.target)))) throw error;
+      });
+    }
     for (const sql of step.alter ?? []) {
       await db
         .prepare(sql)
@@ -887,11 +899,7 @@ async function migrate(db: D1Database, hint: number | null): Promise<void> {
         ])
         .catch(async (error: unknown) => {
           // Fine only if another isolate claimed this step: its claim commits with its rebuild.
-          const claimed = await db
-            .prepare("SELECT 1 FROM meta WHERE key = ?")
-            .bind(`upgrade_${step.target}`)
-            .first();
-          if (!claimed) throw error;
+          if (!(await claimed(step.target))) throw error;
         });
     }
   }

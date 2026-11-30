@@ -411,6 +411,20 @@ describe("step 29: one owner's data", () => {
     expect(tableExists("users")).toBe(false);
   });
 
+  it("recovers when an isolate died after the steps but before stamping the version", async () => {
+    both({ OWNER_USER_ID: String(ALICE.id) }, true);
+    await request();
+    // As if the last batch never ran: steps 28 and 29 committed, the version did not.
+    h.db.raw.exec("UPDATE meta SET value = '27' WHERE key = 'schema_version'");
+    // A new isolate, and the hint already removed: step 28's check has no users table to read.
+    delete h.env.OWNER_USER_ID;
+    h.reopen();
+    expect((await request()).status).not.toBe(500);
+    expect(version()).toBe("29");
+    expect(owners().map((row) => row.user_id)).toEqual([111]);
+    expect(left()).toEqual(ALICES);
+  });
+
   it("takes a database at version 28 the same way", async () => {
     h = new Harness();
     h.db.raw.exec(`${V28_SCHEMA}
