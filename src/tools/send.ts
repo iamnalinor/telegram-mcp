@@ -14,12 +14,14 @@ import { GROUP_NOTE, type UserRef } from "../prompts";
 import type { PressRow, StoredMessage } from "../store";
 import type { Message } from "../telegram/types";
 import {
+  actIn,
   agentArg,
   asBot,
   buttonsArg,
   chatArg,
   formatArg,
   mayPost,
+  memoryHashArg,
   messageIdArg,
   notPersonal,
   recordSent,
@@ -198,6 +200,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
       inputSchema: z.object({
         text: z.string().min(1).max(32_000),
         chat: chatArg,
+        memory_hash: memoryHashArg,
         format: richFormatArg,
         buttons: buttonsArg,
         reply_to: replyToArg,
@@ -224,7 +227,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await actIn(ctx, args.chat, args.memory_hash);
         asBot(chat, "send_as_user");
         const sent = await sendText(ctx, chat, {
           text: args.text,
@@ -272,6 +275,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
             'Short answer labels, one button each, e.g. ["Deploy", "Wait"]. Omit for a free-text answer.',
           ),
         chat: chatArg,
+        memory_hash: memoryHashArg,
         topic: topicArg,
         session: sessionArg,
         agent: agentArg,
@@ -287,7 +291,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await actIn(ctx, args.chat, args.memory_hash);
         notPersonal(chat, "ask_user asks the user, in their chat with the bot or a group.");
         const options = args.options ?? [];
         // Short labels share rows; long ones get a row each.
@@ -371,6 +375,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
 
   const fileOptions = {
     chat: chatArg,
+    memory_hash: memoryHashArg,
     caption: z.string().max(1024).optional().describe("Text under the file (Markdown)."),
     as: z
       .enum(UPLOAD_KINDS)
@@ -402,7 +407,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await actIn(ctx, args.chat, args.memory_hash);
         asBot(chat, "send_as_user with file.upload");
         await mayPost(ctx, chat, args.buttons);
         const url = await uploadLink(ctx, chat, args.filename, {
@@ -440,7 +445,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await actIn(ctx, args.chat, args.memory_hash);
         asBot(chat, "send_as_user with file");
         const bytes = inlineBytes(args);
         const message = await sendUpload(ctx, chat, { blob: new Blob([bytes]) }, args.filename, {
@@ -490,6 +495,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
           .min(2)
           .max(10),
         chat: chatArg,
+        memory_hash: memoryHashArg,
         topic: topicArg,
         silent: silentArg,
         session: sessionArg,
@@ -499,7 +505,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await actIn(ctx, args.chat, args.memory_hash);
         asBot(chat, "send_as_user, one file at a time");
         await mayPost(ctx, chat);
         const media = [];
@@ -555,6 +561,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
           .describe("Venue name; with address, sends a venue card."),
         address: z.string().max(200).optional(),
         chat: chatArg,
+        memory_hash: memoryHashArg,
         topic: topicArg,
         session: sessionArg,
         agent: agentArg,
@@ -563,7 +570,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await actIn(ctx, args.chat, args.memory_hash);
         asBot(chat, "send_as_user with the address as text");
         await mayPost(ctx, chat);
         const venue = args.title && args.address;
@@ -630,6 +637,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
           .optional()
           .describe("Close the poll by itself after this long."),
         chat: chatArg,
+        memory_hash: memoryHashArg,
         topic: topicArg,
         session: sessionArg,
         agent: agentArg,
@@ -638,7 +646,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await actIn(ctx, args.chat, args.memory_hash);
         asBot(chat, "send_as_user with the question as text");
         await mayPost(ctx, chat);
         const correct = args.correct_options
@@ -698,6 +706,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
           .describe("Which preview this continues; a new number starts a new one. Default: 1."),
         format: formatArg,
         topic: topicArg,
+        memory_hash: memoryHashArg,
       }),
       annotations: {
         readOnlyHint: false,
@@ -708,6 +717,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
+        await actIn(ctx, "me", args.memory_hash);
         const body = args.text ?? "";
         const markdown = (args.format ?? "markdown") === "markdown" && body !== "";
         await withPlainFallback((plain) =>
@@ -769,12 +779,13 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
         silent: silentArg,
         session: sessionArg,
         agent: agentArg,
+        memory_hash: memoryHashArg,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
     async (args) => {
       try {
-        const chat = ctx.access.dm();
+        const chat = await actIn(ctx, "me", args.memory_hash);
         const caption = args.caption;
         const message = await withPlainFallback((plain) =>
           ctx.api.call<Message>("sendWidget", {
@@ -822,6 +833,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
       inputSchema: z.object({
         message_id: messageIdArg,
         state: z.string().max(1024).describe("The new state, at most 1024 bytes. Empty clears it."),
+        memory_hash: memoryHashArg,
       }),
       annotations: {
         readOnlyHint: false,
@@ -832,7 +844,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = ctx.access.dm();
+        const chat = await actIn(ctx, "me", args.memory_hash);
         const stored = await ctx.store.getMessage(chat, args.message_id);
         if (!stored?.outgoing || stored.file_kind !== "widget") {
           throw new ToolError(`Message #${args.message_id} is not a widget the bot sent.`);

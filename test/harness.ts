@@ -615,6 +615,15 @@ export class Harness {
     return { status: response.status, body: data ? JSON.parse(data) : null };
   }
 
+  /**
+   * The memory_hash a model would pass to act in `chat`, read the way it
+   * reads it (`memory view`); undefined while the chat and general are empty.
+   */
+  async memoryHash(token: string, chat: string | number = "me"): Promise<string | undefined> {
+    const view = await this.tool(token, "memory", { command: "view", chat });
+    return /memory_hash ([0-9a-f]{12})/.exec(view.text)?.[1];
+  }
+
   /** Call a tool; returns its text and whether it was an error. */
   async tool(token: string, name: string, args: Record<string, unknown> = {}) {
     const { status, body } = await this.mcp(token, "tools/call", { name, arguments: args });

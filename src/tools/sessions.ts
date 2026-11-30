@@ -110,7 +110,7 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
         'wait_for_session later. expect_answer false sends a notice that needs no answer ("done, the PR is ' +
         "merged\") and returns once queued. A Claude Code session needs the user's " +
         "relay: if it is down, the result says so — tell whoever asked. Only for the user, or for others as far " +
-        "as the chat's memory Trust allows.",
+        "as the Trust section of that chat's memory allows.",
       inputSchema: z.object({
         to: z
           .string()

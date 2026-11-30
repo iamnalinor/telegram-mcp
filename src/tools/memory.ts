@@ -13,14 +13,14 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
-import type { ChatView } from "../access";
 import { escapeHtml, texts } from "../bot/texts";
 import { nowSeconds } from "../crypto";
-import { docVersion, memoryFence, memoryHash } from "../format";
+import { docVersion, memoryHash } from "../format";
 import { GENERAL_CHAT, type MemoryDoc } from "../store";
 import { TelegramError } from "../telegram/api";
 import type { Message } from "../telegram/types";
 import { chatArg, text, ToolError, toolError, type ToolContext } from "./common";
+import { GENERAL, numbered, renderMemory, type MemoryTarget as Target } from "./memory-view";
 
 const MEMORY_LIMIT = 16_000;
 const GENERAL_LIMIT = 4_000;
@@ -30,17 +30,6 @@ const NOTICE_WINDOW = 5 * 60;
 const NOTICE_DIFF_LIMIT = 3000;
 const NOTICE_LINE_LIMIT = 300;
 const SNIPPET_LINES = 4;
-
-const NUMBERED_WIDTH = 6;
-
-function numbered(lines: string[], from = 1): string {
-  return lines.map((line, i) => `${String(from + i).padStart(NUMBERED_WIDTH)}\t${line}`).join("\n");
-}
-
-/** What a memory command acts on: a chat, or the general rules (chat 0). */
-type Target = Pick<ChatView, "chat_id" | "kind" | "title">;
-
-const GENERAL: Target = { chat_id: GENERAL_CHAT, kind: "group", title: "general" };
 
 function name(chat: Target): string {
   return chat.kind === "dm" ? '"me"' : JSON.stringify(chat.title);
@@ -240,17 +229,13 @@ async function list(ctx: ToolContext): Promise<string> {
   return `Here are the chats with memory, size in characters:\n${lines.join("\n")}`;
 }
 
-/**
- * The memory a chat acts under, fenced: the general rules and, for a chat,
- * its own document, with their versions and the chat's memory_hash.
- */
+/** `memory view`: the memory a chat acts under, fenced, with versions and memory_hash. */
 async function render(
   ctx: ToolContext,
   chat: Target,
   doc: MemoryDoc | null,
   range?: [number, number],
 ): Promise<string> {
-  const general = chat.chat_id === GENERAL_CHAT ? doc : await ctx.store.getMemory(GENERAL_CHAT);
   const lines = doc?.content.split("\n") ?? [];
   const [from, to] = range ?? [1, -1];
   if (doc && (from > lines.length || (to !== -1 && to < from))) {
@@ -258,29 +243,8 @@ async function render(
       `Invalid view_range: the memory for ${name(chat)} has ${lines.length} lines.`,
     );
   }
-  const shown = doc ? numbered(lines.slice(from - 1, to === -1 ? lines.length : to), from) : null;
-  if (chat.chat_id === GENERAL_CHAT) {
-    const fence = memoryFence({ general: shown, chat: null, chatLabel: "" });
-    const hash = await memoryHash(general?.content ?? null, null);
-    return (
-      `${fence}\ngeneral version ${await docVersion(general?.content ?? null)}` +
-      (hash ? ` · memory_hash ${hash} for every chat without memory of its own` : "")
-    );
-  }
-  const fence = memoryFence({
-    general: general ? numbered(general.content.split("\n")) : null,
-    chat: shown,
-    chatLabel: chat.kind === "dm" ? "me" : chat.title,
-  });
-  const [generalVersion, chatVersion, hash] = await Promise.all([
-    docVersion(general?.content ?? null),
-    docVersion(doc?.content ?? null),
-    memoryHash(general?.content ?? null, doc?.content ?? null),
-  ]);
-  return (
-    `${fence}\ngeneral version ${generalVersion} · chat version ${chatVersion} · ` +
-    (hash ? `memory_hash ${hash}` : "no memory_hash needed yet")
-  );
+  const general = chat.chat_id === GENERAL_CHAT ? null : await ctx.store.getMemory(GENERAL_CHAT);
+  return renderMemory(chat, general?.content ?? null, doc?.content ?? null, range);
 }
 
 /** After a write: the document's new version and the memory_hash acting in the chat now takes. */
@@ -326,7 +290,7 @@ export function registerMemoryTools(server: McpServer, ctx: ToolContext): void {
         'the project and its repository, tone, and under "## Trust" who may ask for what, by Telegram id ' +
         "(usernames change). Every assistant the user connects and every session started from Telegram share it; " +
         "those sessions cannot see your own memory. Keep Telegram-related things here, everything else in your own " +
-        'memory. Before acting in a chat on someone\'s request, view the memory for that chat: it shows "general" too.\n\n' +
+        'memory. Before acting in a chat on someone\'s request, view the memory for that chat: it shows "general" too, and the memory_hash that tools acting in a chat take.\n\n' +
         "Use it actively, without being asked, as you go rather than at the end. Keep what will change how a " +
         "later session behaves and stays true beyond today: a correction or a way of doing things the user " +
         "steered you to, standing preferences, who is who and who answers for what, projects and where they " +

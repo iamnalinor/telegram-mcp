@@ -15,12 +15,14 @@ import type { StoredMessage } from "../store";
 import type { Message } from "../telegram/types";
 import { sentSummary } from "./send";
 import {
+  actIn,
   asBot,
   buttonsArg,
   chatArg,
   richFormatArg,
   keyboard,
   mayPost,
+  memoryHashArg,
   messageIdArg,
   notPersonal,
   richAsPlain,
@@ -133,6 +135,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
       inputSchema: z.object({
         message_id: messageIdArg,
         chat: chatArg,
+        memory_hash: memoryHashArg,
         text: z
           .string()
           .min(1)
@@ -151,7 +154,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await actIn(ctx, args.chat, args.memory_hash);
         asBot(chat, "edit_as_user");
         await editMessage(ctx, chat, args);
         return text(`Edited #${args.message_id}.`);
@@ -168,7 +171,11 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
       description:
         "Delete a message the bot sent, or one the user sent in their private chat with the bot. Telegram only " +
         "allows this within 48 hours. Only when the user asks for it.",
-      inputSchema: z.object({ message_id: messageIdArg, chat: chatArg }),
+      inputSchema: z.object({
+        message_id: messageIdArg,
+        chat: chatArg,
+        memory_hash: memoryHashArg,
+      }),
       annotations: {
         readOnlyHint: false,
         destructiveHint: true,
@@ -178,7 +185,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await actIn(ctx, args.chat, args.memory_hash);
         asBot(chat, "delete_as_user");
         const stored = await ctx.store.getMessage(chat, args.message_id);
         if (!stored)
@@ -210,6 +217,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
       inputSchema: z.object({
         message_id: messageIdArg,
         chat: chatArg,
+        memory_hash: memoryHashArg,
         unpin: z.boolean().optional().describe("true to unpin instead."),
         notify: z.boolean().optional().describe("Notify members about the pin. Default: false."),
       }),
@@ -222,7 +230,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await actIn(ctx, args.chat, args.memory_hash);
         notPersonal(chat, "pinning there is not something the user allowed the assistant to do.");
         if (args.unpin) {
           await ctx.api.call("unpinChatMessage", {
@@ -253,6 +261,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
       inputSchema: z.object({
         message_id: messageIdArg,
         chat: chatArg,
+        memory_hash: memoryHashArg,
         emoji: z.string().max(16).optional(),
       }),
       annotations: {
@@ -264,7 +273,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await actIn(ctx, args.chat, args.memory_hash);
         notPersonal(chat, "Telegram does not let bots react on the user's behalf.");
         await ctx.api.call("setMessageReaction", {
           chat_id: chat.chat_id,
@@ -291,6 +300,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
         message_id: messageIdArg,
         from_chat: chatArg.describe('Where the message is. Default: "me".'),
         to_chat: chatArg.describe('Where to put the copy. Default: "me".'),
+        memory_hash: memoryHashArg,
         topic: topicArg,
         session: sessionArg,
       }),
@@ -299,7 +309,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
     async (args) => {
       try {
         const from = await ctx.access.resolve(args.from_chat);
-        const to = await ctx.access.resolve(args.to_chat);
+        const to = await actIn(ctx, args.to_chat, args.memory_hash);
         // The bot is not a member of a personal chat, so Telegram has nothing for it to copy from.
         notPersonal(from, "quote the message instead, or fetch its attachment with get_file.");
         notPersonal(to, "use send_message or the file tools to write there.");

@@ -29,10 +29,13 @@ import { render } from "../scenes/render";
 import { GAMES_NOTE, GROUP_NOTE } from "../prompts";
 import type { GuestCall, GuestMedia, SceneEventRow, SceneRow, SceneTemplateRow } from "../store";
 import {
+  actIn,
   agentArg,
   chatArg,
   mayPost,
+  memoryHashArg,
   notPersonal,
+  requireMemory,
   sentLink,
   callerSession,
   sessionArg,
@@ -53,6 +56,7 @@ import {
   savedName,
   savedForGuide,
 } from "./saved-scenes";
+import type { MemoryTarget } from "./memory-view";
 import { originOf } from "./sessions";
 
 const EVENTS_SHOWN = 20;
@@ -86,6 +90,15 @@ async function ownScene(ctx: ToolContext, id: number): Promise<SceneRow> {
   const row = await ctx.store.getScene(id);
   if (!row) throw new ToolError(NO_SUCH);
   return row;
+}
+
+/** The chat a scene runs in, as memory knows it: the private chat, a group, or a guest call's chat. */
+async function sceneChat(ctx: ToolContext, chatId: number): Promise<MemoryTarget> {
+  if (chatId === ctx.owner.id) return ctx.access.dm();
+  const group = (await ctx.access.groups()).find((chat) => chat.chat_id === chatId);
+  if (group) return group;
+  const guest = await ctx.store.guestChatByKey(chatId);
+  return { chat_id: chatId, kind: "group", title: guest?.title ?? "a chat the bot is not in" };
 }
 
 /** The guest call a scene is to run on: the user's, answerable, in a chat they still hold. */
@@ -297,6 +310,7 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
           .optional()
           .describe("With definition: the name to save it under (by default, one from its title)."),
         chat: chatArg,
+        memory_hash: memoryHashArg,
         topic: topicArg,
         reply_to: z.number().int().positive().optional().describe("Reply to this message id."),
         silent: z.boolean().optional().describe("Deliver without a notification sound."),
@@ -321,7 +335,15 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
     async (args) => {
       try {
         const guest = args.guest_call === undefined ? null : await guestTarget(ctx, args);
-        const chat = guest ? null : await ctx.access.resolve(args.chat);
+        if (guest) {
+          // A guest chat has no memory of its own (its key is no chat id): the general rules apply.
+          await requireMemory(
+            ctx,
+            { chat_id: guest.chat_key, kind: "group", title: `the chat of guest call ${guest.id}` },
+            args.memory_hash,
+          );
+        }
+        const chat = guest ? null : await actIn(ctx, args.chat, args.memory_hash);
         if (chat) {
           notPersonal(chat, "scenes run only in the bot's own chats.");
           await mayPost(ctx, chat);
@@ -512,12 +534,14 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
           .describe("Fire the rule on act:<name>, as you."),
         finish: z.literal(true).optional().describe("End the scene and remove its buttons."),
         session: sessionArg,
+        memory_hash: memoryHashArg,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
     async (args) => {
       try {
         const row = await ownScene(ctx, args.scene);
+        await requireMemory(ctx, await sceneChat(ctx, row.chat_id), args.memory_hash);
         const given = [args.state, args.act, args.finish].filter((v) => v !== undefined).length;
         if (given !== 1) throw new ToolError("Pass exactly one of state, act or finish.");
         if (args.finish) {

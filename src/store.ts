@@ -1673,6 +1673,16 @@ export class Store {
       .first<MemoryDoc>();
   }
 
+  /** The general rules and a chat's own document, in one read; null where there is none. */
+  async getMemoryPair(chatId: number): Promise<{ general: string | null; chat: string | null }> {
+    const { results } = await this.db
+      .prepare("SELECT chat_id, content FROM memory_docs WHERE chat_id IN (?, ?)")
+      .bind(GENERAL_CHAT, chatId)
+      .all<{ chat_id: number; content: string }>();
+    const of = (id: number) => results.find((row) => row.chat_id === id)?.content ?? null;
+    return { general: of(GENERAL_CHAT), chat: chatId === GENERAL_CHAT ? null : of(chatId) };
+  }
+
   async listMemory(): Promise<{ chat_id: number; length: number; updated_at: number }[]> {
     const { results } = await this.db
       .prepare(
