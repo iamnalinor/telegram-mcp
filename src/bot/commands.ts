@@ -130,13 +130,28 @@ async function connectHere(
 
 /** Whether `userId` is in `chatId`; Telegram refusing to say counts as no. */
 export async function isInChat(ctx: BotContext, chatId: number, userId: number): Promise<boolean> {
-  const member = await ctx.api
-    .call<{ status: string; is_member?: boolean }>("getChatMember", {
+  return (await membership(ctx, chatId, userId).catch(() => false)) === true;
+}
+
+/**
+ * Whether someone is in the chat; "retry" when Telegram failed for another
+ * reason than the chat or the member being gone (a 429, a 5xx).
+ */
+async function membership(
+  ctx: BotContext,
+  chatId: number,
+  userId: number,
+): Promise<boolean | "retry"> {
+  let member: { status: string; is_member?: boolean };
+  try {
+    member = await ctx.api.call<{ status: string; is_member?: boolean }>("getChatMember", {
       chat_id: chatId,
       user_id: userId,
-    })
-    .catch(() => null);
-  if (!member) return false;
+    });
+  } catch (error) {
+    if (error instanceof TelegramError && !chatIsGone(error)) return "retry";
+    return false;
+  }
   return member.status === "restricted"
     ? member.is_member === true
     : !["left", "kicked"].includes(member.status);
@@ -301,9 +316,13 @@ export async function handleAddPress(
     text = t.connectFirst;
   } else {
     // getChat answers for a public group the bot is not in, so ask about the bot itself.
-    const done = (await isInChat(ctx, chatId, ctx.bot.id))
-      ? await connectGroup(ctx, query.from, chatId)
-      : "gone";
+    const present = await membership(ctx, chatId, ctx.bot.id);
+    const done =
+      present === "retry"
+        ? "retry"
+        : present
+          ? await connectGroup(ctx, query.from, chatId)
+          : "gone";
     // Keep the notice and its buttons: the press can be repeated.
     if (done === "retry") {
       return { method: "answerCallbackQuery", callback_query_id: query.id, text: t.addRetry };

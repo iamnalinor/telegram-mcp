@@ -703,6 +703,21 @@ describe("someone else adds the bot to a chat", () => {
     expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(1);
   });
 
+  it("a Connect whose membership check fails for a while is kept for a retry", async () => {
+    await added(TEAM, STRANGER);
+    const getChatMember = h.telegram.handlers.get("getChatMember")!;
+    h.telegram.handlers.set("getChatMember", () => {
+      throw new TgError(429, "Too Many Requests: retry after 5", { retry_after: 5 });
+    });
+    const response = await (await press(ALICE, `add:c:${TEAM.id}`)).text();
+    expect(response).toContain("Telegram didn't answer, try again in a moment.");
+    expect(h.telegram.called("editMessageText")).toHaveLength(0);
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(0);
+    h.telegram.handlers.set("getChatMember", getChatMember);
+    await press(ALICE, `add:c:${TEAM.id}`);
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(1);
+  });
+
   it("a Connect still works while the bot is restricted but a member", async () => {
     await added(TEAM, STRANGER);
     h.telegram.handlers.set("getChatMember", () => ({
