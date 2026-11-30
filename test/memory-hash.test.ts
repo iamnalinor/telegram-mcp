@@ -53,7 +53,7 @@ describe("memory_hash gate", () => {
     const refused = await h.tool(alice, "send_message", { text: "hi" });
     const view = (await h.tool(alice, "memory", { command: "view", chat: "me" })).text;
     // The fence tag is random each time.
-    const untag = (text: string) => text.replace(/tg-\w+/g, "tg-x");
+    const untag = (text: string) => text.replace(/tg-[^>]+/g, "tg-x");
     expect(untag(refused.text)).toContain(untag(view));
   });
 
