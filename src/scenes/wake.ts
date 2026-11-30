@@ -13,8 +13,8 @@
  * anything reaches, no assistant to start one), the rule runs and its
  * wake() only logs. A scene needs no assistant for anything else. Something
  * set up that cannot be reached now (the relay offline, settings that no
- * longer read, an owner taken off the allowlist) refuses, as a limit does:
- * the press can be tried again.
+ * longer read, a deployment with no owner) refuses, as a limit does: the
+ * press can be tried again.
  *
  * Like a group's sessions of the day, a scene keeps two audiences apart:
  * the owner's wakes go to `session_id` (the session that set it up), third
@@ -30,12 +30,12 @@ import { reachable, route } from "../agents/route";
 import type { Delivery } from "../agents/types";
 import { excerptOf, holderVoice } from "../bot/triggers";
 import { nowSeconds } from "../crypto";
-import { isAllowed } from "../env";
+import { isOwner } from "../context";
 import { messageLink } from "../links";
 import { isGuestKey, type RelayOrigin, type SceneRow } from "../store";
 import type { Actor } from "./engine";
 
-type WakeContext = Pick<BotContext, "api" | "store" | "bot" | "config">;
+type WakeContext = Pick<BotContext, "api" | "store" | "bot" | "config" | "owner">;
 
 /** Who stands behind an event, where it is not a person in Telegram: a session of the owner's. */
 export interface WakeSource {
@@ -87,13 +87,14 @@ export async function gateWake(
     // A session acting through update_scene may wake only itself: the scene's own session.
     if (source.session !== scene.session_id) return { ok: false, answer: "session" };
   }
-  const byOther = source ? source.origin !== "user" : actor.id !== scene.owner;
+  const byOther = source ? source.origin !== "user" : !isOwner(ctx, actor.id);
   const claim = await ctx.store.getClaudeChat(scene.chat_id);
-  const othersAllowed = claim?.user_id === scene.owner && claim.others === 1;
+  const othersAllowed = claim?.others === 1;
   if (!source && byOther && !othersAllowed) return { ok: false, answer: "not_for_you" };
 
-  if (!isAllowed(ctx.config, scene.owner)) return { ok: false, answer: "unreachable" };
-  const reach = await reachable(ctx, scene.owner, targetOf(scene, byOther && !source));
+  if (!ctx.owner) return { ok: false, answer: "unreachable" };
+  const holder = ctx.owner.id;
+  const reach = await reachable(ctx, holder, targetOf(scene, byOther && !source));
   if (reach === "none") return { ok: false, answer: "nobody" };
   if (reach !== true) return { ok: false, answer: "unreachable" };
 
@@ -102,11 +103,10 @@ export async function gateWake(
   const entry = {
     chatId: scene.chat_id,
     messageId: fireId,
-    userId: scene.owner,
     // A session's act is no member's, but one acting for others counts against their limit, where
     // they may come in (the private chat never): what others set off spends it, the user's never.
     byOther: byOther && !source,
-    charged: source ? byOther && othersAllowed && scene.chat_id !== scene.owner : byOther,
+    charged: source ? byOther && othersAllowed && scene.chat_id !== holder : byOther,
     fromName: actor.name,
     excerpt: excerptOf(scene.title, ctx.bot),
     album: null,
@@ -115,17 +115,12 @@ export async function gateWake(
   // Counted in the same statement that claims the start: wakes at once cannot all pass.
   const claimed = await ctx.store.beginFire(entry, claim?.others_limit ?? 0);
   if (claimed !== "claimed") {
-    const oldest = await ctx.store.oldestOthersStart(scene.owner, scene.chat_id, now - HOUR);
+    const oldest = await ctx.store.oldestOthersStart(scene.chat_id, now - HOUR);
     const minutes = minutesLeft(oldest, now);
-    // As with tags: the holder hears once an hour that wakes are held back.
+    // As with tags: the owner hears once an hour that wakes are held back.
     if (await ctx.store.noteLimited(entry)) {
       const chat = await chatOf(ctx, scene.chat_id);
-      const { tell, where, t } = await holderVoice(
-        ctx,
-        scene.owner,
-        scene.chat_id,
-        chat?.title ?? null,
-      );
+      const { tell, where, t } = await holderVoice(ctx, holder, scene.chat_id, chat?.title ?? null);
       await tell(where + t.sceneWakesLimited(scene.title, minutes));
     }
     return { ok: false, answer: "resting", minutes };
@@ -165,7 +160,7 @@ export async function deliverWake(
           kind: "scene",
         },
         envelope: async () => {
-          const owner = await ctx.store.getUser(scene.owner);
+          const owner = await ctx.store.getOwner();
           const chat = await chatOf(ctx, scene.chat_id);
           const main = (JSON.parse(scene.messages) as { id: number }[])[0]?.id;
           const link = main
@@ -182,7 +177,7 @@ export async function deliverWake(
             : null;
           return sceneEnvelope({
             user: {
-              id: scene.owner,
+              id: owner?.user_id ?? 0,
               username: owner?.username ?? null,
               name: owner?.first_name ?? null,
             },
@@ -215,8 +210,10 @@ async function wake(
   fireId: number,
   into?: Delivery | null,
 ): Promise<void> {
+  if (!ctx.owner) return;
+  const holder = ctx.owner.id;
   const routed = await route(ctx, {
-    holder: scene.owner,
+    holder,
     into,
     start: { kind: "scene", scene: scene.id, seq, by },
   });
@@ -237,23 +234,17 @@ async function wake(
     return;
   }
   const quiet =
-    by === "other" &&
-    (await ctx.store.othersFailedSince(scene.owner, scene.chat_id, nowSeconds() - HOUR));
+    by === "other" && (await ctx.store.othersFailedSince(scene.chat_id, nowSeconds() - HOUR));
   await ctx.store.endFire(scene.chat_id, fireId, { status: "failed" });
   if (routed.via === "unreachable") return;
   if (routed.reason !== "none" && routed.reason !== "broken") {
     console.error(
-      JSON.stringify({ event: "scene_wake_failed", user: scene.owner, detail: routed.detail }),
+      JSON.stringify({ event: "scene_wake_failed", user: holder, detail: routed.detail }),
     );
   }
   if (!quiet) {
     const chat = await chatOf(ctx, scene.chat_id);
-    const { tell, where, t } = await holderVoice(
-      ctx,
-      scene.owner,
-      scene.chat_id,
-      chat?.title ?? null,
-    );
+    const { tell, where, t } = await holderVoice(ctx, holder, scene.chat_id, chat?.title ?? null);
     const minutes = routed.retryAfter ? Math.ceil(routed.retryAfter / 60) : undefined;
     await tell(
       where +
@@ -266,7 +257,7 @@ async function wake(
 
 /**
  * A scene's wake the relay could not pass on: the routine starts instead,
- * unless the scene is gone or its owner may no longer use the bot. The
+ * unless the scene is gone or the deployment has no owner. The
  * start's row in the log says how it went.
  */
 export async function wakeFallback(
@@ -283,7 +274,7 @@ export async function wakeFallback(
   const scene = await ctx.store.getScene(job.chat_id);
   const fireId = job.thread_id;
   if (!scene || fireId === null) return;
-  if (scene.status !== "active" || !isAllowed(ctx.config, scene.owner)) {
+  if (scene.status !== "active" || !ctx.owner) {
     await ctx.store.endFire(scene.chat_id, fireId, { status: "failed" });
     return;
   }

@@ -53,33 +53,13 @@ describe("concurrent updates", () => {
     expect(row.text).toBe("v2");
   });
 
-  it("a revoke racing a /connect never takes the newcomer's grant", async () => {
-    await h.addBot(TEAM, ALICE);
-    h.markConnected(BOB);
-    await Promise.all([
-      h.update({
-        callback_query: { id: "r", from: { ...ALICE, is_bot: false }, data: `rv:${TEAM.id}` },
-      }),
-      h.say(TEAM, BOB, "/connect"),
-    ]);
-    expect(
-      count("SELECT COUNT(*) AS n FROM grants WHERE chat_id = ? AND user_id = ?", TEAM.id, BOB.id),
-    ).toBe(1);
-    expect(count("SELECT COUNT(*) AS n FROM chats WHERE chat_id = ?", TEAM.id)).toBe(1);
-  });
-
-  it("revokeGrant purges history only when no grant is left at commit", async () => {
+  it("revokeGrant purges the group's history, once", async () => {
     const store = new Store(h.db.asD1());
     await h.addBot(TEAM, ALICE);
-    h.markConnected(BOB);
-    await h.say(TEAM, BOB, "/connect");
     await h.say(TEAM, BOB, "hello");
-    expect(await store.revokeGrant(ALICE.id, TEAM.id)).toBe(false);
-    expect(count("SELECT COUNT(*) AS n FROM messages WHERE chat_id = ?", TEAM.id)).toBeGreaterThan(
-      0,
-    );
-    expect(await store.revokeGrant(BOB.id, TEAM.id)).toBe(true);
+    expect(await store.revokeGrant(TEAM.id)).toBe(true);
     expect(count("SELECT COUNT(*) AS n FROM messages WHERE chat_id = ?", TEAM.id)).toBe(0);
+    expect(await store.revokeGrant(TEAM.id)).toBe(false);
   });
 
   it("messages for a chat being forgotten are not written afterwards", async () => {
@@ -93,10 +73,12 @@ describe("concurrent updates", () => {
 });
 
 describe("chat lifecycle", () => {
-  it("leaves a group added by someone outside the allowlist", async () => {
+  it("leaves a group added by someone other than the owner, when told to", async () => {
     h.restore();
-    h = new Harness({ ALLOWED_USER_IDS: String(ALICE.id) });
-    await h.addBot(TEAM, BOB);
+    h = new Harness({ OWNER_USER_ID: String(ALICE.id) });
+    await h.ensureSchema();
+    h.db.raw.exec("UPDATE owner SET stranger_adds = 'leave'");
+    await h.addBot(TEAM, BOB, "member", { connected: false });
     expect(h.telegram.called("leaveChat")).toHaveLength(1);
     expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(0);
   });
@@ -127,15 +109,13 @@ describe("chat lifecycle", () => {
     expect(count("SELECT COUNT(*) AS n FROM messages WHERE chat_id = -4001")).toBe(0);
   });
 
-  it("drops a grant once getChatMember says the user left", async () => {
+  it("keeps a grant whatever getChatMember says of the owner", async () => {
     await h.addBot(TEAM, ALICE);
-    await h.say(TEAM, ALICE, "/start");
-    h.db.raw.exec(`UPDATE grants SET verified_at = 0`);
     h.telegram.members.set(`${TEAM.id}:${ALICE.id}`, "left");
     const alice = (await h.connect(ALICE)).access_token;
     const chats = await h.tool(alice, "list_chats");
-    expect(chats.text).not.toContain("Team");
-    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(0);
+    expect(chats.text).toContain("Team");
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(1);
   });
 
   it("the daily purge removes what is past retention", async () => {
@@ -145,5 +125,35 @@ describe("chat lifecycle", () => {
     const store = new Store(h.db.asD1());
     expect(await store.purge(nowSeconds() - 14 * 86400)).toBe(1);
     expect(count("SELECT COUNT(*) AS n FROM messages")).toBe(1);
+  });
+});
+
+describe("dropping left groups", () => {
+  it("keeps a group that was connected again after the selection", async () => {
+    await h.addBot(TEAM, ALICE);
+    await new Store(h.db.asD1()).leaveGrant(TEAM.id);
+    const db = h.db.asD1();
+    // The owner re-adds the bot right after the nightly run has read the list.
+    const racing = {
+      prepare: (sql: string) => {
+        const statement = db.prepare(sql);
+        if (!sql.startsWith("SELECT chat_id FROM grants WHERE left_at")) return statement;
+        return {
+          bind: (...args: unknown[]) => {
+            const bound = statement.bind(...args);
+            return {
+              all: async () => {
+                const rows = await bound.all();
+                h.db.raw.exec("UPDATE grants SET left_at = NULL");
+                return rows;
+              },
+            };
+          },
+        };
+      },
+      batch: db.batch.bind(db),
+    } as unknown as D1Database;
+    expect(await new Store(racing).dropLeftGrants(nowSeconds() + 100)).toBe(0);
+    expect(count("SELECT COUNT(*) AS n FROM grants")).toBe(1);
   });
 });

@@ -4,13 +4,12 @@
  * the one it replied to) with a query id, and lets the bot send one message
  * back — which it may then edit as often as it likes.
  *
- * Such a chat is connected the way a group is: the first call there by
- * someone who may use the bot and has a routine binds the chat to them, and
- * from then on their rules apply — their routine answers, their own calls
- * count as the user's, and other people's count only where they turned
- * "Others too" on for that chat, a few times an hour (see `claude_chats`).
- * They see and change it in the menu; when they let go, the next caller
- * takes the chat.
+ * Such a chat is connected the way a group is: the owner's first call there,
+ * once they have an assistant set up, turns Claude on in it, and from then on
+ * their rules apply — their assistant answers, their own calls count as
+ * theirs, and other people's count only where they turned "Others too" on for
+ * that chat, a few times an hour (see `claude_chats`). They see and change it
+ * in the menu; once they turn it off, only their own call turns it on again.
  *
  * A call is answered at once with a placeholder, whose id is kept, and handed
  * to a session: that chat's session of the day when the relay is online, a new
@@ -24,7 +23,7 @@
  */
 
 import { nowSeconds } from "../crypto";
-import { isAllowed } from "../env";
+import { isOwner } from "../context";
 import { guestEnvelope } from "../agents/envelopes";
 import { activeProvider } from "../agents/route";
 import { providerOf, type Delivery } from "../agents/types";
@@ -39,10 +38,9 @@ import {
 import { displayName, type CallbackQuery, type Message } from "../telegram/types";
 import type { BotContext, WebhookReply } from "./context";
 import { hasContent, realReply, toStored } from "./extract";
-import { releaseChat } from "./scenes";
 import { spinnerLine } from "./spinner";
 import { texts } from "./texts";
-import { excerptOf, holderName, launch } from "./triggers";
+import { excerptOf, launch } from "./triggers";
 
 const DAY = 86_400;
 
@@ -65,15 +63,17 @@ async function guestSay(
 }
 
 /**
- * Whose chat this is, binding it to the caller when it is nobody's yet. Null
- * when the call is to be dropped: the caller may not use the bot or has no
- * routine, or the chat is someone else's and closed to others.
+ * The chat's key and switch, turning Claude on there when it is the owner who
+ * calls. Null when the call is to be dropped: the owner never turned it on
+ * there (or has no assistant), or it is someone else's call and "Others too"
+ * is off.
  */
 async function holderOf(
   ctx: BotContext,
   message: Message,
   callerId: number,
-): Promise<{ key: number; claim: ClaudeChat } | null> {
+): Promise<{ key: number; claim: ClaudeChat; holder: number } | null> {
+  if (!ctx.owner) return null;
   const chat = message.chat;
   const title = titleOf(message);
   // A private chat is known by the other person's id, which two callers' chats
@@ -81,55 +81,18 @@ async function holderOf(
   const type = chat.type === "private" ? `private:${callerId}` : chat.type;
   let known = await ctx.store.guestChat(type, chat.id);
   let claim = known ? await ctx.store.getClaudeChat(GUEST_BASE + known.id) : null;
-  if (claim && !isAllowed(ctx.config, claim.user_id)) {
-    // A holder who may no longer use the bot holds nothing.
-    await releaseChat(ctx, claim.user_id, GUEST_BASE + known!.id);
-    claim = null;
-  }
   if (!claim) {
-    // The first call binds the chat — for someone who could turn Claude on in a group, too.
-    if (!isAllowed(ctx.config, callerId) || !(await ctx.store.hasAssistant(callerId))) return null;
+    // Only the owner's call turns it on — when they could turn Claude on in a group, too.
+    if (!isOwner(ctx, callerId) || !(await ctx.store.hasAssistant())) return null;
     known = await ctx.store.upsertGuestChat(type, chat.id, title);
-    await ctx.store.claimClaudeChat(callerId, GUEST_BASE + known.id);
+    await ctx.store.claimClaudeChat(GUEST_BASE + known.id);
     claim = await ctx.store.getClaudeChat(GUEST_BASE + known.id);
   } else if (known && known.title !== title) {
     await ctx.store.upsertGuestChat(type, chat.id, title);
   }
   if (!known || !claim) return null;
-  if (callerId !== claim.user_id && !claim.others) {
-    await tellHeld(ctx, message, callerId, claim.user_id, known.id);
-    return null;
-  }
-  return { key: GUEST_BASE + known.id, claim };
-}
-
-/** Callers already told that a chat is someone else's, in this isolate: once is enough. */
-const toldHeld = new Set<string>();
-
-/**
- * Someone who could have taken the chat finds it held by another: unlike in a
- * group, nothing shows them that, so they hear it once in private.
- */
-async function tellHeld(
-  ctx: BotContext,
-  message: Message,
-  callerId: number,
-  holder: number,
-  chat: number,
-): Promise<void> {
-  const mark = `${chat}:${callerId}`;
-  if (toldHeld.has(mark) || !isAllowed(ctx.config, callerId)) return;
-  if (!(await ctx.store.hasAssistant(callerId))) return;
-  toldHeld.add(mark);
-  const t = texts(message.from?.language_code);
-  await ctx.api
-    .call("sendMessage", {
-      chat_id: callerId,
-      text: t.guestHeld(titleOf(message) ?? "", await holderName(ctx, holder)),
-      parse_mode: "HTML",
-      disable_notification: true,
-    })
-    .catch(() => undefined);
+  if (!isOwner(ctx, callerId) && !claim.others) return null;
+  return { key: GUEST_BASE + known.id, claim, holder: ctx.owner.id };
 }
 
 export async function onGuestMessage(ctx: BotContext, message: Message): Promise<void> {
@@ -141,8 +104,7 @@ export async function onGuestMessage(ctx: BotContext, message: Message): Promise
   if (message.forward_origin || message.via_bot) return;
   const held = await holderOf(ctx, message, from.id);
   if (!held) return;
-  const { key, claim } = held;
-  const holder = claim.user_id;
+  const { key, claim, holder } = held;
   const byOther = from.id !== holder;
 
   const stored = toStored(message, ctx.bot);
@@ -158,7 +120,6 @@ export async function onGuestMessage(ctx: BotContext, message: Message): Promise
   };
   const title = titleOf(message);
   const id = await ctx.store.insertGuestCall({
-    user_id: holder,
     chat_key: key,
     query_id: queryId,
     from_id: from.id,
@@ -171,7 +132,7 @@ export async function onGuestMessage(ctx: BotContext, message: Message): Promise
   });
   if (id === null) return; // Telegram retried the update.
 
-  const owner = await ctx.store.getUser(holder);
+  const owner = await ctx.store.getOwner();
   const tellHolder = (text: string) =>
     ctx.api
       .call("sendMessage", {
@@ -187,7 +148,6 @@ export async function onGuestMessage(ctx: BotContext, message: Message): Promise
   const entry = {
     chatId: key,
     messageId: id,
-    userId: holder,
     byOther,
     fromName: displayName(from),
     excerpt: excerptOf(stored.text, ctx.bot),
@@ -219,24 +179,19 @@ export async function onGuestMessage(ctx: BotContext, message: Message): Promise
       return null;
     });
   if (!sent?.inline_message_id) {
-    // Telegram retries nothing here: the holder hears why nothing came.
+    // Telegram retries nothing here: the owner hears why nothing came.
     await ctx.store.endFire(key, id, { status: "failed" });
     if (!byOther) await tellHolder(texts(owner?.language).guestNoAnswer(title ?? ""));
     return;
   }
   await ctx.store.setGuestMessage(id, sent.inline_message_id);
 
-  // Where it goes: the chat's session of the day, if the provider the holder
+  // Where it goes: the chat's session of the day, if the provider the owner
   // answers with now made it; a reply to the bot's message there, to the
   // chat's latest session however old, whoever made it.
   const now = nowSeconds();
-  const active = await activeProvider(ctx, holder);
-  const latest = await ctx.store.latestSession(
-    holder,
-    [key],
-    toOwn ? 0 : now - (now % DAY),
-    byOther,
-  );
+  const active = await activeProvider(ctx);
+  const latest = await ctx.store.latestSession([key], toOwn ? 0 : now - (now % DAY), byOther);
   const session = latest && (toOwn || providerOf(latest) === active?.kind) ? latest : null;
   const into: Delivery | null = session
     ? {
@@ -279,7 +234,7 @@ export async function startGuest(
   continues: string | null,
   into?: Delivery | null,
 ): Promise<void> {
-  const call = await ctx.store.getGuestCall(userId, id);
+  const call = await ctx.store.getGuestCall(id);
   if (!call) return;
   const chat = await ctx.store.guestChatByKey(call.chat_key);
   const started = await launch(ctx, {
@@ -293,7 +248,7 @@ export async function startGuest(
     into,
   });
   if (!started) {
-    const t = texts((await ctx.store.getUser(userId))?.language);
+    const t = texts((await ctx.store.getOwner())?.language);
     await guestSay(ctx, call, t.guestFailed);
   }
 }

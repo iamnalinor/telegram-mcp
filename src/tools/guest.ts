@@ -13,6 +13,8 @@ import { markdownToHtml, TELEGRAM_CAPTION_LIMIT, TELEGRAM_TEXT_LIMIT } from "../
 import type { GuestMedia, GuestReply, StoredButton } from "../store";
 import type { InlineKeyboardMarkup } from "../telegram/types";
 import {
+  memoryHashArg,
+  requireMemory,
   richAsPlain,
   richFormatArg,
   text,
@@ -142,7 +144,7 @@ export function registerGuestTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const call = await ctx.store.getGuestCall(ctx.userId, args.call);
+        const call = await ctx.store.getGuestCall(args.call);
         if (!call) throw new ToolError(`There is no guest call ${args.call} for this user.`);
         let reply: GuestReply | null = null;
         try {
@@ -151,7 +153,7 @@ export function registerGuestTools(server: McpServer, ctx: ToolContext): void {
           reply = null;
         }
         const chat = await ctx.store.guestChatByKey(call.chat_key);
-        const caller = person(call.from_name, call.from_username, call.from_id, ctx.userId);
+        const caller = person(call.from_name, call.from_username, call.from_id, ctx.owner.id);
         const lines = [
           `${caller}: ${call.text}`,
           ...(call.file
@@ -162,14 +164,14 @@ export function registerGuestTools(server: McpServer, ctx: ToolContext): void {
                 `  ↩ replying to ${
                   reply.own
                     ? `bot (@${ctx.bot.username}, you)`
-                    : person(reply.from_name, reply.from_username, reply.from_id, ctx.userId)
+                    : person(reply.from_name, reply.from_username, reply.from_id, ctx.owner.id)
                 }: ${JSON.stringify(reply.text)}`,
               ]
             : []),
         ];
         const where = `${JSON.stringify(chat?.title ?? "a private chat")} (${chat?.chat_type.split(":")[0] ?? "chat"})`;
         const pressed = await ctx.store.pressesFor(call.chat_key, call.id);
-        const presses = formatPresses(pressed.slice(-PRESSES_SHOWN), ctx.userId);
+        const presses = formatPresses(pressed.slice(-PRESSES_SHOWN), ctx.owner.id);
         const fence = new Fence(ctx.user, [...lines, where, call.answer ?? "", presses]);
         let media: GuestMedia | null = null;
         try {
@@ -244,6 +246,7 @@ export function registerGuestTools(server: McpServer, ctx: ToolContext): void {
         format: richFormatArg,
         buttons: guestButtonsArg,
         media: mediaArg,
+        memory_hash: memoryHashArg,
       }),
       annotations: {
         readOnlyHint: false,
@@ -254,8 +257,19 @@ export function registerGuestTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const call = await ctx.store.getGuestCall(ctx.userId, args.call);
+        const call = await ctx.store.getGuestCall(args.call);
         if (!call) throw new ToolError(`There is no guest call ${args.call} for this user.`);
+        // A chat the bot is not in has no memory of its own (its key is no chat id): the general rules apply.
+        const origin = await ctx.store.guestChatByKey(call.chat_key);
+        await requireMemory(
+          ctx,
+          {
+            chat_id: call.chat_key,
+            kind: "group",
+            title: origin?.title ?? "a chat the bot is not in",
+          },
+          args.memory_hash,
+        );
         if (!call.inline_message_id) {
           throw new ToolError(
             "Telegram did not accept the bot's message for that call, so there is nothing to edit. " +

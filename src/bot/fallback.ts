@@ -23,18 +23,21 @@ export async function fallBack(
   job: RelayJob,
   why: "login" | "offline" | "failed",
 ): Promise<void> {
+  // Jobs are the owner's: none outlives the deployment's binding, but the type does not know.
+  if (!ctx.owner) return;
+  const holder = ctx.owner.id;
   // A start, or a message for a thread its start never made: what waited on it fails too.
   if (
     job.runner === "codex-start" ||
     (job.runner === "codex-resume" &&
-      !(await ctx.store.getAgentSession(job.user_id, job.target_session))?.external_id)
+      !(await ctx.store.getAgentSession(job.target_session))?.external_id)
   ) {
     const { tell, error } = await codexStartFailed(ctx.store, job);
     if (!tell) return;
-    const t = texts((await ctx.store.getUser(job.user_id))?.language);
+    const t = texts((await ctx.store.getOwner())?.language);
     await ctx.api
       .call("sendMessage", {
-        chat_id: job.user_id,
+        chat_id: holder,
         text: t.codexStartFailed(error),
         parse_mode: "HTML",
       })
@@ -44,7 +47,7 @@ export async function fallBack(
   // The thread is there and the relay ran the message, which failed: a new session would not know
   // what this one did, and could fail the same way. Only one that never ran it starts afresh.
   if (job.runner === "codex-resume" && why === "failed") {
-    await codexResumeFailed(ctx, job);
+    await codexResumeFailed(ctx, holder, job);
     return;
   }
   if (job.chat_id === null || job.message_id === null) return;
@@ -55,7 +58,7 @@ export async function fallBack(
   }
   if (job.kind === "day") {
     // One new session for the day, not one per message queued behind this one.
-    for (const later of await ctx.store.foldDayJobs(job.user_id, job.target_session)) {
+    for (const later of await ctx.store.foldDayJobs(job.target_session)) {
       if (later.chat_id !== null && later.message_id !== null) {
         await ctx.store.endFire(later.chat_id, later.message_id, { status: "joined" });
       }
@@ -63,14 +66,14 @@ export async function fallBack(
   }
   if (job.kind === "guest") {
     // A call that answered the bot's own message there carries on from that session.
-    const call = await ctx.store.getGuestCall(job.user_id, job.message_id);
+    const call = await ctx.store.getGuestCall(job.message_id);
     let toOwn: boolean;
     try {
       toOwn = call?.reply ? (JSON.parse(call.reply) as GuestReply).own : false;
     } catch {
       toOwn = false;
     }
-    await startGuest(ctx, job.user_id, job.message_id, toOwn ? job.target_session : null);
+    await startGuest(ctx, holder, job.message_id, toOwn ? job.target_session : null);
     return;
   }
   const chat = await ctx.store.getChat(job.chat_id);
@@ -80,7 +83,7 @@ export async function fallBack(
     job.kind === "reply" ? (await ctx.store.getMessage(scope, job.message_id))?.reply_to_id : null;
   const agent = replied ? ((await ctx.store.getMessage(scope, replied))?.agent ?? null) : null;
   await launch(ctx, {
-    holder: job.user_id,
+    holder,
     chat: { id: job.chat_id, title: chat?.title ?? null, private: job.chat_id > 0 },
     messageId: job.message_id,
     topic: job.thread_id,
@@ -92,8 +95,8 @@ export async function fallBack(
   });
 }
 
-/** A message a Codex thread took and failed on: its start in the log fails, and the holder hears. */
-async function codexResumeFailed(ctx: BotContext, job: RelayJob): Promise<void> {
+/** A message a Codex thread took and failed on: its start in the log fails, and the owner hears. */
+async function codexResumeFailed(ctx: BotContext, holder: number, job: RelayJob): Promise<void> {
   // Another session's ask: that session hears of it when it waits for the answer.
   if (job.chat_id === null || job.message_id === null || job.kind === "ask") return;
   let chat = job.chat_id;
@@ -111,6 +114,6 @@ async function codexResumeFailed(ctx: BotContext, job: RelayJob): Promise<void> 
     : chat < 0
       ? ((await ctx.store.getChat(chat))?.title ?? null)
       : null;
-  const { tell, where, t } = await holderVoice(ctx, job.user_id, chat, title);
+  const { tell, where, t } = await holderVoice(ctx, holder, chat, title);
   await tell(where + t.codexDeliverFailed(job.target_session, job.error ?? "unknown error"));
 }

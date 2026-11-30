@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { Harness } from "./harness";
 
 const ALICE = { id: 111, first_name: "Alice", username: "alice", language_code: "en" };
-const BOB = { id: 222, first_name: "Bob", username: "bob", language_code: "ru" };
 const dm = (user: { id: number }) => ({ id: user.id, type: "private" });
 
 const KEY = `sk-proj-${"a".repeat(48)}`;
@@ -13,10 +12,7 @@ let h: Harness;
 
 beforeEach(async () => {
   h = new Harness();
-  for (const user of [ALICE, BOB]) {
-    await h.say(dm(user), user, "/start");
-    await h.connect(user);
-  }
+  await h.connect(ALICE);
 });
 afterEach(() => h.restore());
 
@@ -123,8 +119,8 @@ describe("OpenAI webhooks", () => {
     const session = ours("sess_0");
     h.db.raw.exec(`INSERT INTO chats (chat_id, type, title, updated_at)
       VALUES (-1001234, 'supergroup', 'Team <ops>', 1);
-      INSERT INTO fires (chat_id, message_id, user_id, by_other, status, session_id, at)
-      VALUES (-1001234, 42, 111, 0, 'started', '${session}', 1);`);
+      INSERT INTO fires (chat_id, message_id, by_other, status, session_id, at)
+      VALUES (-1001234, 42, 0, 'started', '${session}', 1);`);
     await deliver(path, "agent.session.failed", "sess_0");
     const text = sentTexts().at(-1)!;
     expect(text).toContain("«Team &lt;ops&gt;»");
@@ -199,26 +195,12 @@ describe("OpenAI webhooks", () => {
     expect((await deliver(path, "agent.session.failed", "sess_0")).status).toBe(400);
   });
 
-  it("does not speak of another user's session", async () => {
-    const alicePath = await setUp(ALICE);
-    const bobSecret = `whsec_${btoa("bob's own secret of 32 bytes!!!!")}`;
-    const bobPath = await setUp(BOB, bobSecret);
-    expect(bobPath).not.toBe(alicePath);
-    // Alice's first session is sess_0, Bob's sess_1: each path knows only its user's.
+  it("does not speak of a session that is not the owner's", async () => {
+    const path = await setUp(ALICE);
+    // Alice's first session is sess_0; sess_1 is nobody's here.
     const before = sent().length;
-    const response = await deliver(bobPath, "agent.session.failed", "sess_0", {
-      secret: bobSecret,
-    });
-    expect(response.status).toBe(200);
-    expect(await deliver(alicePath, "agent.session.failed", "sess_1")).toHaveProperty(
-      "status",
-      200,
-    );
+    expect(await deliver(path, "agent.session.failed", "sess_1")).toHaveProperty("status", 200);
     expect(sent()).toHaveLength(before);
-
-    await deliver(bobPath, "agent.session.failed", "sess_1", { secret: bobSecret });
-    expect(sent().at(-1)!.chat_id).toBe(BOB.id);
-    expect(sentTexts().at(-1)).toContain("Сессия OpenAI упала");
   });
 
   it("keeps the secret encrypted and deletes its message; the menu shows it set", async () => {

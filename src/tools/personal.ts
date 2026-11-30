@@ -17,7 +17,9 @@ import { inlineBytes, replyToArg, sentSummary, silentArg, uploadInstructions } f
 import {
   formatArg,
   mayPost,
+  memoryHashArg,
   messageIdArg,
+  requireMemory,
   sendText,
   sendUpload,
   sessionArg,
@@ -84,12 +86,14 @@ export function registerPersonalTools(server: McpServer, ctx: ToolContext): void
           })
           .optional(),
         session: sessionArg,
+        memory_hash: memoryHashArg,
       }),
       annotations: AS_USER,
     },
     async (args) => {
       try {
         const chat = await personalChat(ctx, args.chat, "send_as_user", "send_message");
+        await requireMemory(ctx, chat, args.memory_hash);
         const options = {
           as: args.file?.as,
           caption: args.text,
@@ -147,12 +151,14 @@ export function registerPersonalTools(server: McpServer, ctx: ToolContext): void
         message_id: messageIdArg,
         text: z.string().min(1).max(TELEGRAM_TEXT_LIMIT),
         format: formatArg,
+        memory_hash: memoryHashArg,
       }),
       annotations: { ...AS_USER, idempotentHint: true },
     },
     async (args) => {
       try {
         const chat = await personalChat(ctx, args.chat, "edit_as_user", "edit_message");
+        await requireMemory(ctx, chat, args.memory_hash);
         await editMessage(ctx, chat, args);
         return text(`Edited #${args.message_id}.`);
       } catch (error) {
@@ -168,12 +174,17 @@ export function registerPersonalTools(server: McpServer, ctx: ToolContext): void
       description:
         `${AS_USER_NOTE} Deletes a message sent through you (never one the user typed), if the user allowed ` +
         "deleting in Telegram; within 48 hours.",
-      inputSchema: z.object({ chat: personalArg, message_id: messageIdArg }),
+      inputSchema: z.object({
+        chat: personalArg,
+        message_id: messageIdArg,
+        memory_hash: memoryHashArg,
+      }),
       annotations: { ...AS_USER, idempotentHint: true },
     },
     async (args) => {
       try {
         const chat = await personalChat(ctx, args.chat, "delete_as_user", "delete_message");
+        await requireMemory(ctx, chat, args.memory_hash);
         await ownMessage(ctx, chat, args.message_id);
         await ctx.access.allow(chat, "delete");
         await ctx.api.call("deleteBusinessMessages", {

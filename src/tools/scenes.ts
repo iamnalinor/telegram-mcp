@@ -29,10 +29,13 @@ import { render } from "../scenes/render";
 import { GAMES_NOTE, GROUP_NOTE } from "../prompts";
 import type { GuestCall, GuestMedia, SceneEventRow, SceneRow, SceneTemplateRow } from "../store";
 import {
+  actIn,
   agentArg,
   chatArg,
   mayPost,
+  memoryHashArg,
   notPersonal,
+  requireMemory,
   sentLink,
   callerSession,
   sessionArg,
@@ -53,6 +56,7 @@ import {
   savedName,
   savedForGuide,
 } from "./saved-scenes";
+import type { MemoryTarget } from "./memory-view";
 import { originOf } from "./sessions";
 
 const EVENTS_SHOWN = 20;
@@ -81,11 +85,20 @@ function compiled(definition: unknown): ReturnType<typeof compile> {
   }
 }
 
-/** The scene, if it is the caller's; the same answer whether it exists or not. */
+/** The scene, if there is one. */
 async function ownScene(ctx: ToolContext, id: number): Promise<SceneRow> {
   const row = await ctx.store.getScene(id);
-  if (!row || row.owner !== ctx.userId) throw new ToolError(NO_SUCH);
+  if (!row) throw new ToolError(NO_SUCH);
   return row;
+}
+
+/** The chat a scene runs in, as memory knows it: the private chat, a group, or a guest call's chat. */
+async function sceneChat(ctx: ToolContext, chatId: number): Promise<MemoryTarget> {
+  if (chatId === ctx.owner.id) return ctx.access.dm();
+  const group = (await ctx.access.groups()).find((chat) => chat.chat_id === chatId);
+  if (group) return group;
+  const guest = await ctx.store.guestChatByKey(chatId);
+  return { chat_id: chatId, kind: "group", title: guest?.title ?? "a chat the bot is not in" };
 }
 
 /** The guest call a scene is to run on: the user's, answerable, in a chat they still hold. */
@@ -105,7 +118,7 @@ async function guestTarget(
         "topic, reply_to and silent do not go with it.",
     );
   }
-  const call = await ctx.store.getGuestCall(ctx.userId, args.guest_call!);
+  const call = await ctx.store.getGuestCall(args.guest_call!);
   if (!call) throw new ToolError(`There is no guest call ${args.guest_call} for this user.`);
   // A scene can carry link buttons on a message the whole chat reads: only on
   // the user's own call, as answer_guest allows links only there.
@@ -133,9 +146,9 @@ async function guestTarget(
     );
   }
   const claim = await ctx.store.getClaudeChat(call.chat_key);
-  if (claim?.user_id !== ctx.userId) {
+  if (!claim) {
     throw new ToolError(
-      "That chat is no longer the user's (they let it go in the menu, or someone else holds it): no scene there.",
+      "The user's assistant no longer answers in that chat (they turned it off in the menu): no scene there.",
     );
   }
   return call;
@@ -155,7 +168,7 @@ async function accessReport(
   if (!waking.length) {
     return "Nothing in this scene wakes you: read it with get_scene or wait_for_scene.";
   }
-  const reach = await reachable(ctx, ctx.userId, session);
+  const reach = await reachable(ctx, ctx.owner.id, session);
   if (reach === "none") {
     return (
       `Nothing can wake you: the user has no assistant set up to start sessions${session ? "" : ", and you named no session"}. ` +
@@ -189,9 +202,6 @@ async function accessReport(
   const claim = await ctx.store.getClaudeChat(chat.chat_id);
   const refused = `other members get "This button is only for ${name}"`;
   if (!claim) return onlyUser(`The user's assistant does not answer here, so ${refused}`);
-  if (claim.user_id !== ctx.userId) {
-    return onlyUser(`The assistant here answers for someone else, so ${refused}`);
-  }
   if (!claim.others) return onlyUser(`"Others too" is off here, so ${refused}`);
   const conditional = members.some((rule) => rule.who === "expr")
     ? " where the rule's `who` lets them"
@@ -218,7 +228,7 @@ function eventsBlock(
   events: SceneEventRow[],
 ): { lines: string; contents: string[] } {
   return {
-    lines: events.map((event) => eventLine(event, ctx.userId)).join("\n"),
+    lines: events.map((event) => eventLine(event, ctx.owner.id)).join("\n"),
     contents: events.flatMap((event) => [event.user_name ?? "", event.data ?? "", event.name]),
   };
 }
@@ -300,6 +310,7 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
           .optional()
           .describe("With definition: the name to save it under (by default, one from its title)."),
         chat: chatArg,
+        memory_hash: memoryHashArg,
         topic: topicArg,
         reply_to: z.number().int().positive().optional().describe("Reply to this message id."),
         silent: z.boolean().optional().describe("Deliver without a notification sound."),
@@ -324,7 +335,15 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
     async (args) => {
       try {
         const guest = args.guest_call === undefined ? null : await guestTarget(ctx, args);
-        const chat = guest ? null : await ctx.access.resolve(args.chat);
+        if (guest) {
+          // A guest chat has no memory of its own (its key is no chat id): the general rules apply.
+          await requireMemory(
+            ctx,
+            { chat_id: guest.chat_key, kind: "group", title: `the chat of guest call ${guest.id}` },
+            args.memory_hash,
+          );
+        }
+        const chat = guest ? null : await actIn(ctx, args.chat, args.memory_hash);
         if (chat) {
           notPersonal(chat, "scenes run only in the bot's own chats.");
           await mayPost(ctx, chat);
@@ -348,7 +367,7 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
         let template: SceneTemplateRow | null = null;
         if (args.template) {
           const name = savedName(args.template);
-          template = await ctx.store.getTemplate(ctx.userId, name);
+          template = await ctx.store.getTemplate(name);
           if (!template) throw await noSuchSaved(ctx, name);
           source = JSON.parse(template.definition) as Record<string, unknown>;
           if (args.state) source.state = { ...(source.state as object | undefined), ...args.state };
@@ -364,7 +383,7 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
         const report = await accessReport(ctx, place, scene, session);
         if (args.dry_run) {
           const shown = render(scene, "main", state, {
-            owner: { id: ctx.userId, name: ctx.user.name ?? "owner" },
+            owner: { id: ctx.owner.id, name: ctx.user.name ?? "owner" },
             now: Math.floor(Date.now() / 1000),
             httpsOnly: guest !== null,
           });
@@ -375,7 +394,7 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
             `Valid; nothing sent. It would show:\n${shown.plain}\n${labels}\n\n${report}`,
           );
         }
-        if ((await ctx.store.countScenesOf(ctx.userId, place.chat_id)) >= ACTIVE_PER_CHAT) {
+        if ((await ctx.store.countScenesOf(place.chat_id)) >= ACTIVE_PER_CHAT) {
           throw new ToolError(
             `You have ${ACTIVE_PER_CHAT} active scenes in ${placeName} already: finish one (update_scene finish).`,
           );
@@ -397,7 +416,7 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
               call: guest.id,
               had: { buttons: guest.buttons, scene_id: guest.scene_id },
               inlineId: guest.inline_message_id!,
-              owner: ctx.userId,
+              owner: ctx.owner.id,
               session,
               agent,
               compiled: scene,
@@ -422,7 +441,7 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
         const { id, message } = await startScene(ctx, {
           chatId: chat!.chat_id,
           threadId: args.topic ?? null,
-          owner: ctx.userId,
+          owner: ctx.owner.id,
           session,
           agent,
           compiled: scene,
@@ -468,9 +487,7 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
         const { lines, contents } = eventsBlock(ctx, events);
         const stateText = JSON.stringify(state);
         const template =
-          row.template_id === null
-            ? null
-            : await ctx.store.getTemplateById(ctx.userId, row.template_id);
+          row.template_id === null ? null : await ctx.store.getTemplateById(row.template_id);
         // The version it started from: the saved scene may have changed since.
         const saved = template
           ? `Started from saved scene ${JSON.stringify(template.name)}, version ` +
@@ -517,12 +534,14 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
           .describe("Fire the rule on act:<name>, as you."),
         finish: z.literal(true).optional().describe("End the scene and remove its buttons."),
         session: sessionArg,
+        memory_hash: memoryHashArg,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
     async (args) => {
       try {
         const row = await ownScene(ctx, args.scene);
+        await requireMemory(ctx, await sceneChat(ctx, row.chat_id), args.memory_hash);
         const given = [args.state, args.act, args.finish].filter((v) => v !== undefined).length;
         if (given !== 1) throw new ToolError("Pass exactly one of state, act or finish.");
         if (args.finish) {
@@ -544,7 +563,7 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
           row.id,
           {
             on: `act:${act.name}`,
-            user: { id: ctx.userId, name: ctx.user.name ?? ctx.user.username ?? "owner" },
+            user: { id: ctx.owner.id, name: ctx.user.name ?? ctx.user.username ?? "owner" },
             ...(act.arg === undefined ? {} : { arg: act.arg as Value }),
           },
           undefined,

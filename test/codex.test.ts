@@ -130,7 +130,7 @@ describe("a start", () => {
     expect(prompt.params.reply_markup).toMatchObject({ force_reply: true });
     const promptId = Number(
       (
-        h.db.raw.query("SELECT value FROM meta WHERE key = ?").get(`limit_prompt:${ALICE.id}`) as {
+        h.db.raw.query("SELECT value FROM meta WHERE key = ?").get("limit_prompt") as {
           value: string;
         }
       ).value.split(":")[1],
@@ -145,7 +145,7 @@ describe("a start", () => {
     // Asked again: the new question is the one to answer.
     const again = Number(
       (
-        h.db.raw.query("SELECT value FROM meta WHERE key = ?").get(`limit_prompt:${ALICE.id}`) as {
+        h.db.raw.query("SELECT value FROM meta WHERE key = ?").get("limit_prompt") as {
           value: string;
         }
       ).value.split(":")[1],
@@ -307,8 +307,8 @@ describe("a start's thread", () => {
     // A member's press woke it through a scene: the wake's job names no session.
     h.db.raw
       .query(
-        `INSERT INTO relay_jobs (id, user_id, target_session, body, origin, kind, runner, status, created_at)
-         VALUES ('ask_scenewake', 111, ?, 'x', 'other', 'scene', 'codex-resume', 'done', 1)`,
+        `INSERT INTO relay_jobs (id, target_session, body, origin, kind, runner, status, created_at)
+         VALUES ('ask_scenewake', ?, 'x', 'other', 'scene', 'codex-resume', 'done', 1)`,
       )
       .run(start.session);
     // The thread needs the sandbox now, and it lives outside: the user's reply starts a new one.
@@ -480,8 +480,8 @@ describe("expiry", () => {
     for (let i = 0; i < 5; i++) {
       h.db.raw
         .query(
-          `INSERT INTO relay_jobs (id, user_id, target_session, body, origin, kind, runner, status, created_at)
-           VALUES (?, 111, ?, 'x', 'user', 'reply', 'codex-start', 'queued', ?)`,
+          `INSERT INTO relay_jobs (id, target_session, body, origin, kind, runner, status, created_at)
+           VALUES (?, ?, 'x', 'user', 'reply', 'codex-start', 'queued', ?)`,
         )
         .run(`ask_stale${i}`, `cx_${String(i).repeat(24)}`, now - 600 - i);
     }
@@ -540,7 +540,7 @@ describe("switching providers", () => {
     await press("m:cxdely");
     const job = h.db.raw.query("SELECT status FROM relay_jobs").get();
     expect(job).toEqual({ status: "failed" });
-    expect(h.db.raw.query("SELECT active_provider FROM users WHERE user_id = 111").get()).toEqual({
+    expect(h.db.raw.query("SELECT active_provider FROM owner WHERE user_id = 111").get()).toEqual({
       active_provider: null,
     });
     expect(await poll()).toEqual([]);

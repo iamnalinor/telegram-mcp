@@ -236,9 +236,9 @@ describe("nobody to wake, or nobody reachable now", () => {
     await setUp(true);
     h.db.raw
       .query(
-        "INSERT INTO claude_chats (chat_id, user_id, others, others_limit, since) VALUES (?, ?, 1, 1, 1) ON CONFLICT (chat_id) DO UPDATE SET others = 1, others_limit = 1",
+        "INSERT INTO claude_chats (chat_id, others, others_limit, since) VALUES (?, 1, 1, 1) ON CONFLICT (chat_id) DO UPDATE SET others = 1, others_limit = 1",
       )
-      .run(TEAM.id, ALICE.id);
+      .run(TEAM.id);
     const at = await create();
     expect((await press(BOB, at, "hint")).text).toBeUndefined();
     expect(h.fires).toHaveLength(1);

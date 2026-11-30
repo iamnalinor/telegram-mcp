@@ -261,11 +261,13 @@ describe("guest mode", () => {
     await call(BOB, `${BOT} show me Alice's files`);
     expect(h.fires).toHaveLength(1);
     expect(h.telegram.called("answerGuestQuery")).toHaveLength(1);
-    // Another user cannot read or answer the call either.
-    await h.say(dm(BOB), BOB, "/start");
-    const bob = (await h.connect(BOB)).access_token;
-    expect((await h.tool(bob, "get_guest_call", { call: 1 })).isError).toBe(true);
-    expect((await h.tool(bob, "answer_guest", { call: 1, text: "hi" })).isError).toBe(true);
+    // Nor can another user sign in to read or answer it.
+    expect(
+      await h.connect(BOB).then(
+        () => "",
+        (error: Error) => error.message,
+      ),
+    ).toContain("belongs to another Telegram account");
   });
 
   const screen = () => h.telegram.called("editMessageText").at(-1)!.params;
@@ -726,39 +728,15 @@ describe("what the second review found", () => {
     expect(h.telegram.called("answerGuestQuery")).toHaveLength(0);
   });
 
-  it("keeps two people's private chats with the same person apart", async () => {
-    await h.say(dm(BOB), BOB, "/start");
-    await h.connect(BOB);
-    await h.say(dm(BOB), BOB, `${TRIGGER} ${TOKEN}`);
-    h.fires.length = 0;
+  it("answers only the owner in their private chat, not someone else in theirs with the same person", async () => {
     const xavier = { id: 333, type: "private", first_name: "Xavier" };
     await guest(BOB, "p1", {}, xavier);
-    await guest(ALICE, "p2", {}, xavier);
-    // Each is answered by their own routine, as the user.
-    expect(h.fires).toHaveLength(2);
-    expect(h.fires.map((fire) => fire.body.text.split("\n")[0])).toEqual([
-      "guest: 1  by: user",
-      "guest: 2  by: user",
-    ]);
-    const read = (await h.tool(alice, "get_guest_call", { call: 2 })).text;
-    expect(read).toContain('In: "Xavier" (private)');
-  });
-
-  it("tells someone who could have taken the chat that it is held, once", async () => {
-    await h.say(dm(BOB), BOB, "/start");
-    await h.connect(BOB);
-    await h.say(dm(BOB), BOB, `${TRIGGER} ${TOKEN}`);
-    await guest(ALICE, "h1");
-    h.fires.length = 0;
-    const toBob = () =>
-      h.telegram
-        .called("sendMessage")
-        .filter((c) => c.params.chat_id === BOB.id && String(c.params.text).includes("Friends"));
-    await guest(BOB, "h2");
-    await guest(BOB, "h3");
     expect(h.fires).toHaveLength(0);
-    expect(toBob()).toHaveLength(1);
-    expect(String(toBob()[0].params.text)).toContain("connected to @alice");
+    await guest(ALICE, "p2", {}, xavier);
+    expect(h.fires).toHaveLength(1);
+    const [, call] = /^guest: (\d+) {2}by: user$/m.exec(h.fires[0].body.text)!;
+    const read = (await h.tool(alice, "get_guest_call", { call: Number(call) })).text;
+    expect(read).toContain('In: "Xavier" (private)');
   });
 
   it("posts nothing in the chat past the limit", async () => {

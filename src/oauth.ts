@@ -35,9 +35,10 @@ import {
 } from "@modelcontextprotocol/server";
 
 import { providerOf } from "./agents/types";
-import { escapeHtml } from "./bot/texts";
+import { escapeHtml, texts } from "./bot/texts";
+import { isOwner, type Owner } from "./context";
 import { nowSeconds, randomId, sha256Base64Url, sign, verify } from "./crypto";
-import { isAllowed, type Config, type Env } from "./env";
+import type { Config, Env } from "./env";
 import { allow, clientIp, RETRY_AFTER_HEADERS } from "./limits";
 import { AGENTS_SIGN_IN, CODEX_SIGN_IN, type Store } from "./store";
 import { verifyLogin, type LoginUser } from "./telegram/login";
@@ -74,6 +75,8 @@ export interface OAuthDeps {
   env: Env;
   config: Config;
   store: Store;
+  /** As the request found it; the first completed sign-in binds an unbound deployment. */
+  owner: Owner | null;
   botUsername: string;
 }
 
@@ -556,9 +559,18 @@ async function completeLogin(
   const user: LoginUser | null = await verifyLogin(fields, deps.config.loginKey);
   if (!user)
     return { error: "Telegram's sign-in could not be verified, or it is too old. Try again." };
-  if (!isAllowed(deps.config, user.id)) {
+  // The first account to sign in owns the deployment; of two at once, one does.
+  const owner =
+    deps.owner?.id ??
+    (await deps.store.bindOwner(user.id, {
+      username: user.username ?? null,
+      first_name: user.first_name ?? null,
+    }));
+  if (owner !== user.id) {
     return {
-      error: `This connector is private. Your Telegram ID is ${user.id} — ask its owner to add it to ALLOWED_USER_IDS.`,
+      error: texts("en")
+        .notOwner(user.id)
+        .replace(/<[^>]+>/g, ""),
     };
   }
 
@@ -590,9 +602,8 @@ async function issueTokens(
   userId: number,
   resolveSession: () => Promise<RefreshSession | null>,
 ) {
-  await deps.store.markConnected(userId);
-  const user = await deps.store.getUser(userId);
-  const version = user?.token_version ?? 0;
+  await deps.store.markConnected();
+  const version = (await deps.store.getOwner())?.token_version ?? 0;
   const payload = { u: userId, v: version };
   const session = await resolveSession();
   if (!session) return null;
@@ -628,26 +639,25 @@ async function rotate(
   const id = blob.s ?? (await sha256Base64Url(token));
   const presented = blob.g ?? 0;
   const expiresAt = nowSeconds() + REFRESH_TTL;
-  if (await deps.store.advanceRefresh(id, blob.u, presented, expiresAt)) {
+  if (await deps.store.advanceRefresh(id, presented, expiresAt)) {
     return { id, generation: presented + 1 };
   }
   const current = await deps.store.getRefreshSession(id);
   if (
     current &&
     !current.revoked &&
-    current.user_id === blob.u &&
     current.generation === presented + 1 &&
     nowSeconds() - current.rotated_at <= ROTATION_GRACE
   ) {
     return { id, generation: current.generation };
   }
-  await deps.store.revokeRefreshSession(id, blob.u, expiresAt);
+  await deps.store.revokeRefreshSession(id, expiresAt);
   console.warn(JSON.stringify({ event: "refresh_reuse", user: blob.u, session: id.slice(0, 8) }));
   return null;
 }
 
 /**
- * Whether a token minted for `blob` still stands — user still allowed,
+ * Whether a token minted for `blob` still stands — user still the owner,
  * version not bumped, its sign-in not ended — and if so, how the user is
  * named in Telegram. One read. An access token's sign-in must exist (it is
  * recorded before the token is issued); a refresh token's may not yet, for
@@ -658,10 +668,10 @@ async function stillValid(
   blob: TokenBlob,
   kind: "access" | "refresh",
 ): Promise<{ username: string | null; name: string | null; client: string | null } | null> {
-  if (!isAllowed(deps.config, blob.u)) return null;
-  const state = await deps.store.tokenState(blob.u, blob.s ?? null);
+  if (!isOwner(deps, blob.u)) return null;
+  const state = await deps.store.tokenState(blob.s ?? null);
   // Sessions from before connected_at existed get it on their first call.
-  if (state && state.connected_at === null) await deps.store.markConnected(blob.u);
+  if (state && state.connected_at === null) await deps.store.markConnected();
   if ((state?.token_version ?? 0) !== blob.v) return null;
   if (blob.s && state?.session_revoked === 1) return null;
   if (blob.s && kind === "access" && state?.session_revoked !== 0) return null;
@@ -725,13 +735,13 @@ async function handleToken(request: Request, deps: OAuthDeps): Promise<Response>
   if ((await sha256Base64Url(verifier)) !== code.c) {
     return oauthError("invalid_grant", "code_verifier does not match code_challenge.");
   }
-  if (!isAllowed(deps.config, code.u)) {
+  if (!isOwner(deps, code.u)) {
     return oauthError("access_denied", "This Telegram account may not use this connector.", 403);
   }
 
   const fresh = { id: randomId(), generation: 0 };
   const tokens = await issueTokens(deps, code.u, async () => {
-    await deps.store.createSignIn(fresh.id, code.u, code.cn ?? null, nowSeconds() + REFRESH_TTL);
+    await deps.store.createSignIn(fresh.id, code.cn ?? null, nowSeconds() + REFRESH_TTL);
     return fresh;
   });
   return jsonResponse(tokens);
@@ -761,12 +771,10 @@ export async function mintSessionToken(
   session: string,
   ttl = SESSION_TOKEN_TTL,
 ): Promise<{ token: string; expiresAt: number; signIn: string; version: number }> {
-  const user = await deps.store.getUser(userId);
-  const version = user?.token_version ?? 0;
+  const version = (await deps.store.getOwner())?.token_version ?? 0;
   const expiresAt = nowSeconds() + ttl;
-  // Listed and revoked like any other sign-in; ending the user's agents revokes it too (src/store.ts).
+  // Listed and revoked like any other sign-in; ending the owner's agents revokes it too (src/store.ts).
   const signIn = await deps.store.workerSignIn(
-    userId,
     providerOf(session) === "codex" ? CODEX_SIGN_IN : AGENTS_SIGN_IN,
     nowSeconds() + REFRESH_TTL,
     randomId(),

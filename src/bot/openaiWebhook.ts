@@ -12,10 +12,9 @@
 
 import { hookHash, loadOpenAI } from "../agents/openai";
 import { bytesToBase64, hmac, hmacKey, nowSeconds, timingSafeEqual } from "../crypto";
-import { isAllowed } from "../env";
+import type { Base } from "../context";
 import { messageLink } from "../links";
-import { isGuestKey, type Store } from "../store";
-import type { Config } from "../env";
+import { isGuestKey } from "../store";
 import type { BotContext } from "./context";
 import { texts } from "./texts";
 
@@ -61,14 +60,15 @@ interface Event {
 export async function handleOpenAIWebhook(
   request: Request,
   pathname: string,
-  core: { store: Store; config: Config },
+  core: Pick<Base, "store" | "config" | "owner">,
   botFor: () => Promise<BotContext>,
 ): Promise<Response> {
   const path = pathname.slice(OPENAI_WEBHOOK_PATH.length);
   if (request.method !== "POST" || !/^[\w-]{16,64}$/.test(path)) return rejected();
-  const owner = await core.store.agentByHook(await hookHash(path));
-  if (owner?.provider !== "openai" || !isAllowed(core.config, owner.user_id)) return rejected();
-  const config = await loadOpenAI(core.store, core.config.secretKey, owner.user_id);
+  const owner = core.owner;
+  if (!owner || (await core.store.agentByHook(await hookHash(path))) !== "openai")
+    return rejected();
+  const config = await loadOpenAI(core.store, core.config.secretKey, owner.id);
   if (
     typeof config === "string" ||
     !config.webhookSecret ||
@@ -95,17 +95,16 @@ export async function handleOpenAIWebhook(
         : null;
   const external = event?.data?.id;
   if (!what || typeof external !== "string") return ignored();
-  // Only the user's own sessions: a secret of theirs cannot speak for anyone else's.
-  const session = await core.store.agentSessionByExternal(owner.user_id, "openai", external);
+  const session = await core.store.agentSessionByExternal("openai", external);
   // OpenAI retries until it hears 200: each thing is said once.
   if (!session || !(await core.store.tellOnce(session.id, what))) return ignored();
 
   const ctx = await botFor();
-  await tell(ctx, owner.user_id, session.id, what).catch((error: unknown) =>
+  await tell(ctx, owner.id, session.id, what).catch((error: unknown) =>
     console.error(
       JSON.stringify({
         event: "openai_webhook_tell_failed",
-        user: owner.user_id,
+        user: owner.id,
         error: String(error),
       }),
     ),
@@ -120,8 +119,8 @@ async function tell(
   session: string,
   what: "failed" | "action",
 ): Promise<void> {
-  const t = texts((await ctx.store.getUser(userId))?.language);
-  const fire = await ctx.store.firstFireOf(userId, session);
+  const t = texts((await ctx.store.getOwner())?.language);
+  const fire = await ctx.store.firstFireOf(session);
   let from: { chat: string; link: string | null } | null = null;
   if (fire && fire.chat_id !== userId && !isGuestKey(fire.chat_id)) {
     const chat = await ctx.store.getChat(fire.chat_id);

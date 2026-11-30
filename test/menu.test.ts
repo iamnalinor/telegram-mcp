@@ -35,7 +35,9 @@ async function press(user: { id: number }, data: string, id = "q1") {
 }
 
 describe("menu", () => {
-  it("/start before any assistant signed in offers only how to connect", async () => {
+  it("/start before the owner signed an assistant in offers only how to connect", async () => {
+    h.restore();
+    h = new Harness({ OWNER_USER_ID: String(ALICE.id) });
     const reply = (await h.say(dm(ALICE), ALICE, "/start"))._reply as Reply;
     expect(reply.method).toBe("sendMessage");
     expect(reply.text).toContain("<code>111</code>");
@@ -69,8 +71,38 @@ describe("menu", () => {
 
     const after = await press(ALICE, `m:rv:${TEAM.id}`, "q3");
     expect(String(after!.text)).not.toContain("Team chat");
-    const grants = h.db.raw.query("SELECT COUNT(*) AS n FROM grants").get() as { n: number };
-    expect(grants.n).toBe(0);
+    // The bot left and the grant is marked; the history stays until retention.
+    expect(h.telegram.called("leaveChat")).toHaveLength(1);
+    const grant = h.db.raw.query("SELECT left_at FROM grants").get() as { left_at: number | null };
+    expect(grant.left_at).not.toBeNull();
+  });
+
+  it("the groups screen switches what happens when someone else adds the bot", async () => {
+    h.markConnected(ALICE);
+    const policy = () =>
+      (h.db.raw.query("SELECT stranger_adds FROM owner").get() as { stranger_adds: string })
+        .stranger_adds;
+    const first = await press(ALICE, "m:groups");
+    const toggle = buttons(first!.reply_markup).find((b) => b.callback_data === "m:sa");
+    expect(toggle!.text).toContain("tell me");
+    expect(policy()).toBe("notify");
+
+    const second = await press(ALICE, "m:sa", "q2");
+    expect(policy()).toBe("leave");
+    expect(buttons(second!.reply_markup).find((b) => b.callback_data === "m:sa")!.text).toContain(
+      "leave silently",
+    );
+    await press(ALICE, "m:sa", "q3");
+    expect(policy()).toBe("notify");
+  });
+
+  it("nobody but the owner switches that policy", async () => {
+    h.markConnected(ALICE);
+    await press(BOB, "m:sa");
+    expect(
+      (h.db.raw.query("SELECT stranger_adds FROM owner").get() as { stranger_adds: string })
+        .stranger_adds,
+    ).toBe("notify");
   });
 
   it("the add screen links to adding the bot to a group", async () => {
@@ -81,18 +113,16 @@ describe("menu", () => {
     expect(String(screen!.text)).toContain("/connect@test_mcp_bot");
   });
 
-  it("shows the list, not the group, to someone without access to it", async () => {
+  it("shows nothing to someone else and lets them revoke nothing", async () => {
     await h.addBot(TEAM, ALICE);
-    h.markConnected(BOB);
-    const screen = await press(BOB, `m:g:${TEAM.id}`);
-    expect(String(screen!.text)).not.toContain("Team chat");
+    expect(await press(BOB, `m:g:${TEAM.id}`)).toBeUndefined();
     await press(BOB, `m:rv:${TEAM.id}`, "q2");
     const grants = h.db.raw.query("SELECT COUNT(*) AS n FROM grants").get() as { n: number };
     expect(grants.n).toBe(1);
   });
 
   it("ignores menu presses on messages outside the presser's private chat", async () => {
-    h.markConnected(ALICE, BOB);
+    h.markConnected(ALICE);
     for (const chat of [TEAM, dm(BOB)]) {
       await h.update({
         callback_query: {
@@ -167,15 +197,15 @@ describe("bot commands", () => {
 });
 
 describe("leaving a group", () => {
-  it("a member leaving revokes their access even when the bot is not an admin", async () => {
+  it("keeps the group when a member leaves, the owner included", async () => {
     await h.addBot(TEAM, ALICE);
-    h.markConnected(BOB);
-    await h.say(TEAM, BOB, "/connect");
-    await h.say(TEAM, BOB, "", {
-      left_chat_member: { id: BOB.id, is_bot: false, first_name: "Bob" },
-    });
-    const grants = h.db.raw.query("SELECT user_id FROM grants").all() as { user_id: number }[];
-    expect(grants.map((g) => g.user_id)).toEqual([ALICE.id]);
+    for (const user of [BOB, ALICE]) {
+      await h.say(TEAM, user, "", {
+        left_chat_member: { id: user.id, is_bot: false, first_name: user.first_name },
+      });
+    }
+    const grants = h.db.raw.query("SELECT chat_id FROM grants").all() as { chat_id: number }[];
+    expect(grants.map((g) => g.chat_id)).toEqual([TEAM.id]);
   });
 
   it("ignores the service message about the bot itself", async () => {
@@ -201,10 +231,8 @@ describe("the others' hourly limit", () => {
   beforeEach(async () => {
     await h.addBot(TEAM, ALICE);
     h.db.raw
-      .query(
-        "INSERT INTO claude_chats (chat_id, user_id, others, others_limit, since) VALUES (?, ?, 1, 20, 1)",
-      )
-      .run(TEAM.id, ALICE.id);
+      .query("INSERT INTO claude_chats (chat_id, others, others_limit, since) VALUES (?, 1, 20, 1)")
+      .run(TEAM.id);
   });
 
   /** Open the picker, press "Other number", and return the prompt's message id. */
@@ -221,7 +249,7 @@ describe("the others' hourly limit", () => {
   const promptId = () =>
     Number(
       (
-        h.db.raw.query("SELECT value FROM meta WHERE key = ?").get(`limit_prompt:${ALICE.id}`) as {
+        h.db.raw.query("SELECT value FROM meta WHERE key = ?").get("limit_prompt") as {
           value: string;
         }
       ).value

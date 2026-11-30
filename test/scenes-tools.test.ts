@@ -140,10 +140,8 @@ describe("the access report", () => {
   it("others too, where the chat allows them", async () => {
     await setRoutine();
     h.db.raw
-      .query(
-        "INSERT INTO claude_chats (chat_id, user_id, others, others_limit, since) VALUES (?, ?, 1, 20, 1)",
-      )
-      .run(TEAM.id, ALICE.id);
+      .query("INSERT INTO claude_chats (chat_id, others, others_limit, since) VALUES (?, 1, 20, 1)")
+      .run(TEAM.id);
     const panel = { ...COUNTER, rules: [{ on: "press:add", do: ["wake('add')"] }] };
     expect((await create(panel, { dry_run: true })).text).toContain(
       "Other members can trigger it too, up to 20 an hour for the chat, their tags and wakes together (and your act wakes and tasks while you act for them); " +
@@ -153,22 +151,6 @@ describe("the access report", () => {
 });
 
 describe("reading and driving a scene", () => {
-  it("only the owner reads a scene", async () => {
-    const id = idOf(await create(COUNTER));
-    await h.say(dm(BOB), BOB, "/start");
-    const bob = (await h.connect(BOB)).access_token;
-    for (const [tool, args] of [
-      ["get_scene", {}],
-      ["update_scene", { finish: true }],
-      ["wait_for_scene", { timeout_seconds: 1 }],
-    ] as const) {
-      const theirs = await h.tool(bob, tool, { scene: id, ...args });
-      const missing = await h.tool(bob, tool, { scene: id + 100, ...args });
-      expect(theirs).toMatchObject({ isError: true, text: "No such scene." });
-      expect(missing.text).toBe(theirs.text);
-    }
-  });
-
   it("update_scene merges state and redraws", async () => {
     const id = idOf(await create(COUNTER));
     const result = await h.tool(alice, "update_scene", { scene: id, state: { n: 41 } });

@@ -1,12 +1,15 @@
+import type { Owner } from "../context";
 import type { Config } from "../env";
 import type { Store } from "../store";
 import type { TelegramApi } from "../telegram/api";
 import type { BotIdentity } from "./extract";
+import { texts } from "./texts";
 
 export interface BotContext {
   config: Config;
   store: Store;
   api: TelegramApi;
+  owner: Owner | null;
   bot: BotIdentity & {
     /** False when BotFather privacy mode is on: groups then only show commands and replies. */
     canReadAll: boolean;
@@ -26,12 +29,11 @@ export interface BotContext {
  */
 export type WebhookReply = { method: string } & Record<string, unknown>;
 
-/**
- * Only someone who has signed an assistant in to this deployment may link
- * groups to it. Otherwise anyone could make the bot store their groups — on
- * the deployer's quota — for an assistant that does not exist.
- */
-export async function hasConnected(ctx: BotContext, userId: number): Promise<boolean> {
-  const row = await ctx.store.getUser(userId);
-  return row?.connected_at !== null && row?.connected_at !== undefined;
+/** What anyone but the owner hears: the bot is someone else's, or nobody's yet. */
+export function notOwnerText(
+  ctx: Pick<BotContext, "owner">,
+  user: { id: number; language_code?: string },
+): string {
+  const t = texts(user.language_code);
+  return ctx.owner ? t.notOwner(user.id) : t.notSetUp;
 }

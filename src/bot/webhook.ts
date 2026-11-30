@@ -10,19 +10,20 @@
  * and a retried update is safe anyway — inserts are idempotent — but a retry
  * storm on a poison update would only burn quota.
  *
- * What gets written is deliberately narrow, because D1 bills per row: a
- * private chat only once its owner has pressed /start (or signed in), a group
- * only while at least one user holds a grant on it, a user's personal chats
- * only while they keep the bot connected to their account (Telegram Business)
- * and have signed an assistant in. Everything else is read and dropped.
+ * What gets written is deliberately narrow, because D1 bills per row: the
+ * owner's private chat only once they have pressed /start (or signed in), a
+ * group only while it has a grant, the owner's personal chats only while
+ * they keep the bot connected to their account (Telegram Business) and have
+ * signed an assistant in. Everything else is read and dropped.
  */
 
 import { rightsOf } from "../access";
 import { nowSeconds, timingSafeEqual } from "../crypto";
-import { isAllowed } from "../env";
+import { isOwner, ownerConnected } from "../context";
 import { holdsSecret } from "../secrets";
 import { TelegramError } from "../telegram/api";
 import { isTelegramIp } from "../telegram/ip";
+import { chatLink, messageLink } from "../links";
 import {
   displayName,
   type BusinessBotRights,
@@ -38,18 +39,18 @@ import {
   type WidgetQuery,
 } from "../telegram/types";
 import { BOT_ACCOUNT, type Guard } from "../store";
-import { hasConnected, type BotContext, type WebhookReply } from "./context";
-import { handleAssistantButton, handleChatShared, handleCommand, handleRevoke } from "./commands";
+import { notOwnerText, type BotContext, type WebhookReply } from "./context";
+import {
+  handleAddPress,
+  isInChat,
+  handleAssistantButton,
+  handleChatShared,
+  handleCommand,
+  handleRevoke,
+} from "./commands";
 import { handleMemoryUndo, handleMenu, takeLimitAnswer } from "./menu";
 import { handleGuestPress, onGuestMessage } from "./guest";
-import {
-  handleScenePress,
-  revokeAccess,
-  sceneReaction,
-  scenePoll,
-  sceneReply,
-  sceneVote,
-} from "./scenes";
+import { handleScenePress, sceneReaction, scenePoll, sceneReply, sceneVote } from "./scenes";
 import { handleSecret } from "./routine";
 import { maybeStart } from "./triggers";
 import { parseCommand, realReply, toStored, topicName, topicOf } from "./extract";
@@ -65,7 +66,7 @@ function webhookAllowed(request: Request, ctx: Pick<BotContext, "config">): bool
 /** Which guard a chat's messages are written under, or null when they never are. */
 function guardFor(ctx: BotContext, message: Message): Guard | null {
   const chat = message.chat;
-  if (chat.type === "private") return isAllowed(ctx.config, chat.id) ? "dm" : null;
+  if (chat.type === "private") return isOwner(ctx, chat.id) ? "dm" : null;
   if (chat.type === "group" || chat.type === "supergroup") return "group";
   return null;
 }
@@ -86,15 +87,19 @@ async function learnTopic(ctx: BotContext, message: Message): Promise<void> {
 /** Business connection id → its owner, so a busy personal chat costs no lookup per message. */
 const connectionOwners = new Map<string, number>();
 
-/** Whose account a business update belongs to, or null when the connection is unknown or off. */
+/**
+ * Whose account a business update belongs to: the owner's, when it comes
+ * through their connection while that is on; else null. Only the owner's
+ * connection is ever stored.
+ */
 async function ownerOf(ctx: BotContext, connectionId: string | undefined): Promise<number | null> {
-  if (!connectionId) return null;
+  if (!connectionId || !ctx.owner) return null;
   const cached = connectionOwners.get(connectionId);
   if (cached !== undefined) return cached;
   const row = await ctx.store.businessConnectionById(connectionId);
   if (!row?.enabled) return null;
-  connectionOwners.set(connectionId, row.user_id);
-  return row.user_id;
+  connectionOwners.set(connectionId, ctx.owner.id);
+  return ctx.owner.id;
 }
 
 // --- handlers --------------------------------------------------------------
@@ -109,6 +114,20 @@ async function onMessage(
     return null;
   }
 
+  // Added to a group by someone else: the owner is told, with a link to this very message.
+  if (
+    !edited &&
+    (message.chat.type === "group" || message.chat.type === "supergroup") &&
+    message.from &&
+    (!isOwner(ctx, message.from.id) || message.from.is_bot) &&
+    (message.new_chat_members?.some((member) => member.id === ctx.bot.id) ||
+      message.group_chat_created ||
+      message.supergroup_chat_created)
+  ) {
+    await notifyStranger(ctx, message.chat, message.from, message);
+    return null;
+  }
+
   // A key in the private chat is never stored, edited in or not: it can start sessions on the account.
   if (
     message.chat.type === "private" &&
@@ -116,6 +135,16 @@ async function onMessage(
     holdsSecret(message.text ?? message.caption)
   ) {
     return handleSecret(ctx, { ...message, from: message.from });
+  }
+
+  // Nobody owns the bot yet: whoever writes to it hears how to claim it.
+  if (!ctx.owner && !edited && message.chat.type === "private" && message.from) {
+    return {
+      method: "sendMessage",
+      chat_id: message.chat.id,
+      text: notOwnerText(ctx, message.from),
+      parse_mode: "HTML",
+    };
   }
 
   const guard = guardFor(ctx, message);
@@ -141,10 +170,6 @@ async function onMessage(
 
   if (edited) return null;
   if (message.chat_shared) return handleChatShared(message);
-  if (message.left_chat_member) {
-    await onMemberLeft(ctx, message.chat.id, message.left_chat_member);
-    return null;
-  }
 
   // A number typed for the menu (a limit) is the bot's to take, never a task for Claude.
   if (message.chat.type === "private" && message.from && message.reply_to_message) {
@@ -175,33 +200,90 @@ async function onMessage(
   return null;
 }
 
+/**
+ * Someone other than the owner added the bot to a chat. Nothing of the chat
+ * is stored and the bot says nothing there; the owner gets one message with
+ * Connect and Leave. `added` is the service message in a group (the one thing
+ * with a message to link); a channel has none.
+ */
+async function notifyStranger(
+  ctx: BotContext,
+  chat: Message["chat"],
+  adder: User,
+  added: Message | null,
+): Promise<void> {
+  const owner = await ctx.store.getOwner();
+  // Only while the policy is "tell me": the other policies were acted on when the bot was added.
+  if (!owner || owner.stranger_adds !== "notify") return;
+  const t = texts(owner.language);
+  const target = { chat_id: chat.id, type: chat.type, username: chat.username ?? null };
+  const link = added
+    ? messageLink(target, added.message_id, null, ctx.bot.username)
+    : chatLink(target, ctx.bot.username);
+  const who = adder.username ? `${displayName(adder)} (@${adder.username})` : displayName(adder);
+  const lines = [
+    t.strangerAdded({ who, title: chat.title ?? String(chat.id), link }),
+    ...((await isInChat(ctx, chat.id, owner.user_id)) ? [] : [t.strangerNotMember]),
+    t.strangerSettingsHint,
+  ];
+  await ctx.api.call("sendMessage", {
+    chat_id: owner.user_id,
+    text: lines.join("\n\n"),
+    parse_mode: "HTML",
+    link_preview_options: { is_disabled: true },
+    reply_markup: {
+      inline_keyboard: [
+        [
+          // A channel is no group to connect.
+          ...(chat.type === "channel"
+            ? []
+            : [{ text: t.buttonAddConnect, callback_data: `add:c:${chat.id}` }]),
+          { text: t.buttonAddLeave, callback_data: `add:l:${chat.id}` },
+        ],
+      ],
+    },
+  });
+}
+
 /** The bot itself was added to, removed from, or promoted in a chat. */
 async function onMyChatMember(
   ctx: BotContext,
   update: ChatMemberUpdated,
 ): Promise<WebhookReply | null> {
   const chat = update.chat;
-  if (chat.type !== "group" && chat.type !== "supergroup") return null;
+  const channel = chat.type === "channel";
+  if (chat.type !== "group" && chat.type !== "supergroup" && !channel) return null;
 
   const was = update.old_chat_member.status;
   const now = update.new_chat_member.status;
   const present = (status: string) => !["left", "kicked"].includes(status);
 
   if (!present(now)) {
-    await ctx.store.deleteChat(chat.id);
+    // The bot left because the owner disconnected the group: the history stays until retention.
+    if (!channel && !(await ctx.store.getGrant(chat.id))?.left_at) {
+      await ctx.store.deleteChat(chat.id);
+    }
     return null;
   }
 
   const isAdmin = now === "administrator" || now === "creator";
 
   if (!present(was)) {
-    // Just added. Whoever added the bot gets access, if they may use it at all.
+    // Just added. The owner adding the bot gets access; anyone else, whatever the owner chose.
     const adder = update.from;
-    if (!isAllowed(ctx.config, adder.id) || adder.is_bot) {
-      await ctx.api.call("leaveChat", { chat_id: chat.id }).catch(() => undefined);
+    if (!isOwner(ctx, adder.id) || adder.is_bot) {
+      const owner = await ctx.store.getOwner();
+      if (!owner || owner.stranger_adds === "leave") {
+        await ctx.api.call("leaveChat", { chat_id: chat.id }).catch(() => undefined);
+      } else if (channel) {
+        // No service message in a channel to link: the notice comes from here.
+        await notifyStranger(ctx, chat, adder, null);
+      }
+      // In a group the notice follows the service message that has the link.
       return null;
     }
-    if (!(await hasConnected(ctx, adder.id))) {
+    if (channel) return null;
+    if (!ownerConnected(ctx)) {
       // Say why before going, so the adder knows what to do.
       await ctx.api
         .call("sendMessage", {
@@ -229,7 +311,7 @@ async function onMyChatMember(
       language: adder.language_code,
     });
     // Nothing older than this moment exists for the bot, so there is nothing to hide.
-    await ctx.store.upsertGrant(adder.id, chat.id, "added_bot", 0);
+    await ctx.store.upsertGrant(chat.id, "added_bot", 0);
 
     const t = texts(adder.language_code);
     return {
@@ -265,41 +347,28 @@ async function onMyChatMember(
   return null;
 }
 
-/** Someone else joined or left. Only reaches admin bots. */
-async function onChatMember(ctx: BotContext, update: ChatMemberUpdated): Promise<void> {
-  const status = update.new_chat_member.status;
-  const left =
-    status === "left" ||
-    status === "kicked" ||
-    (status === "restricted" && update.new_chat_member.is_member === false);
-  if (!left) return;
-
-  await onMemberLeft(ctx, update.chat.id, update.new_chat_member.user);
-}
-
-/**
- * Someone left or was removed: their access to the group goes with them. The
- * bot itself leaving is my_chat_member's business. Reached through chat_member
- * when the bot is an admin, and through the service message when it is not.
- */
-async function onMemberLeft(ctx: BotContext, chatId: number, user: User): Promise<void> {
-  if (user.id === ctx.bot.id) return;
-  if (!(await ctx.store.getGrant(user.id, chatId))) return;
-  await revokeAccess(ctx, user.id, chatId);
-}
-
 async function onCallback(ctx: BotContext, query: CallbackQuery): Promise<WebhookReply | null> {
   const data = query.data ?? "";
 
-  const revoke = /^rv:(-?\d+)$/.exec(data);
-  if (revoke) {
-    if (!isAllowed(ctx.config, query.from.id)) {
+  const add = /^add:([cl]):(-?\d+)$/.exec(data);
+  if (add) {
+    if (!isOwner(ctx, query.from.id)) {
       return {
         method: "answerCallbackQuery",
         callback_query_id: query.id,
-        text: texts(query.from.language_code)
-          .notAllowed(query.from.id)
-          .replace(/<[^>]+>/g, ""),
+        text: notOwnerText(ctx, query.from).replace(/<[^>]+>/g, ""),
+      };
+    }
+    return handleAddPress(ctx, query, add[1] as "c" | "l", Number(add[2]));
+  }
+
+  const revoke = /^rv:(-?\d+)$/.exec(data);
+  if (revoke) {
+    if (!isOwner(ctx, query.from.id)) {
+      return {
+        method: "answerCallbackQuery",
+        callback_query_id: query.id,
+        text: notOwnerText(ctx, query.from).replace(/<[^>]+>/g, ""),
       };
     }
     return handleRevoke(ctx, query, Number(revoke[1]));
@@ -387,9 +456,9 @@ async function onBusinessConnection(
   });
 
   connectionOwners.delete(connection.id);
-  if (!isAllowed(ctx.config, owner.id)) {
-    await ctx.store.dropPersonal(owner.id);
-    return connection.is_enabled ? say(t.notAllowed(owner.id)) : null;
+  // Nothing of anyone else's is stored, so nothing is to be dropped.
+  if (!isOwner(ctx, owner.id)) {
+    return connection.is_enabled ? say(notOwnerText(ctx, owner)) : null;
   }
   if (!connection.is_enabled) {
     await ctx.store.dropPersonal(owner.id);
@@ -397,7 +466,7 @@ async function onBusinessConnection(
   }
 
   const rights = connection.rights ?? {};
-  const before = await ctx.store.getBusinessConnection(owner.id);
+  const before = await ctx.store.getBusinessConnection();
   await ctx.store.upsertUser({
     user_id: owner.id,
     username: owner.username,
@@ -405,7 +474,6 @@ async function onBusinessConnection(
     language: owner.language_code,
   });
   await ctx.store.upsertBusinessConnection({
-    user_id: owner.id,
     connection_id: connection.id,
     rights: JSON.stringify(rights),
     enabled: true,
@@ -421,7 +489,7 @@ async function onBusinessConnection(
       read: rights.can_read_messages === true,
       delete: rights.can_delete_sent_messages === true,
       retention: ctx.config.retentionDays,
-      signedIn: await hasConnected(ctx, owner.id),
+      signedIn: ownerConnected(ctx),
     }),
   );
 }
@@ -435,19 +503,12 @@ async function onBusinessMessage(
   if (message.chat.type !== "private") return;
   const owner = await ownerOf(ctx, message.business_connection_id);
   if (owner === null) return;
-  if (!isAllowed(ctx.config, owner)) {
-    // Taken off the allowlist since connecting: nothing of theirs may stay.
-    connectionOwners.delete(message.business_connection_id!);
-    await ctx.store.dropPersonal(owner);
-    return;
-  }
 
   // No per-isolate cache here: the row goes when the connection ends or the
   // chat falls out of retention, and must come back with the next message.
   // An unchanged name costs a read, not a write.
   const chat = message.chat;
-  await ctx.store.upsertPersonalChat({
-    account_id: owner,
+  await ctx.store.upsertPersonalChat(owner, {
     chat_id: chat.id,
     title: [chat.first_name, chat.last_name].filter(Boolean).join(" ") || null,
     username: chat.username ?? null,
@@ -511,10 +572,6 @@ async function dispatch(ctx: BotContext, update: Update): Promise<WebhookReply |
   if (update.message) return onMessage(ctx, update.message, false);
   if (update.edited_message) return onMessage(ctx, update.edited_message, true);
   if (update.my_chat_member) return onMyChatMember(ctx, update.my_chat_member);
-  if (update.chat_member) {
-    await onChatMember(ctx, update.chat_member);
-    return null;
-  }
   if (update.callback_query) return onCallback(ctx, update.callback_query);
   if (update.message_reaction) {
     await onReaction(ctx, update.message_reaction);

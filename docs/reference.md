@@ -42,6 +42,7 @@ For setup and examples, see the [Telegram MCP user guide](../README.md).
 | `get_message`         | One message in full, with its reply chain, button presses and reactions    |
 | `get_file`            | Download link for an attachment, and the content when small                |
 | `memory`              | Read and edit the [notes your assistants keep](../README.md#memory)        |
+|                       | — each write needs `if_version`; see [Owner and memory](#owner-and-memory) |
 | `list_sessions`       | Assistant sessions the bot knows of, and whether the relay is up           |
 | `message_session`     | Ask another session something, or hand it a request (needs the relay)      |
 | `wait_for_session`    | Keep waiting for that session's answer                                     |
@@ -91,8 +92,7 @@ Models cannot attach files to MCP calls, so files travel through short-lived lin
   to 20 MB.
 
 Upload links stream the body straight on to Telegram (the Worker never holds the file), so curl must
-send the size — `curl -T` does. Links stop working after `/disconnect` or when your ID leaves the
-allowlist.
+send the size — `curl -T` does. Links stop working after `/disconnect`.
 
 ## Scenes
 
@@ -148,8 +148,7 @@ wake — no assistant set up and chosen, and no session behind the scene that an
 reaches — the rule runs all the same, its `wake()` is only logged, and the presser hears that nobody
 was woken.
 Something set up that cannot be reached right now (the relay that carries the scene's session
-offline with no routine to start another, settings that no longer read, an owner taken off
-`ALLOWED_USER_IDS`) refuses the press like a limit does ("Nobody can answer right now"), so it can be
+offline with no routine to start another, settings that no longer read) refuses the press like a limit does ("Nobody can answer right now"), so it can be
 tried again.
 
 Like a group's sessions of the day, a scene keeps two audiences apart. Your wakes go into the
@@ -207,8 +206,7 @@ Up to 100 saved scenes per person. What `save_scene` made, changed or renamed is
 new scene makes room only by dropping the auto-saved one unused the longest, and when all 100 were
 kept on purpose it runs without being saved. `save_scene` refuses a new name in a full library.
 Saved scenes are not Telegram history: they outlive `RETENTION_DAYS` and the scenes started from
-them, on purpose. They are your own, and go only with `delete_saved_scene`, or when you are taken off
-`ALLOWED_USER_IDS`. Built-in presets stay as they are.
+them, on purpose. They are your own, and go only with `delete_saved_scene`. Built-in presets stay as they are.
 
 Scenes were tested against a fake Bot API only. On a live bot, check: the ephemeral reply to a press
 (`whisper`), poll updates reaching the bot, `setChatMemberTag` (`tag`, needs the bot to be an admin
@@ -396,13 +394,46 @@ window it covers (pass `since` and it starts at that day), so searching a very b
 of times a day can reach the read cap. When either D1 cap is hit, D1 refuses all queries until the
 next UTC day.
 
-**Open mode costs you**: with `ALLOWED_USER_IDS` empty, anyone can add your bot to a busy group and
-your account pays for its messages. Every update to a group the bot is in costs a Worker request even
-when nothing is stored. Set the allowlist if that matters.
+**Added groups cost you**: anyone can add your bot to a busy group, and your account pays for the
+Worker requests its updates cause, even when nothing is stored. Use the switch at the bottom of
+**/start → Groups** to have the bot leave groups someone else adds.
 
 If you outgrow it, the $5 Workers Paid plan includes 10M requests and 50M D1 row writes a month.
 Increasing `RETENTION_DAYS` uses more storage and can increase reads for the daily cleanup and
 wide searches.
+
+## Owner and memory
+
+**Owner.** The first account to complete sign-in owns the bot; it is stored in the database. Set
+`OWNER_USER_ID` to pin it before anyone signs in. Set it as a secret (`wrangler secret put
+OWNER_USER_ID`, or **Settings → Variables and Secrets** with the type **Secret**), because a plain
+dashboard variable may be dropped by a later deploy. `ALLOWED_USER_IDS` is deprecated: a single ID
+there still acts as `OWNER_USER_ID`. If the variable disagrees with the stored owner, every request
+except `/health` gets a 500 until `OWNER_USER_ID` matches the stored owner again. Reset the database
+only to hand the bot to another account.
+
+**Upgrading a multi-account deployment.** The migration to one owner refuses (500, nothing changed)
+until `OWNER_USER_ID` is set. Once it is, the other accounts' data is deleted.
+
+**Groups added by someone else.** The bot stays silent and stores nothing. The owner gets a private
+message with who added it, a link to that message and **Connect** / **Leave** buttons. The switch at
+the bottom of **/start → Groups** makes the bot leave such groups silently instead. **Leave and
+disconnect** on a connected group makes the bot leave it: stored messages stay readable until
+`RETENTION_DAYS` pass, and nothing can be sent there.
+
+**Memory.** Three kinds of document: `general` (every chat, up to 4,000 characters), `me` (the
+private chat) and one per group (up to 16,000 characters). `memory view` of a chat shows its
+document and `general`, each with a version, and a `memory_hash` for the pair.
+
+- Writes (`create`, `str_replace`, `insert`, `delete`) take `if_version`: the document's version as
+  last viewed, `"new"` for none. A stale version writes nothing and returns the text as it is now. A
+  successful write returns the new version and the `memory_hash` when one applies. The menu's **Undo** is not
+  conditional.
+- Tools that act in a chat (sending, editing, deleting, pinning, reacting, forwarding, scenes,
+  answering as the user) take `memory_hash`. It is required once the chat or `general` has memory:
+  without it, or with a stale one, nothing is done and the refusal shows the memory and the current
+  hash. Reads, waits, `mark_read`, `memory`, `save_scene` and `message_session` do not need it.
+  `list_chats` shows the `general` text, one shared hash and `memory: yes` per chat.
 
 ## Security
 
@@ -420,8 +451,10 @@ wide searches.
   uses PKCE, and codes only go to Claude's and ChatGPT's exact callback URLs or to loopback. Before
   Telegram's login, a page names the assistant that will get access, and the sign-in can only finish
   in the browser that saw it, so a link someone else started cannot be accepted by mistake.
-- **Access** is checked on every call: your own private chat, groups where you hold a grant and are
-  still a member, and your personal chats while your business connection is on, with only the
+- **One owner**: a deployment belongs to one Telegram account, the first to complete sign-in (or
+  `OWNER_USER_ID`). Other accounts are refused at sign-in and by the bot. See
+  [Owner and memory](#owner-and-memory).
+- **Access** is checked on every call: your own private chat, groups where you hold a grant, and your personal chats while your business connection is on, with only the
   permissions you gave it in Telegram. Personal messages are keyed by your account, so no query can
   return them to anyone else. A model cannot post to or read any other chat. It can only edit or delete the
   bot's own messages, and in a shared group only those sent for the same user.
@@ -434,8 +467,7 @@ wide searches.
   its tokens on the next call (tokens issued before this list existed run out within a day instead). Upload and download links it already made keep working until they
   expire (10 to 15 minutes); signing out everywhere stops those too.
 - **`/disconnect`** (or **Sign out everywhere**) revokes every token you issued. Your scenes keep
-  running (they need no assistant); **■ Stop all scenes** ends them. Removing an ID from
-  `ALLOWED_USER_IDS` cuts access on the next call.
+  running (they need no assistant); **■ Stop all scenes** ends them.
 - **What is stored**: message text and attachment metadata (Telegram file ids, not the files), for
   `RETENTION_DAYS`. Whoever runs the Worker can read the database. Run your own.
 
@@ -459,7 +491,7 @@ bun run dev
 
 - `bun test`: unit tests plus end-to-end runs of the real Worker against SQLite (behind a D1-shaped
   adapter) and a fake Bot API. They cover the webhook gate, groups and grants, topics, replies,
-  buttons, file links, OAuth, the allowlist, and concurrent and out-of-order updates.
+  buttons, file links, OAuth, the single owner, and concurrent and out-of-order updates.
 - `bun run lint`: prettier, eslint, tsc (TypeScript 7) and knip. It fixes what it can in place;
   `bun run check` only reports, and is what CI runs, with `bun test`, on pushes to `main` and on
   pull requests.

@@ -15,12 +15,14 @@ import type { StoredMessage } from "../store";
 import type { Message } from "../telegram/types";
 import { sentSummary } from "./send";
 import {
+  actIn,
   asBot,
   buttonsArg,
   chatArg,
   richFormatArg,
   keyboard,
   mayPost,
+  memoryHashArg,
   messageIdArg,
   notPersonal,
   richAsPlain,
@@ -44,7 +46,7 @@ export async function ownMessage(
   const message = await ctx.store.getMessage(chat, messageId);
   if (!message) throw new ToolError(`Message #${messageId} is not stored for that chat.`);
   if (chat.kind === "personal") {
-    if (message.sent_by !== ctx.userId) {
+    if (message.sent_by !== ctx.owner.id) {
       throw new ToolError(
         `Message #${messageId} was not sent through the assistant; in personal chats only those can be changed.`,
       );
@@ -56,7 +58,7 @@ export async function ownMessage(
       `Message #${messageId} was not sent by the bot; bots can only change their own messages.`,
     );
   }
-  if (message.sent_by !== null && message.sent_by !== ctx.userId) {
+  if (message.sent_by !== null && message.sent_by !== ctx.owner.id) {
     throw new ToolError(
       `Message #${messageId} was sent for another member of this group; only their assistant may change it.`,
     );
@@ -133,6 +135,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
       inputSchema: z.object({
         message_id: messageIdArg,
         chat: chatArg,
+        memory_hash: memoryHashArg,
         text: z
           .string()
           .min(1)
@@ -151,7 +154,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await actIn(ctx, args.chat, args.memory_hash);
         asBot(chat, "edit_as_user");
         await editMessage(ctx, chat, args);
         return text(`Edited #${args.message_id}.`);
@@ -168,7 +171,11 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
       description:
         "Delete a message the bot sent, or one the user sent in their private chat with the bot. Telegram only " +
         "allows this within 48 hours. Only when the user asks for it.",
-      inputSchema: z.object({ message_id: messageIdArg, chat: chatArg }),
+      inputSchema: z.object({
+        message_id: messageIdArg,
+        chat: chatArg,
+        memory_hash: memoryHashArg,
+      }),
       annotations: {
         readOnlyHint: false,
         destructiveHint: true,
@@ -178,7 +185,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await actIn(ctx, args.chat, args.memory_hash);
         asBot(chat, "delete_as_user");
         const stored = await ctx.store.getMessage(chat, args.message_id);
         if (!stored)
@@ -186,7 +193,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
         if (!stored.outgoing && chat.kind !== "dm") {
           throw new ToolError("In groups the bot only deletes its own messages.");
         }
-        if (stored.outgoing && stored.sent_by !== null && stored.sent_by !== ctx.userId) {
+        if (stored.outgoing && stored.sent_by !== null && stored.sent_by !== ctx.owner.id) {
           throw new ToolError(
             "That message was sent for another member of this group; only their assistant may delete it.",
           );
@@ -210,6 +217,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
       inputSchema: z.object({
         message_id: messageIdArg,
         chat: chatArg,
+        memory_hash: memoryHashArg,
         unpin: z.boolean().optional().describe("true to unpin instead."),
         notify: z.boolean().optional().describe("Notify members about the pin. Default: false."),
       }),
@@ -222,7 +230,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await actIn(ctx, args.chat, args.memory_hash);
         notPersonal(chat, "pinning there is not something the user allowed the assistant to do.");
         if (args.unpin) {
           await ctx.api.call("unpinChatMessage", {
@@ -253,6 +261,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
       inputSchema: z.object({
         message_id: messageIdArg,
         chat: chatArg,
+        memory_hash: memoryHashArg,
         emoji: z.string().max(16).optional(),
       }),
       annotations: {
@@ -264,7 +273,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await actIn(ctx, args.chat, args.memory_hash);
         notPersonal(chat, "Telegram does not let bots react on the user's behalf.");
         await ctx.api.call("setMessageReaction", {
           chat_id: chat.chat_id,
@@ -291,6 +300,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
         message_id: messageIdArg,
         from_chat: chatArg.describe('Where the message is. Default: "me".'),
         to_chat: chatArg.describe('Where to put the copy. Default: "me".'),
+        memory_hash: memoryHashArg,
         topic: topicArg,
         session: sessionArg,
       }),
@@ -298,8 +308,8 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const from = await ctx.access.resolve(args.from_chat);
-        const to = await ctx.access.resolve(args.to_chat);
+        const from = await ctx.access.resolve(args.from_chat, "read");
+        const to = await actIn(ctx, args.to_chat, args.memory_hash);
         // The bot is not a member of a personal chat, so Telegram has nothing for it to copy from.
         notPersonal(from, "quote the message instead, or fetch its attachment with get_file.");
         notPersonal(to, "use send_message or the file tools to write there.");
@@ -332,7 +342,7 @@ export function registerEditTools(server: McpServer, ctx: ToolContext): void {
             outgoing: true,
             buttons: null,
             mark_choice: false,
-            sent_by: ctx.userId,
+            sent_by: ctx.owner.id,
             via_bot: null,
             as_chat: false,
             session_id: callerSession(ctx, args.session),

@@ -4,7 +4,6 @@ import { sceneTiming } from "../src/bot/scenes";
 import { Harness, TgError } from "./harness";
 
 const ALICE = { id: 111, first_name: "Alice", username: "alice", language_code: "en" };
-const BOB = { id: 222, first_name: "Bob", username: "bob", language_code: "en" };
 const dm = (user: { id: number }) => ({ id: user.id, type: "private" });
 const TEAM = { id: -1001234567890, title: "Team chat", type: "supergroup" };
 
@@ -31,9 +30,12 @@ const create = (args: Record<string, unknown>, token = alice) =>
   h.tool(token, "create_scene", { chat: TEAM.id, ...args });
 const idOf = (result: { text: string }) => Number(/Scene (\d+)/.exec(result.text)![1]);
 const saved = () =>
-  h.db.raw
-    .query("SELECT name, title, version, uses FROM scene_templates WHERE owner = ? ORDER BY id")
-    .all(ALICE.id) as { name: string; title: string; version: number; uses: number }[];
+  h.db.raw.query("SELECT name, title, version, uses FROM scene_templates ORDER BY id").all() as {
+    name: string;
+    title: string;
+    version: number;
+    uses: number;
+  }[];
 const lastText = () => String(h.telegram.called("sendMessage").at(-1)!.params.text);
 
 describe("every scene is saved", () => {
@@ -330,25 +332,6 @@ describe("the library tools", () => {
     );
   });
 
-  it("each user sees only their own", async () => {
-    await create({ definition: COUNTER });
-    await h.say(dm(BOB), BOB, "/start");
-    const bob = (await h.connect(BOB)).access_token;
-    expect((await h.tool(bob, "list_saved_scenes")).text).toContain("No saved scenes yet");
-    for (const [tool, args] of [
-      ["get_saved_scene", { name: "counter" }],
-      ["save_scene", { name: "counter", definition: COUNTER, version: 1 }],
-      ["delete_saved_scene", { name: "counter" }],
-    ] as const) {
-      const result = await h.tool(bob, tool, args);
-      expect(result.text, tool).toContain('No saved scene "counter"');
-    }
-    // Bob's own scene with the same title takes the same name, in his library.
-    await h.addBot(TEAM, BOB);
-    expect((await create({ definition: COUNTER }, bob)).text).toContain('Saved as "counter"');
-    expect(saved()).toEqual([{ name: "counter", title: "Counter", version: 1, uses: 1 }]);
-  });
-
   it("scene_guide names the user's saved scenes beside the presets", async () => {
     await create({ definition: COUNTER });
     const reference = (await h.tool(alice, "scene_guide", {})).text;
@@ -372,10 +355,10 @@ describe("limits and cleanup", () => {
     for (let i = 0; i < n; i++) {
       h.db.raw
         .query(
-          `INSERT INTO scene_templates (owner, name, title, definition, created, updated, used, kept)
-           VALUES (?, ?, 'T', ?, 1, 1, ?, ?)`,
+          `INSERT INTO scene_templates (name, title, definition, created, updated, used, kept)
+           VALUES (?, 'T', ?, 1, 1, ?, ?)`,
         )
-        .run(ALICE.id, `t${i}`, `{"i":${i}}`, 100 + i, kept());
+        .run(`t${i}`, `{"i":${i}}`, 100 + i, kept());
     }
   };
 
@@ -435,7 +418,7 @@ describe("limits and cleanup", () => {
     expect(result.text).toContain("delete_saved_scene");
   });
 
-  it("the daily cleanup keeps saved scenes, and drops those of users no longer allowed", async () => {
+  it("the daily cleanup keeps saved scenes", async () => {
     const id = idOf(await create({ definition: COUNTER }));
     await h.tool(alice, "update_scene", { scene: id, finish: true });
     h.db.raw.query("UPDATE scenes SET updated = 1").run();
@@ -443,8 +426,5 @@ describe("limits and cleanup", () => {
     await worker.scheduled({ cron: "17 3 * * *", scheduledTime: Date.now(), noRetry() {} }, h.env);
     expect(h.db.raw.query("SELECT COUNT(*) AS n FROM scenes").get()).toEqual({ n: 0 });
     expect(saved()).toHaveLength(1);
-    h.env.ALLOWED_USER_IDS = String(BOB.id);
-    await worker.scheduled({ cron: "17 3 * * *", scheduledTime: Date.now(), noRetry() {} }, h.env);
-    expect(saved()).toEqual([]);
   });
 });

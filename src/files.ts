@@ -13,7 +13,7 @@
 
 import { AccessError, type ChatView } from "./access";
 import { randomId, sign, verify } from "./crypto";
-import { isAllowed } from "./env";
+import { isOwner } from "./context";
 import { humanSize } from "./format";
 import { allow, clientIp, tooManyRequests } from "./limits";
 import type { StoredMessage } from "./store";
@@ -83,8 +83,8 @@ export async function uploadLink(
     ctx.config.signingKey,
     "upload",
     {
-      u: ctx.userId,
-      v: (await ctx.store.getUser(ctx.userId))?.token_version ?? 0,
+      u: ctx.owner.id,
+      v: (await ctx.store.getOwner())?.token_version ?? 0,
       c: chat.chat_id,
       f: filename,
       n: randomId(),
@@ -109,8 +109,8 @@ export async function downloadLink(ctx: ToolContext, message: StoredMessage): Pr
     ctx.config.signingKey,
     "file",
     {
-      u: ctx.userId,
-      v: (await ctx.store.getUser(ctx.userId))?.token_version ?? 0,
+      u: ctx.owner.id,
+      v: (await ctx.store.getOwner())?.token_version ?? 0,
       c: message.chat_id,
       m: message.message_id,
     },
@@ -128,16 +128,17 @@ function plain(body: string, status: number): Response {
 }
 
 /**
- * A link stops working the moment its user may no longer connect: removed
- * from the allowlist, or signed out with /disconnect (token version bumped).
+ * A link stops working the moment its user may no longer connect: not the
+ * owner, or signed out with /disconnect (token version bumped).
  */
 async function stillValid(ctx: ToolContext, userId: number, version: number | undefined) {
-  if (!isAllowed(ctx.config, userId)) return false;
-  const user = await ctx.store.getUser(userId);
-  return (user?.token_version ?? 0) === (version ?? 0);
+  if (!isOwner(ctx, userId)) return false;
+  const owner = await ctx.store.getOwner();
+  return (owner?.token_version ?? 0) === (version ?? 0);
 }
 
-export type ToolContextFor = (userId: number) => Promise<ToolContext>;
+/** The owner's context; null while the deployment is unbound. */
+export type ToolContextFor = () => Promise<ToolContext | null>;
 
 export async function handleUpload(
   request: Request,
@@ -154,8 +155,8 @@ export async function handleUpload(
   const link = await verify<UploadBlob>(signingKey, "upload", token);
   if (!link) return plain("This upload link is invalid or expired. Ask for a new one.", 403);
 
-  const ctx = await contextFor(link.u);
-  if (!(await stillValid(ctx, link.u, link.v))) {
+  const ctx = await contextFor();
+  if (!ctx || !(await stillValid(ctx, link.u, link.v))) {
     return plain("This upload link was revoked. Ask for a new one.", 403);
   }
   let chat: ChatView;
@@ -235,7 +236,7 @@ export async function handleUpload(
 }
 
 export async function attachment(ctx: ToolContext, chatId: number, messageId: number) {
-  const chat = await ctx.access.resolve(chatId);
+  const chat = await ctx.access.resolve(chatId, "read");
   const message = await ctx.store.getMessage(chat, messageId);
   if (!message || message.date < chat.visible_from) {
     throw new AccessError(
@@ -259,8 +260,8 @@ export async function handleDownload(
   const link = await verify<FileBlob>(signingKey, "file", token);
   if (!link) return plain("This download link is invalid or expired. Ask for a new one.", 403);
 
-  const ctx = await contextFor(link.u);
-  if (!(await stillValid(ctx, link.u, link.v))) {
+  const ctx = await contextFor();
+  if (!ctx || !(await stillValid(ctx, link.u, link.v))) {
     return plain("This download link was revoked. Ask for a new one.", 403);
   }
   let message: StoredMessage;

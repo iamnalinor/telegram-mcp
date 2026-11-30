@@ -9,11 +9,11 @@
 
 import { codex } from "../agents/codex";
 import { loadOpenAI, MODELS, openai, saveOpenAI } from "../agents/openai";
-import { isAllowed } from "../env";
+import { isOwner, ownerConnected } from "../context";
 import { fire, firePayload, loadRoutine, parseRoutine, saveRoutine } from "../routine";
 import { openaiKey, TOO_LONG, webhookSecret } from "../secrets";
 import type { Message, User } from "../telegram/types";
-import { hasConnected, type BotContext, type WebhookReply } from "./context";
+import type { BotContext, WebhookReply } from "./context";
 import { texts } from "./texts";
 
 function say(ctx: BotContext, chatId: number, text: string): Promise<unknown> {
@@ -74,7 +74,7 @@ export async function testRoutine(
     firePayload({ chat: user.id, message: messageId, by: "test", language: user.language_code }),
   );
   if (result.ok) {
-    await ctx.store.setRoutineTest(user.id, result.sessionId);
+    await ctx.store.setRoutineTest(result.sessionId);
     await say(ctx, user.id, t.testStarted(result.sessionUrl));
     return true;
   }
@@ -152,11 +152,7 @@ export async function handleSecret(
   const routine = parseRoutine(text);
   const key = routine ? null : openaiKey(text);
   const hook = routine || key ? null : webhookSecret(text);
-  if (
-    !(routine || key || hook) ||
-    !isAllowed(ctx.config, user.id) ||
-    !(await hasConnected(ctx, user.id))
-  ) {
+  if (!(routine || key || hook) || !isOwner(ctx, user.id) || !ownerConnected(ctx)) {
     await say(ctx, message.chat.id, t.secretDropped(deleted) + after);
     return null;
   }
@@ -165,7 +161,7 @@ export async function handleSecret(
     return null;
   }
   // Answering in the private chat comes on with the first assistant; groups are turned on one by one.
-  const first = !(await ctx.store.hasAssistant(user.id));
+  const first = !(await ctx.store.hasAssistant());
   if (hook) {
     const config = await loadOpenAI(ctx.store, ctx.config.secretKey, user.id);
     if (typeof config === "string") {
@@ -191,12 +187,12 @@ export async function handleSecret(
       await say(ctx, message.chat.id, t.openaiNotSaved + after);
       return null;
     }
-    const active = (await ctx.store.getUser(user.id))?.active_provider ?? null;
+    const active = (await ctx.store.getOwner())?.active_provider ?? null;
     await say(ctx, message.chat.id, t.openaiSaved(deleted) + after);
     // OpenAI answers from now on if nothing else does — once the key has started a session. Another
     // that answers already stays: switching is the user's, in the menu.
     if (await testOpenAI(ctx, user, message.message_id)) {
-      if (first) await ctx.store.claimClaudeChat(user.id, user.id);
+      if (first) await ctx.store.claimClaudeChat(user.id);
       await adopt(ctx, user, "openai", active);
     } else if (active !== "openai") {
       await say(ctx, message.chat.id, t.openaiNotActive(first));
@@ -212,11 +208,11 @@ export async function handleSecret(
     await say(ctx, message.chat.id, t.routineNotSaved + after);
     return null;
   }
-  const active = (await ctx.store.getUser(user.id))?.active_provider ?? null;
+  const active = (await ctx.store.getOwner())?.active_provider ?? null;
   await say(ctx, message.chat.id, t.routineSaved(routine!.triggerId, deleted) + after);
   // Likewise a routine, once its test start went through.
   if (await testRoutine(ctx, user, message.message_id)) {
-    if (first) await ctx.store.claimClaudeChat(user.id, user.id);
+    if (first) await ctx.store.claimClaudeChat(user.id);
     await adopt(ctx, user, "claude", active);
   } else if (active !== "claude") {
     await say(ctx, message.chat.id, t.routineNotActive(first));
@@ -243,6 +239,6 @@ async function adopt(
     await say(ctx, user.id, t.providerReady(NAMES[kind], NAMES[active as keyof typeof NAMES]));
     return;
   }
-  await ctx.store.setActiveProvider(user.id, kind);
+  await ctx.store.setActiveProvider(kind);
   await say(ctx, user.id, t.providerActive(NAMES[kind]));
 }

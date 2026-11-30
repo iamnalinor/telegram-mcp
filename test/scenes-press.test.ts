@@ -31,6 +31,7 @@ async function scene(definition: unknown): Promise<{ id: number; message: number
       store,
       bot: { id: 123456, username: "test_mcp_bot", canReadAll: true },
       config: await loadConfig(h.env),
+      owner: { id: ALICE.id, connected: true },
     },
     {
       chatId: TEAM.id,
@@ -319,6 +320,38 @@ describe("concurrency and edits", () => {
     await press(BOB, at, "add");
     expect(row(at.id).status).toBe("finished");
     expect((await press(BOB, at, "add")).text).toBe("This scene is over.");
+  });
+
+  it("a press on a scene that is gone takes the keyboard off its message", async () => {
+    const at = await scene(COUNTER);
+    h.db.raw.exec(`DELETE FROM scenes WHERE id = ${at.id}`);
+    const answer = await press(BOB, at, "add");
+    expect(answer.text).toBe("This scene is over.");
+    const taken = h.telegram.called("editMessageReplyMarkup");
+    expect(taken).toHaveLength(1);
+    expect(taken[0].params).toEqual({
+      chat_id: TEAM.id,
+      message_id: at.message,
+      reply_markup: { inline_keyboard: [] },
+    });
+  });
+
+  it("the same for an inline message, and a refusal by Telegram changes nothing", async () => {
+    h.telegram.handlers.set("editMessageReplyMarkup", () => {
+      throw new TgError(400, "Bad Request: message is not modified");
+    });
+    const response = await h.update({
+      callback_query: {
+        id: "inline1",
+        from: { ...BOB, is_bot: false },
+        data: "s:99999:add",
+        inline_message_id: "inl-123",
+      },
+    });
+    expect((await response.json<{ text: string }>()).text).toBe("This scene is over.");
+    expect(h.telegram.called("editMessageReplyMarkup").map((call) => call.params)).toEqual([
+      { inline_message_id: "inl-123", reply_markup: { inline_keyboard: [] } },
+    ]);
   });
 
   it("a press that changes only a button's colour redraws the keyboard", async () => {

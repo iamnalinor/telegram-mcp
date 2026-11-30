@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { sessionId } from "../agents/types";
 import { AccessError, telegramChat, type Access, type ChatView } from "../access";
+import type { Owner } from "../context";
 import type { Config } from "../env";
 import { messageLink } from "../links";
 import {
@@ -22,14 +23,17 @@ import { TelegramError, type TelegramApi } from "../telegram/api";
 import type { UserRef } from "../prompts";
 import type { InlineKeyboardMarkup, Message } from "../telegram/types";
 import { toStored } from "../bot/extract";
+import { memoryHash } from "../format";
+import { renderMemory, type MemoryTarget } from "./memory-view";
 
 export interface ToolContext {
   config: Config;
   store: Store;
   api: TelegramApi;
   access: Access;
-  userId: number;
-  /** The same user, with how Telegram names them — for the head of results. */
+  /** MCP calls come only from the owner's assistants. */
+  owner: Owner;
+  /** The owner, with how Telegram names them — for the head of results. */
   user: UserRef;
   /** The calling assistant by its sign-in: "Claude", "ChatGPT"… Null when unknown. */
   client: string | null;
@@ -111,6 +115,13 @@ export const chatArg = z
   .optional()
   .describe(
     'Where: "me" (default — the user\'s private chat with the bot), or a group or personal chat from list_chats: id, @username or name.',
+  );
+
+export const memoryHashArg = z
+  .string()
+  .optional()
+  .describe(
+    'The memory_hash of the chat you act in, from list_chats or memory view. Required when that chat or "general" has memory; without it, or when it is stale, nothing is done and the refusal shows the memory to follow and the current memory_hash.',
   );
 
 export const messageIdArg = z.number().int().positive().describe("Message id (the #number).");
@@ -346,7 +357,7 @@ export async function recordSent(
   if (extra.text !== undefined) stored.text = extra.text;
   stored.buttons = extra.buttons ?? null;
   stored.mark_choice = extra.markChoice ?? false;
-  stored.sent_by = ctx.userId;
+  stored.sent_by = ctx.owner.id;
   stored.session_id = callerSession(ctx, extra.session);
   stored.agent = stored.session_id ? agentName(extra.agent) : null;
   await ctx.store.insertMessage(stored, personal ? "personal" : "always");
@@ -358,6 +369,45 @@ export function where(chat: ChatView): string {
   if (chat.kind === "personal")
     return `the user's personal chat with ${JSON.stringify(chat.title)}, as the user`;
   return JSON.stringify(chat.title);
+}
+
+/**
+ * Refuse, doing nothing, an act in `chat` whose memory the model has not
+ * read: `token` must be the memory_hash of the general rules and the chat's
+ * own document as they are now. Both empty: nothing to read, no token.
+ * Personal chats have no memory of their own; the general rules still apply.
+ */
+export async function requireMemory(
+  ctx: ToolContext,
+  chat: MemoryTarget,
+  token: string | undefined,
+): Promise<void> {
+  const docs = await ctx.store.getMemoryPair(chat.chat_id);
+  const own = chat.kind === "personal" ? null : docs.chat;
+  const hash = await memoryHash(docs.general, own);
+  if (hash === null || hash === token) return;
+  const place = chat.kind === "dm" ? '"me"' : JSON.stringify(chat.title);
+  throw new ToolError(
+    `Nothing was done: ${token === undefined ? "memory_hash is missing" : "memory_hash is stale"}. ` +
+      `${place} has memory that governs what you do there, and you have not read it as it is now. ` +
+      `Read it below and follow it, then repeat the call with memory_hash ${hash}.\n\n` +
+      (await renderMemory(chat, docs.general, own)),
+  );
+}
+
+/**
+ * `access.resolve` for a tool that acts in a chat, plus the memory check
+ * (requireMemory). The chat is resolved first, then both documents are read
+ * in one query: a name only gives the chat id after resolving.
+ */
+export async function actIn(
+  ctx: ToolContext,
+  arg: string | number | undefined,
+  token: string | undefined,
+): Promise<ChatView> {
+  const chat = await ctx.access.resolve(arg);
+  await requireMemory(ctx, chat, token);
+  return chat;
 }
 
 export function sentLink(ctx: ToolContext, chat: ChatView, message: Message): string | null {

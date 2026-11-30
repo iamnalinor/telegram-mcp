@@ -227,9 +227,9 @@ describe("B2: a wake caused by the session's own act", () => {
     // Once the bot's records show the user started it, it spends nothing: only others do.
     h.db.raw
       .query(
-        "INSERT INTO fires (chat_id, message_id, user_id, by_other, status, session_id, at) VALUES (?, 1, ?, 0, 'started', ?, 1)",
+        "INSERT INTO fires (chat_id, message_id, by_other, status, session_id, at) VALUES (?, 1, 0, 'started', ?, 1)",
       )
-      .run(TEAM.id, ALICE.id, SESSION);
+      .run(TEAM.id, SESSION);
     for (let i = 0; i < 3; i++) {
       const result = await act();
       expect(result.isError).toBe(false);
@@ -333,9 +333,9 @@ describe("B4: the chat's limit for others holds under concurrency", () => {
     for (let i = 1; i <= 40; i++) {
       h.db.raw
         .query(
-          "INSERT INTO fires (chat_id, message_id, user_id, by_other, charged, status, at) VALUES (?, ?, ?, ?, ?, 'started', ?)",
+          "INSERT INTO fires (chat_id, message_id, by_other, charged, status, at) VALUES (?, ?, ?, ?, 'started', ?)",
         )
-        .run(TEAM.id, 9000 + i, ALICE.id, i <= 2 ? 1 : 0, i <= 2 ? 1 : 0, now - 60);
+        .run(TEAM.id, 9000 + i, i <= 2 ? 1 : 0, i <= 2 ? 1 : 0, now - 60);
     }
     const rests = async (who: { id: number; first_name: string }) =>
       (await press(who, at)).text?.startsWith("The assistant is resting") ?? false;
@@ -412,33 +412,6 @@ describe("waking from every source", () => {
       name: string;
     }[];
     expect(woke.map((e) => e.name)).toEqual(["reply", "vote", "reaction", "rolled"]);
-  });
-
-  it("where someone else's assistant answers, a third party cannot wake the owner", async () => {
-    h.markConnected(BOB);
-    await h.say(TEAM, BOB, "/connect");
-    h.db.raw
-      .query(
-        "INSERT INTO claude_chats (chat_id, user_id, others, others_limit, since) VALUES (?, ?, 1, 20, 1)",
-      )
-      .run(TEAM.id, BOB.id);
-    const at = await create();
-    expect(at.report).toContain("The assistant here answers for someone else");
-    expect((await press(CAROL, at)).text).toBe("This button is only for @alice.");
-    expect(h.fires).toHaveLength(0);
-  });
-
-  it("an owner taken off the allowlist wakes nobody, and the rule waits", async () => {
-    const at = await create();
-    h.restore();
-    const db = h.db;
-    h = new Harness({ ALLOWED_USER_IDS: String(BOB.id) });
-    h.db = db;
-    h.env.DB = db.asD1();
-    // Something is set up, but cannot be reached: refused, to be tried again, not run unwoken.
-    expect((await press(ALICE, at)).text).toBe("Nobody can answer right now. Try again later.");
-    expect(JSON.parse(scene(at.id).state)).toMatchObject({ n: 0 });
-    expect(h.fires).toHaveLength(0);
   });
 });
 
@@ -520,9 +493,9 @@ describe("the tools' and menu's minor findings", () => {
     const at = await create();
     h.db.raw
       .query(
-        "INSERT INTO fires (chat_id, message_id, user_id, by_other, charged, status, at) VALUES (?, 1, ?, 1, 1, 'started', ?)",
+        "INSERT INTO fires (chat_id, message_id, by_other, charged, status, at) VALUES (?, 1, 1, 1, 'started', ?)",
       )
-      .run(TEAM.id, ALICE.id, Math.floor(Date.now() / 1000) - 50 * 60);
+      .run(TEAM.id, Math.floor(Date.now() / 1000) - 50 * 60);
     expect((await press(BOB, at)).text).toBe("The assistant is resting. Try again in 10 min.");
     await press(BOB, at);
     const notices = h.telegram
@@ -542,19 +515,6 @@ describe("the tools' and menu's minor findings", () => {
     expect(result.text).toStartWith("Not available in personal chats");
   });
 
-  it("the 20-scene cap is per person", async () => {
-    for (let i = 0; i < 20; i++) {
-      h.db.raw
-        .query(
-          `INSERT INTO scenes (chat_id, owner, title, def, state, created, updated) VALUES (?, ?, 't', '{}', '{}', 1, 1)`,
-        )
-        .run(TEAM.id, BOB.id);
-    }
-    expect(
-      (await h.tool(alice, "create_scene", { chat: TEAM.id, definition: PANEL })).isError,
-    ).toBe(false);
-  });
-
   it("wait_for_scene returns at once for a finished scene", async () => {
     const at = await create();
     await h.tool(alice, "update_scene", { scene: at.id, finish: true });
@@ -566,19 +526,6 @@ describe("the tools' and menu's minor findings", () => {
     });
     expect(Date.now() - started).toBeLessThan(1500);
     expect(result.text).toContain("is over");
-  });
-
-  it("state and act on someone else's scene are no such scene", async () => {
-    const at = await create();
-    await h.say(dm(BOB), BOB, "/start");
-    const bob = (await h.connect(BOB)).access_token;
-    for (const args of [{ state: { n: 5 } }, { act: { name: "say" } }]) {
-      expect(await h.tool(bob, "update_scene", { scene: at.id, ...args })).toMatchObject({
-        isError: true,
-        text: "No such scene.",
-      });
-    }
-    expect(JSON.parse(scene(at.id).state)).toMatchObject({ n: 0 });
   });
 
   it("fences hostile names and chat titles in wait_for_scene, envelopes and get_scene", async () => {
@@ -617,7 +564,7 @@ describe("the tools' and menu's minor findings", () => {
     await othersOn();
     await menu(`m:gk:${TEAM.id}`);
     const pending = (
-      h.db.raw.query("SELECT value FROM meta WHERE key = ?").get(`limit_prompt:${ALICE.id}`) as {
+      h.db.raw.query("SELECT value FROM meta WHERE key = ?").get("limit_prompt") as {
         value: string;
       }
     ).value;

@@ -50,7 +50,7 @@ export function registerAudioTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        if ((await ctx.store.getAgentSession(ctx.userId, session))?.kind !== "chat") {
+        if ((await ctx.store.getAgentSession(session))?.kind !== "chat") {
           throw new ToolError(
             "Only the chat session transcribes: pass the transcript in the brief.",
           );
@@ -58,16 +58,16 @@ export function registerAudioTools(server: McpServer, ctx: ToolContext): void {
         if ((await originOf(ctx, session, undefined)) !== "user") {
           throw new ToolError("Only sessions acting for the user can transcribe attachments.");
         }
-        const config = await loadOpenAI(ctx.store, ctx.config.secretKey, ctx.userId);
+        const config = await loadOpenAI(ctx.store, ctx.config.secretKey, ctx.owner.id);
         if (typeof config === "string") {
           throw new ToolError("Set up the OpenAI API key in the bot's Assistant menu first.");
         }
-        if ((await ctx.store.getUser(ctx.userId))?.openai_transcription !== 1) {
+        if ((await ctx.store.getOwner())?.openai_transcription !== 1) {
           throw new ToolError("OpenAI API transcription is turned off in Assistant → OpenAI.");
         }
-        const chat = await ctx.access.resolve(args.chat);
+        const chat = await ctx.access.resolve(args.chat, "read");
         const message = await attachment(ctx, chat.chat_id, args.message_id);
-        if (!(await ctx.store.reachedSession(ctx.userId, session, message, BURST_SECONDS))) {
+        if (!(await ctx.store.reachedSession(session, message, BURST_SECONDS))) {
           throw new ToolError(
             "Only audio that came to this session from the user can be transcribed: their own, one " +
               "they forwarded here, or one their message replies to. Ask the user to reply to it.",

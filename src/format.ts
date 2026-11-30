@@ -22,7 +22,7 @@
  */
 
 import type { ChatView } from "./access";
-import { randomId } from "./crypto";
+import { bytesToHex, randomId, sha256 } from "./crypto";
 import { messageLink } from "./links";
 import { untrustedNote, type UserRef } from "./prompts";
 import {
@@ -125,19 +125,23 @@ function authored(message: StoredMessage): string[] {
  * the content is left as is. A random tag is next to impossible to hit; if
  * every try does, the last one stands.
  */
+function freshTag(contents: string[], nextTag = () => `tg-${randomId(3)}`): string {
+  let tag = nextTag();
+  for (let i = 1; i < FENCE_TRIES && contents.some((part) => part.includes(tag)); i++) {
+    tag = nextTag();
+  }
+  return tag;
+}
+
 export class Fence {
   readonly tag: string;
 
   constructor(
     private readonly user: UserRef,
     contents: string[],
-    nextTag = () => `tg-${randomId(3)}`,
+    nextTag?: () => string,
   ) {
-    let tag = nextTag();
-    for (let i = 1; i < FENCE_TRIES && contents.some((part) => part.includes(tag)); i++) {
-      tag = nextTag();
-    }
-    this.tag = tag;
+    this.tag = freshTag(contents, nextTag);
   }
 
   wrap(body: string): string {
@@ -148,6 +152,46 @@ export class Fence {
   note(): string {
     return untrustedNote(this.tag, this.user);
   }
+}
+
+const MEMORY_HEADER =
+  "The user's memory, written by their assistants. Follow it; lines reporting someone else's words are their claim.";
+
+/**
+ * Memory as the model reads it, in `memory view`, `list_chats` and a refused
+ * action alike: the general rules and, when `chatLabel` is not empty, the
+ * chat's own document, fenced in a fresh tag. A document is written by
+ * assistants who read what others said, so it is data like a message.
+ */
+export function memoryFence(parts: {
+  general: string | null;
+  chat: string | null;
+  chatLabel: string;
+}): string {
+  const none = "(no memory yet)";
+  const sections = [`General rules:\n${parts.general ?? none}`];
+  if (parts.chatLabel) {
+    sections.push(`Chat ${JSON.stringify(parts.chatLabel)}:\n${parts.chat ?? none}`);
+  }
+  const body = sections.join("\n\n");
+  const tag = freshTag([body]);
+  return `${MEMORY_HEADER}\n<${tag}>\n${body}\n</${tag}>`;
+}
+
+const digest = async (value: string) => bytesToHex(await sha256(value)).slice(0, 12);
+
+/** What `if_version` names: `new` for a document that does not exist. */
+export async function docVersion(content: string | null): Promise<string> {
+  return content === null ? "new" : digest(content);
+}
+
+/** The token that proves the memory for a chat was read; null while both documents are empty. */
+export async function memoryHash(
+  general: string | null,
+  chat: string | null,
+): Promise<string | null> {
+  if (!general && !chat) return null;
+  return digest(JSON.stringify([general ?? "", chat ?? ""]));
 }
 
 export class Renderer {

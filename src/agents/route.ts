@@ -25,12 +25,9 @@ import {
 
 const PROVIDERS: Record<ProviderKind, Provider> = { claude, codex, openai };
 
-/** The provider the holder's new sessions start with: the one they chose; none until they choose. */
-export async function activeProvider(
-  ctx: Pick<AgentContext, "store">,
-  holder: number,
-): Promise<Provider | null> {
-  const chosen = (await ctx.store.getUser(holder))?.active_provider;
+/** The provider the owner's new sessions start with: the one they chose; none until they choose. */
+export async function activeProvider(ctx: Pick<AgentContext, "store">): Promise<Provider | null> {
+  const chosen = (await ctx.store.getOwner())?.active_provider;
   return chosen && Object.hasOwn(PROVIDERS, chosen) ? PROVIDERS[chosen as ProviderKind] : null;
 }
 
@@ -96,7 +93,7 @@ export async function route(ctx: AgentContext, intent: Intent): Promise<Routed> 
   ) {
     request = { ...request, relay: reach };
   }
-  const provider = await activeProvider(ctx, intent.holder);
+  const provider = await activeProvider(ctx);
   if (!provider)
     return { via: "failed", reason: "none", detail: "no provider chosen", provider: null };
   const result = await provider.start(ctx, intent.holder, request);
@@ -123,7 +120,7 @@ export async function reachable(
   holder: number,
   session: string | null,
 ): Promise<true | "none" | "broken" | "away"> {
-  const active = await activeProvider(ctx, holder);
+  const active = await activeProvider(ctx);
   const status = active ? await active.status(ctx, holder) : null;
   const own = session ? PROVIDERS[providerOf(session)] : undefined;
   let ownReach: Reach = "none";

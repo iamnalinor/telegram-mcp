@@ -1,25 +1,25 @@
 /**
- * Starting the user's routine from Telegram.
+ * Starting the owner's routine from Telegram.
  *
  * In a group where Claude answers (see `claude_chats`), a message calls on it
- * by mentioning the bot or replying to a message the bot sent for the chat's
- * holder; forwards and messages via inline bots call on nobody. In the
- * holder's private chat with the bot, every message does — forwards too —
- * except commands and an answer a waiting session (ask_user, wait_for_reply)
- * is about to take.
+ * by mentioning the bot or replying to a message the bot sent for the owner;
+ * forwards and messages via inline bots call on nobody. In the owner's
+ * private chat with the bot, every message does — forwards too — except
+ * commands and an answer a waiting session (ask_user, wait_for_reply) is
+ * about to take.
  *
  * Where it goes: a reply to a session's message goes back into that session,
  * and a chat's messages of the day (from 00:00 UTC) go to one session — when
- * the user's relay is online (src/agents/route.ts). A group has two such sessions:
- * the holder's own, and one for the other members, so the session the holder
+ * the owner's relay is online (src/agents/route.ts). A group has two such sessions:
+ * the owner's own, and one for the other members, so the session the owner
  * works in never hears a third party. Otherwise each message starts a new
  * session; one right after a start in the private chat (a forward, then what
  * to do with it) joins it, as that session reads along.
  *
- * Other members' messages count only where the holder allowed them, a few
+ * Other members' messages count only where the owner allowed them, a few
  * times an hour; a message posted as a channel or the chat is always someone
  * else's. Each start goes into the chat's log in the menu; failures go to the
- * holder's private chat, never into the chat itself.
+ * owner's private chat, never into the chat itself.
  *
  * Scenes (src/scenes/wake.ts) keep the same promise: the owner's wakes go to
  * the session that made the scene, other members' to one of their own, and a
@@ -27,18 +27,16 @@
  */
 
 import { nowSeconds } from "../crypto";
-import { isAllowed } from "../env";
 import { messageLink } from "../links";
 import { replyEnvelope } from "../agents/envelopes";
 import { activeProvider, route } from "../agents/route";
 import { providerOf, type Delivery } from "../agents/types";
 import { redactSecrets } from "../secrets";
 import { BOT_ACCOUNT, isGuestKey } from "../store";
-import { TelegramError } from "../telegram/api";
-import { displayName, isMember, type ChatMember, type Message } from "../telegram/types";
+import { displayName, type Message } from "../telegram/types";
 import type { BotContext } from "./context";
 import { bodyOf, hasContent, realReply, tagsBot, type BotIdentity, type Command } from "./extract";
-import { escapeHtml, texts } from "./texts";
+import { texts } from "./texts";
 
 /** A reply this long after a wait ended is a new task, not the answer. */
 const AWAIT_GRACE = 60;
@@ -76,8 +74,8 @@ export async function maybeStart(
     return;
 
   const claim = await ctx.store.getClaudeChat(chat.id);
-  if (!claim || !isAllowed(ctx.config, claim.user_id)) return;
-  const holder = claim.user_id;
+  if (!claim || !ctx.owner) return;
+  const holder = ctx.owner.id;
   const byOther = asChat !== undefined || from.id !== holder;
   if (byOther && (chat.type === "private" || !claim.others)) return;
 
@@ -100,7 +98,6 @@ export async function maybeStart(
   const entry = {
     chatId: chat.id,
     messageId: message.message_id,
-    userId: holder,
     byOther,
     fromName: asChat ? (asChat.title ?? null) : displayName(from),
     excerpt: excerptOf(bodyOf(message), ctx.bot),
@@ -109,7 +106,7 @@ export async function maybeStart(
   const claimed = await ctx.store.beginFire(entry, claim.others_limit);
   if (claimed === "again") return;
   if (claimed === "limit") {
-    // Not silence: the sender sees the bot is resting, and the holder hears once an hour.
+    // Not silence: the sender sees the bot is resting, and the owner hears once an hour.
     await react(ctx, chat.id, message.message_id, "😴");
     if (await ctx.store.noteLimited(entry)) {
       const { tell, where, t: ot } = await holderVoice(ctx, holder, chat.id, chat.title ?? null);
@@ -118,7 +115,7 @@ export async function maybeStart(
     return;
   }
 
-  const active = await activeProvider(ctx, holder);
+  const active = await activeProvider(ctx);
   const topic = message.is_topic_message ? (message.message_thread_id ?? null) : null;
   const continues = replyToHolder ? answered.session_id : null;
   const agent = continues ? (answered?.agent ?? null) : null;
@@ -136,8 +133,8 @@ export async function maybeStart(
       await ctx.store.endFire(chat.id, message.message_id, { status: "joined" });
       return;
     }
-    const day = await ctx.store.latestSession(holder, [chat.id], now - (now % DAY), byOther);
-    // Only a session of the provider the holder answers with now: after a switch, a new one starts.
+    const day = await ctx.store.latestSession([chat.id], now - (now % DAY), byOther);
+    // Only a session of the provider the owner answers with now: after a switch, a new one starts.
     if (day && providerOf(day) === active?.kind) into = { session: day, kind: "day" };
   }
 
@@ -161,7 +158,7 @@ export async function maybeStart(
         kind: into.kind,
       },
       envelope: async () => {
-        const owner = await ctx.store.getUser(holder);
+        const owner = await ctx.store.getOwner();
         return replyEnvelope({
           kind: into.kind,
           user: { id: holder, username: owner?.username ?? null, name: owner?.first_name ?? null },
@@ -184,14 +181,14 @@ export async function maybeStart(
   });
 }
 
-/** Messages to the holder's private chat, in their language, naming the chat when it is a group. */
+/** Messages to the owner's private chat, in their language, naming the chat when it is a group. */
 export async function holderVoice(
   ctx: Pick<BotContext, "store" | "api">,
   holder: number,
   chatId: number,
   title: string | null,
 ) {
-  const owner = await ctx.store.getUser(holder);
+  const owner = await ctx.store.getOwner();
   const t = texts(owner?.language);
   const tell = (text: string) =>
     ctx.api.call("sendMessage", { chat_id: holder, text, ...silent }).catch(() => undefined);
@@ -257,10 +254,9 @@ export async function launch(
     if (!p.guest) await react(ctx, p.chat.id, p.messageId, "👀");
     return true;
   }
-  // Others' failures reach the holder once an hour per chat: a broken routine
+  // Others' failures reach the owner once an hour per chat: a broken routine
   // must not turn every member's message into a notice.
-  const quiet =
-    p.byOther && (await ctx.store.othersFailedSince(p.holder, p.chat.id, nowSeconds() - 3600));
+  const quiet = p.byOther && (await ctx.store.othersFailedSince(p.chat.id, nowSeconds() - 3600));
   await ctx.store.endFire(p.chat.id, p.messageId, { status: "failed" });
   if (routed.via === "unreachable") return false;
   if (routed.reason !== "none" && routed.reason !== "broken") {
@@ -300,33 +296,4 @@ function react(ctx: BotContext, chatId: number, messageId: number, emoji: string
       reaction: [{ type: "emoji", emoji }],
     })
     .catch(() => undefined); // Reactions may be off in that chat.
-}
-
-/**
- * Whether a user is still in a group, by Telegram; null when Telegram could
- * not say. Used before a claim is taken over, and by the daily check.
- */
-export async function stillMember(
-  ctx: Pick<BotContext, "api">,
-  chatId: number,
-  userId: number,
-): Promise<boolean | null> {
-  try {
-    return isMember(
-      await ctx.api.call<ChatMember>("getChatMember", { chat_id: chatId, user_id: userId }),
-    );
-  } catch (error) {
-    if (
-      error instanceof TelegramError &&
-      /user not found|PARTICIPANT_ID_INVALID/i.test(error.description)
-    )
-      return false;
-    return null;
-  }
-}
-
-/** For the menu: the holder's name, HTML-escaped. */
-export async function holderName(ctx: BotContext, userId: number): Promise<string> {
-  const row = await ctx.store.getUser(userId);
-  return escapeHtml(row?.username ? `@${row.username}` : (row?.first_name ?? String(userId)));
 }

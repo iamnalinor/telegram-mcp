@@ -95,7 +95,7 @@ describe("setting the routine", () => {
       expect(sentTexts().at(-2)).toContain(expected);
       expect(sentTexts().at(-1)).toContain("Claude does not answer for you yet");
     }
-    expect(h.db.raw.query("SELECT active_provider FROM users").get()).toEqual({
+    expect(h.db.raw.query("SELECT active_provider FROM owner").get()).toEqual({
       active_provider: null,
     });
     h.fireAnswer = () => new Response("{}", { status: 429, headers: { "retry-after": "600" } });

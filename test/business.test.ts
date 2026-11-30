@@ -55,6 +55,7 @@ describe("personal chats: connecting", () => {
   });
 
   it("stores nothing until the owner has signed an assistant in", async () => {
+    h = (h.restore(), new Harness({ OWNER_USER_ID: String(ALICE.id) }));
     const reply = await h.businessConnect(ALICE, REPLY);
     expect(reply?.text).toContain("Connect your AI assistant");
     await h.businessSay(ALICE, ANNA, "before sign-in");
@@ -66,10 +67,10 @@ describe("personal chats: connecting", () => {
     expect(recent.text).not.toContain("before sign-in");
   });
 
-  it("refuses an owner outside the allowlist and stores nothing", async () => {
-    h = (h.restore(), new Harness({ ALLOWED_USER_IDS: String(BOB.id) }));
+  it("refuses anyone but the owner and stores nothing", async () => {
+    h = (h.restore(), new Harness({ OWNER_USER_ID: String(BOB.id) }));
     const reply = await h.businessConnect(ALICE, ALL);
-    expect(reply?.text).toContain("This bot is private");
+    expect(reply?.text).toContain("belongs to another Telegram account");
     await h.ensureSchema();
     h.markConnected(ALICE);
     await h.businessSay(ALICE, ANNA, "secret");
@@ -134,9 +135,8 @@ describe("personal chats: keeping accounts apart", () => {
     expect(everything.text).not.toContain("between us");
   });
 
-  it("two owners talking to the same person each see only their own chat", async () => {
+  it("someone else talking to the same person is never stored", async () => {
     const { token: alice } = await aliceConnected();
-    const { access_token: bob } = await h.connect(BOB);
     await h.businessConnect(BOB);
     await h.businessSay(ALICE, ANNA, "for Alice only");
     await h.businessSay(BOB, ANNA, "for Bob only");
@@ -144,9 +144,10 @@ describe("personal chats: keeping accounts apart", () => {
     const aliceView = await h.tool(alice, "get_recent_messages", { chat: ANNA.id });
     expect(aliceView.text).toContain("for Alice only");
     expect(aliceView.text).not.toContain("for Bob only");
-    const bobView = await h.tool(bob, "search_messages", { query: "only" });
-    expect(bobView.text).toContain("for Bob only");
-    expect(bobView.text).not.toContain("for Alice only");
+    const rows = h.db.raw
+      .query("SELECT COUNT(*) AS n FROM messages WHERE account_id = ?")
+      .get(BOB.id) as { n: number };
+    expect(rows.n).toBe(0);
   });
 });
 
@@ -455,36 +456,17 @@ describe("personal chats: review fixes", () => {
     expect((await put()).status).toBe(200);
   });
 
-  it("someone taken off the allowlist keeps nothing, even without word from Telegram", async () => {
-    const { token } = await aliceConnected(ALL);
-    await h.businessSay(ALICE, ANNA, "kept for now");
-    expect((await h.tool(token, "get_recent_messages", { chat: ANNA.id })).text).toContain(
-      "kept for now",
-    );
-
-    h.env.ALLOWED_USER_IDS = String(BOB.id);
-    await h.businessSay(ALICE, ANNA, "after removal");
+  it("a connection of someone but the owner keeps nothing, even without word from Telegram", async () => {
+    await aliceConnected(ALL);
+    await h.businessSay(BOB, ANNA, "not for this bot");
     const count = (table: string, column: string) =>
       (
-        h.db.raw.query(`SELECT COUNT(*) AS n FROM ${table} WHERE ${column} = ?`).get(ALICE.id) as {
+        h.db.raw.query(`SELECT COUNT(*) AS n FROM ${table} WHERE ${column} = ?`).get(BOB.id) as {
           n: number;
         }
       ).n;
     expect(count("messages", "account_id")).toBe(0);
-    expect(count("personal_chats", "account_id")).toBe(0);
-    expect(count("business_connections", "user_id")).toBe(0);
-  });
-
-  it("the daily run drops connections of users no longer allowed", async () => {
-    await aliceConnected(ALL);
-    await h.businessSay(ALICE, ANNA, "kept for now");
-    h.env.ALLOWED_USER_IDS = String(BOB.id);
-    const worker = (await import("../src/index")).default;
-    await worker.scheduled({} as ScheduledController, h.env);
-    const left = h.db.raw
-      .query("SELECT COUNT(*) AS n FROM messages WHERE account_id = ?")
-      .get(ALICE.id) as { n: number };
-    expect(left.n).toBe(0);
+    expect(h.db.raw.query("SELECT chat_id FROM personal_chats").all()).toEqual([]);
   });
 
   it("a stranger's name cannot break out of its quotes", async () => {

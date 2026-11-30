@@ -3,14 +3,14 @@
  *
  *   /start, /help       the menu (src/bot/menu.ts)
  *   /connect            in a group: link the sender; in DM: how to do that
- *   /groups             connected groups, each with a Revoke button
+ *   /groups             connected groups, each with a Leave and disconnect button
  *   /disconnect         sign out every assistant connected with this account
  *
  * Answers go back as webhook replies where one call is enough.
  */
 
 import { nowSeconds } from "../crypto";
-import { isAllowed } from "../env";
+import { isOwner, ownerConnected } from "../context";
 import { TelegramError } from "../telegram/api";
 import {
   displayName,
@@ -20,9 +20,8 @@ import {
   type Message,
   type User,
 } from "../telegram/types";
-import { isChatGoneError } from "../access";
 import { BOT_ACCOUNT } from "../store";
-import { hasConnected, type BotContext, type WebhookReply } from "./context";
+import { notOwnerText, type BotContext, type WebhookReply } from "./context";
 import { topicOf, type Command } from "./extract";
 import { addToGroupUrl, mainScreen } from "./menu";
 import { revokeAccess, signOutAll } from "./scenes";
@@ -47,10 +46,6 @@ function replyTo(message: Message, text: string, extra: object = {}): WebhookRep
   };
 }
 
-function notAllowed(message: Message, user: User): WebhookReply {
-  return replyTo(message, texts(user.language_code).notAllowed(user.id));
-}
-
 export async function handleCommand(
   ctx: BotContext,
   message: Message,
@@ -63,7 +58,7 @@ export async function handleCommand(
 
   // In groups, stay quiet about commands that are not for us or not ours to answer.
   if (!isPrivate && command.name !== "connect") return null;
-  if (!isAllowed(ctx.config, user.id)) return notAllowed(message, user);
+  if (!isOwner(ctx, user.id)) return isPrivate ? replyTo(message, notOwnerText(ctx, user)) : null;
 
   switch (command.name) {
     case "start":
@@ -74,12 +69,12 @@ export async function handleCommand(
         first_name: user.first_name,
         language: user.language_code,
       });
-      const screen = await mainScreen(ctx, user);
+      const screen = mainScreen(ctx, user);
       return replyTo(message, screen.text, { reply_markup: screen.reply_markup });
     }
 
     case "connect":
-      if (!(await hasConnected(ctx, user.id))) return replyTo(message, t.connectFirst);
+      if (!ownerConnected(ctx)) return replyTo(message, t.connectFirst);
       if (!isPrivate) return connectHere(ctx, message, user);
       return replyTo(message, t.connectInPrivate(ctx.bot.username), {
         reply_markup: {
@@ -91,9 +86,9 @@ export async function handleCommand(
       return replyTo(message, ...(await groupsMessage(ctx, user)));
 
     case "disconnect": {
-      await signOutAll(ctx, user.id);
+      await signOutAll(ctx);
       // Scenes go on without an assistant: the way to stop them is a press away.
-      const running = (await ctx.store.countActiveScenesOf(user.id)) > 0;
+      const running = (await ctx.store.countActiveScenesOf()) > 0;
       return replyTo(
         message,
         t.disconnected,
@@ -130,28 +125,69 @@ async function connectHere(
   // An anonymous admin posts as the group; there is no person to link.
   if (message.sender_chat) return null;
   const text = await connectChat(ctx, user, message.chat.id);
-  return replyTo(message, text);
+  return text === null ? null : replyTo(message, text);
+}
+
+/** Whether `userId` is in `chatId`; Telegram refusing to say counts as no. */
+export async function isInChat(ctx: BotContext, chatId: number, userId: number): Promise<boolean> {
+  return (await membership(ctx, chatId, userId).catch(() => false)) === true;
 }
 
 /**
- * Grant `user` access to a group they just wrote /connect in, deciding how
- * much of the stored history they may see: all of it only when the group
- * shows history to new members, which only an admin bot can tell.
+ * Whether someone is in the chat; "retry" when Telegram failed for another
+ * reason than the chat or the member being gone (a 429, a 5xx).
  */
-async function connectChat(ctx: BotContext, user: User, chatId: number): Promise<string> {
-  const t = texts(user.language_code);
-  if (!(await hasConnected(ctx, user.id))) return t.connectFirst;
+async function membership(
+  ctx: BotContext,
+  chatId: number,
+  userId: number,
+): Promise<boolean | "retry"> {
+  let member: { status: string; is_member?: boolean };
+  try {
+    member = await ctx.api.call<{ status: string; is_member?: boolean }>("getChatMember", {
+      chat_id: chatId,
+      user_id: userId,
+    });
+  } catch (error) {
+    if (error instanceof TelegramError && !chatIsGone(error)) return "retry";
+    return false;
+  }
+  return member.status === "restricted"
+    ? member.is_member === true
+    : !["left", "kicked"].includes(member.status);
+}
 
+/** Whether Telegram says the chat, or the bot's place in it, is gone, as opposed to failing. */
+function chatIsGone(error: TelegramError): boolean {
+  return (
+    error.code === 403 ||
+    (error.code === 400 &&
+      /chat not found|not a member|kicked|chat was deleted|PEER_ID_INVALID/i.test(
+        error.description,
+      ))
+  );
+}
+
+/**
+ * Grant the owner access to a group, deciding how much of the stored history
+ * they may see: all of it only when the group shows history to new members,
+ * which only an admin bot can tell. `gone` when Telegram no longer shows the
+ * bot the group: there is nowhere to answer. `retry` when Telegram failed for
+ * another reason (rate limit, outage): nothing is known about the group.
+ */
+async function connectGroup(
+  ctx: BotContext,
+  user: User,
+  chatId: number,
+): Promise<{ title: string; full: boolean } | "gone" | "not a group" | "retry"> {
   let chat: ChatFullInfo;
   try {
     chat = await ctx.api.call<ChatFullInfo>("getChat", { chat_id: chatId });
   } catch (error) {
-    if (error instanceof TelegramError) {
-      return isChatGoneError(error) ? t.notInGroup : t.notMember;
-    }
+    if (error instanceof TelegramError) return chatIsGone(error) ? "gone" : "retry";
     throw error;
   }
-  if (chat.type !== "group" && chat.type !== "supergroup") return t.notAGroup;
+  if (chat.type !== "group" && chat.type !== "supergroup") return "not a group";
 
   // Public groups always show history to newcomers; private ones say so only to admins.
   const visible = chat.username ? true : chat.has_visible_history;
@@ -170,15 +206,23 @@ async function connectChat(ctx: BotContext, user: User, chatId: number): Promise
     language: user.language_code,
   });
   const grant = await ctx.store.upsertGrant(
-    user.id,
     chat.id,
     "connect",
     visible === true ? 0 : nowSeconds(),
   );
+  return { title: chat.title ?? String(chat.id), full: grant.visible_from === 0 };
+}
 
+/** /connect: the answer, or null when the bot cannot see the group. */
+async function connectChat(ctx: BotContext, user: User, chatId: number): Promise<string | null> {
+  const t = texts(user.language_code);
+  if (!ownerConnected(ctx)) return t.connectFirst;
+  const done = await connectGroup(ctx, user, chatId);
+  if (done === "gone") return null;
+  if (done === "not a group") return t.notAGroup;
+  if (done === "retry") return t.addRetry;
   return t.connected({
-    title: chat.title ?? String(chat.id),
-    full: grant.visible_from === 0,
+    ...done,
     retention: ctx.config.retentionDays,
     name: displayName(user),
   });
@@ -189,7 +233,7 @@ async function groupsMessage(
   user: User,
 ): Promise<[string, { reply_markup?: InlineKeyboardMarkup }]> {
   const t = texts(user.language_code);
-  const grants = await ctx.store.listGrants(user.id);
+  const grants = await ctx.store.listGrants();
   if (!grants.length) return [t.noGroups, {}];
 
   const lines = grants.map((grant) =>
@@ -221,11 +265,9 @@ export async function handleRevoke(
   chatId: number,
 ): Promise<WebhookReply> {
   const t = texts(query.from.language_code);
-  const grant = await ctx.store.getGrant(query.from.id, chatId);
-  if (!grant)
-    return { method: "answerCallbackQuery", callback_query_id: query.id, text: t.notYours };
-
-  await revokeAccess(ctx, query.from.id, chatId);
+  // A second press finds it left already: the same answer, and the list as it is.
+  const grant = await ctx.store.getGrant(chatId);
+  if (grant && grant.left_at === null) await revokeAccess(ctx, chatId);
 
   // Refresh the list in place; the answer to the press rides on the webhook reply.
   if (query.message) {
@@ -241,6 +283,79 @@ export async function handleRevoke(
       .catch(() => undefined);
   }
   return { method: "answerCallbackQuery", callback_query_id: query.id, text: t.revoked };
+}
+
+/**
+ * Connect or Leave on the notice that someone else added the bot to a group.
+ * Nothing about the group is stored until Connect: its id is all the button
+ * carries, and a group the bot has left since has nothing to connect.
+ */
+export async function handleAddPress(
+  ctx: BotContext,
+  query: CallbackQuery,
+  action: "c" | "l",
+  chatId: number,
+): Promise<WebhookReply> {
+  const t = texts(query.from.language_code);
+  let text: string;
+  if (action === "l") {
+    // Connected since the notice went out: leaving now would take its history with it.
+    const grant = await ctx.store.getGrant(chatId);
+    if (grant && grant.left_at === null) {
+      return editNotice(ctx, query, t.addAlreadyConnected);
+    }
+    const left = await ctx.api
+      .call("leaveChat", { chat_id: chatId })
+      .then(() => true)
+      .catch((error: unknown) => {
+        if (error instanceof TelegramError) return false;
+        throw error;
+      });
+    text = left ? t.addLeft : t.addGone;
+  } else if (!ownerConnected(ctx)) {
+    text = t.connectFirst;
+  } else {
+    // getChat answers for a public group the bot is not in, so ask about the bot itself.
+    const present = await membership(ctx, chatId, ctx.bot.id);
+    const done =
+      present === "retry"
+        ? "retry"
+        : present
+          ? await connectGroup(ctx, query.from, chatId)
+          : "gone";
+    // Keep the notice and its buttons: the press can be repeated.
+    if (done === "retry") {
+      return { method: "answerCallbackQuery", callback_query_id: query.id, text: t.addRetry };
+    }
+    text =
+      done === "gone"
+        ? t.addGone
+        : done === "not a group"
+          ? t.notAGroup
+          : t.addConnected({ ...done, retention: ctx.config.retentionDays });
+  }
+  return editNotice(ctx, query, text);
+}
+
+/** Replace the notice with `text`, buttons gone, and answer the press. */
+async function editNotice(
+  ctx: BotContext,
+  query: CallbackQuery,
+  text: string,
+): Promise<WebhookReply> {
+  if (query.message) {
+    await ctx.api
+      .call("editMessageText", {
+        chat_id: query.message.chat.id,
+        message_id: query.message.message_id,
+        text,
+        parse_mode: "HTML",
+        link_preview_options: { is_disabled: true },
+        reply_markup: { inline_keyboard: [] },
+      })
+      .catch(() => undefined);
+  }
+  return { method: "answerCallbackQuery", callback_query_id: query.id };
 }
 
 /**

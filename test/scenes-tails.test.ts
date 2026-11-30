@@ -115,29 +115,12 @@ describe("a scene's tails", () => {
     expect(state).toEqual({ n: 1, said: ["hello"] });
   });
 
-  it("leaving a group ends the scenes there", async () => {
+  it("the owner leaving a group keeps the access and the scenes there", async () => {
     await h.say(TEAM, ALICE, "", {
       left_chat_member: { ...ALICE, is_bot: false },
     });
-    // Her scene ends with her access; the daily cleanup deletes it a retention later.
-    expect(status()).toBe("finished");
-
-    // The same where others keep access to the group.
-    h.restore();
-    h = new Harness();
-    await h.say(dm(ALICE), ALICE, "/start");
-    alice = (await h.connect(ALICE)).access_token;
-    await h.addBot(TEAM, ALICE);
-    h.markConnected(BOB);
-    await h.say(TEAM, BOB, "/connect");
-    const result = await h.tool(alice, "create_scene", { chat: TEAM.id, definition: COUNTER });
-    scene = {
-      id: Number(/Scene (\d+)/.exec(result.text)![1]),
-      message: Number(/as #(\d+)/.exec(result.text)![1]),
-    };
-    await h.say(TEAM, ALICE, "", { left_chat_member: { ...ALICE, is_bot: false } });
-    expect(status()).toBe("finished");
-    expect((await press(TEAM.id)).text).toBe("This scene is over.");
+    expect(status()).toBe("active");
+    expect(h.db.raw.query("SELECT chat_id FROM grants").all()).toEqual([{ chat_id: TEAM.id }]);
   });
 
   it("the bot leaving the group deletes its scenes", async () => {
@@ -167,8 +150,8 @@ describe("a scene's tails", () => {
     expect(edits.at(-1)?.params.reply_markup).toEqual({ inline_keyboard: [] });
   };
 
-  it("revoking access takes the buttons off the scenes there", async () => {
-    await h.update({
+  const revoke = () =>
+    h.update({
       callback_query: {
         id: "rv",
         from: { ...ALICE, is_bot: false },
@@ -176,12 +159,10 @@ describe("a scene's tails", () => {
         message: { message_id: 50, date: 1, chat: dm(ALICE) },
       },
     });
-    expect(status()).toBe("finished");
-    keyboardGone();
-  });
 
-  it("leaving the group takes the buttons off the scenes there", async () => {
-    await h.say(TEAM, ALICE, "", { left_chat_member: { ...ALICE, is_bot: false } });
+  it("revoking access takes the buttons off the scenes there", async () => {
+    await revoke();
+    expect(status()).toBe("finished");
     keyboardGone();
   });
 
@@ -191,7 +172,7 @@ describe("a scene's tails", () => {
     const result = await h.tool(alice, "create_scene", { chat: other.id, definition: COUNTER });
     const kept = Number(/Scene (\d+)/.exec(result.text)![1]);
     const keptMessage = Number(/as #(\d+)/.exec(result.text)![1]);
-    await h.say(TEAM, ALICE, "", { left_chat_member: { ...ALICE, is_bot: false } });
+    await revoke();
     keyboardGone();
     const row = h.db.raw.query("SELECT status FROM scenes WHERE id = ?").get(kept) as {
       status: string;
@@ -205,8 +186,9 @@ describe("a scene's tails", () => {
 
   it("an ended scene Telegram keeps quiet loses its buttons in the daily run", async () => {
     h.db.raw.exec(`UPDATE scenes SET quiet_until = ${Date.now() + 3_600_000}`);
-    await h.say(TEAM, ALICE, "", { left_chat_member: { ...ALICE, is_bot: false } });
-    expect(h.telegram.called("editMessageText")).toHaveLength(0);
+    await revoke();
+    const edits = h.telegram.called("editMessageText");
+    expect(edits.filter((call) => call.params.message_id === scene.message)).toHaveLength(0);
     h.db.raw.exec(`UPDATE scenes SET quiet_until = 0`);
     await daily();
     keyboardGone();

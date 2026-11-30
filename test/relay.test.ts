@@ -408,7 +408,7 @@ describe("after review", () => {
   it("two messages handled at once do not both wait on each other", async () => {
     // A later message's start, claimed in the same instant, must not hold this one back.
     h.db.raw.exec(
-      `INSERT INTO fires (chat_id, message_id, user_id, by_other, status, at) VALUES (${ALICE.id}, 99999, ${ALICE.id}, 0, 'pending', ${Math.floor(Date.now() / 1000)})`,
+      `INSERT INTO fires (chat_id, message_id, by_other, status, at) VALUES (${ALICE.id}, 99999, 0, 'pending', ${Math.floor(Date.now() / 1000)})`,
     );
     await h.say(dm(ALICE), ALICE, "first");
     expect(h.fires).toHaveLength(1);
@@ -477,12 +477,12 @@ describe("runners", () => {
   function codexQueue() {
     const now = Math.floor(Date.now() / 1000);
     h.db.raw.exec(
-      `INSERT INTO agent_sessions (id, user_id, provider, kind, created_at, origin)
-       VALUES ('${CX}', ${ALICE.id}, 'codex', 'chat', ${now}, 'user');
-       INSERT INTO relay_jobs (id, user_id, target_session, body, origin, status, kind, runner, params, created_at)
-       VALUES ('ask_cxstart1', ${ALICE.id}, '${CX}', 'the prompt', 'user', 'queued', 'reply', 'codex-start',
+      `INSERT INTO agent_sessions (id, provider, kind, created_at, origin)
+       VALUES ('${CX}', 'codex', 'chat', ${now}, 'user');
+       INSERT INTO relay_jobs (id, target_session, body, origin, status, kind, runner, params, created_at)
+       VALUES ('ask_cxstart1', '${CX}', 'the prompt', 'user', 'queued', 'reply', 'codex-start',
                '{"model":null,"sandbox":"danger-full-access","cwd":null}', ${now - 2}),
-              ('ask_cxresume', ${ALICE.id}, '${CX}', 'a reply', 'user', 'queued', 'reply', 'codex-resume',
+              ('ask_cxresume', '${CX}', 'a reply', 'user', 'queued', 'reply', 'codex-resume',
                '{"model":null,"sandbox":"read-only","cwd":null}', ${now - 1});`,
     );
   }
@@ -491,10 +491,10 @@ describe("runners", () => {
     const now = Math.floor(Date.now() / 1000);
     const cx = "cx_0123456789abcdef76543210";
     h.db.raw.exec(
-      `INSERT INTO agent_sessions (id, user_id, provider, kind, created_at, origin, sandboxed)
-       VALUES ('${cx}', ${ALICE.id}, 'codex', 'chat', ${now}, 'other', 1);
-       INSERT INTO relay_jobs (id, user_id, target_session, body, origin, status, kind, runner, params, created_at)
-       VALUES ('ask_cxstart2', ${ALICE.id}, '${cx}', 'the prompt', 'other', 'queued', 'reply', 'codex-start',
+      `INSERT INTO agent_sessions (id, provider, kind, created_at, origin, sandboxed)
+       VALUES ('${cx}', 'codex', 'chat', ${now}, 'other', 1);
+       INSERT INTO relay_jobs (id, target_session, body, origin, status, kind, runner, params, created_at)
+       VALUES ('ask_cxstart2', '${cx}', 'the prompt', 'other', 'queued', 'reply', 'codex-start',
                '{"model":null,"sandbox":"read-only","cwd":null}', ${now});`,
     );
   }
