@@ -3,7 +3,7 @@
  *
  * A fresh server is built per request, for that request's user, so nothing is
  * shared between users. Tools live in src/tools/: sending, changing what was
- * sent, and reading. Worker's OpenAI sessions also get task and audio tools.
+ * sent, and reading. OpenAI sessions also get task tools. Audio depends on the owner's settings.
  * The prompts tell the model when to reach for each.
  */
 
@@ -21,8 +21,9 @@ import { registerSceneTools } from "./tools/scenes";
 import { registerSendTools } from "./tools/send";
 import { registerSessionTools } from "./tools/sessions";
 import { registerTaskTools } from "./tools/tasks";
+import { registerScheduleTools } from "./tools/schedules";
 
-export function createServer(ctx: ToolContext): McpServer {
+export async function createServer(ctx: ToolContext): Promise<McpServer> {
   const server = new McpServer(
     { name: "telegram", title: "Telegram", version: "1.0.0" },
     {
@@ -41,7 +42,8 @@ export function createServer(ctx: ToolContext): McpServer {
   registerMemoryTools(server, ctx);
   registerSessionTools(server, ctx);
   registerTaskTools(server, ctx);
-  registerAudioTools(server, ctx);
+  registerScheduleTools(server, ctx);
+  await registerAudioTools(server, ctx);
   registerGuestTools(server, ctx);
   registerSceneTools(server, ctx);
   return server;

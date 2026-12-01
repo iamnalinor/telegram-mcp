@@ -31,11 +31,13 @@ import {
   BOT_ACCOUNT,
   GENERAL_CHAT,
   MAX_SCOPES,
+  messageAttachments,
   refKey,
   type ChatRef,
   type StoredMessage,
 } from "../store";
 import {
+  attachmentArg,
   chatArg,
   messageIdArg,
   parseTime,
@@ -283,6 +285,7 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
             "video_note",
             "animation",
             "sticker",
+            "live_photo",
           ])
           .optional(),
         sent_by: z.enum(["others", "bot", "anyone"]).optional().describe("Default: anyone."),
@@ -483,11 +486,19 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
           render.fence.note(),
           render.message(message, { full: true, album }),
         ];
-        const files = album.filter((item) => item.file_id).map((item) => item.message_id);
-        if (files.length === 1) {
-          parts.push(`Attachment: get_file with message_id ${files[0]} to read or download it.`);
-        } else if (files.length) {
-          parts.push(`Attachments: get_file with message_id ${files.join(", ")} — one call each.`);
+        const files = album
+          .map((item) => ({ id: item.message_id, count: messageAttachments(item).length }))
+          .filter(({ count }) => count > 0);
+        const single = files.filter(({ count }) => count === 1).map(({ id }) => id);
+        if (single.length === 1) {
+          parts.push(`Attachment: get_file with message_id ${single[0]} to read or download it.`);
+        } else if (single.length > 1) {
+          parts.push(`Attachments: get_file with message_id ${single.join(", ")} — one call each.`);
+        }
+        for (const { id, count } of files.filter(({ count }) => count > 1)) {
+          parts.push(
+            `Get files with get_file using message_id ${id} and attachment 1–${count}, one call per attachment.`,
+          );
         }
         if (presses.length) {
           parts.push(`Button presses:\n${render.fence.wrap(presented)}`);
@@ -512,23 +523,24 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Read or download an attachment",
       description:
-        "An attachment from a stored message. Returns a download link (15 min) to fetch with curl when you have a " +
+        "An attachment from a stored message. When a message has several, use its attachment number from get_message. " +
+        "Returns a download link (15 min) to fetch with curl when you have a " +
         "shell, and the content itself for images up to 1.5 MB and the start of text files up to 1 MB. Bots can fetch files up to 20 MB. " +
         "If curl gets a proxy 403 (CONNECT tunnel failed), do not retry or work around it: ask the user to allow all " +
         `domains for the session, or ${new URL(ctx.origin).hostname} on its allowlist (Cowork needs a new session ` +
         "after that), then call get_file again for a fresh link.",
-      inputSchema: z.object({ message_id: messageIdArg, chat: chatArg }),
+      inputSchema: z.object({ message_id: messageIdArg, chat: chatArg, attachment: attachmentArg }),
       annotations: { readOnlyHint: true },
     },
     async (args) => {
       try {
         const chat = await ctx.access.resolve(args.chat, "read");
-        const message = await attachment(ctx, chat.chat_id, args.message_id).catch(
+        const message = await attachment(ctx, chat.chat_id, args.message_id, args.attachment).catch(
           (error: unknown) => {
             throw error instanceof Error ? new ToolError(error.message) : error;
           },
         );
-        const link = await downloadLink(ctx, message);
+        const link = await downloadLink(ctx, message, args.attachment);
         const name = message.file_name ?? message.file_kind ?? "file";
         const bytes = await inlineBytes(ctx, message).catch(() => null);
         const content = bytes && isTextual(message) ? new TextDecoder().decode(bytes) : null;

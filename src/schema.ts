@@ -16,7 +16,7 @@
 
 import { GUEST_BASE } from "./store";
 
-const SCHEMA_VERSION = 29;
+const SCHEMA_VERSION = 32;
 
 const MESSAGES_COLUMNS = `
     account_id INTEGER NOT NULL DEFAULT 0,
@@ -40,6 +40,8 @@ const MESSAGES_COLUMNS = `
     file_name TEXT,
     file_mime TEXT,
     file_size INTEGER,
+    file_attachments TEXT,
+    is_rich INTEGER NOT NULL DEFAULT 0,
     buttons TEXT,
     mark_choice INTEGER NOT NULL DEFAULT 0,
     sent_by INTEGER,
@@ -272,6 +274,19 @@ const SCHEMA: string[] = [
 
   `CREATE TABLE IF NOT EXISTS owner (${OWNER_COLUMNS})`,
 
+  `CREATE TABLE IF NOT EXISTS scheduled_tasks (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    brief TEXT NOT NULL,
+    cron TEXT NOT NULL,
+    timezone TEXT NOT NULL,
+    next_at INTEGER,
+    last_at INTEGER,
+    last_result TEXT
+  ) WITHOUT ROWID`,
+  `CREATE INDEX IF NOT EXISTS scheduled_tasks_due ON scheduled_tasks (next_at)
+    WHERE next_at IS NOT NULL`,
+
   `CREATE TABLE IF NOT EXISTS chats (
     chat_id INTEGER PRIMARY KEY,
     type TEXT NOT NULL,
@@ -393,6 +408,14 @@ const SCHEMA: string[] = [
     kind TEXT NOT NULL,
     token_exp INTEGER,
     created_at INTEGER NOT NULL,
+    last_activity_at INTEGER,
+    credential_check_at INTEGER,
+    cleanup_claim_at INTEGER,
+    cleanup_retry_at INTEGER,
+    cleanup_key TEXT,
+    retired_at INTEGER,
+    heard_others INTEGER NOT NULL DEFAULT 0,
+    model TEXT,
     told TEXT,
     signin TEXT,
     token_version INTEGER,
@@ -402,6 +425,8 @@ const SCHEMA: string[] = [
   // The hourly cap on tasks, and a provider's sessions found by its own id.
   `CREATE INDEX IF NOT EXISTS agent_sessions_by_kind ON agent_sessions (kind, created_at)`,
   `CREATE INDEX IF NOT EXISTS agent_sessions_by_provider ON agent_sessions (provider, external_id)`,
+  `CREATE INDEX IF NOT EXISTS agent_sessions_by_credential ON agent_sessions (credential_check_at)
+    WHERE credential_check_at IS NOT NULL`,
 
   // Chats where a tag starts the owner's assistant. `others`: tags from other
   // members count too.
@@ -841,6 +866,26 @@ const UPGRADES: {
       return sql.map((statement) => db.prepare(statement));
     },
   },
+  {
+    target: 30,
+    alter: [
+      "ALTER TABLE messages ADD COLUMN file_attachments TEXT",
+      "ALTER TABLE messages ADD COLUMN is_rich INTEGER NOT NULL DEFAULT 0",
+    ],
+  },
+  {
+    target: 32,
+    alter: [
+      "ALTER TABLE agent_sessions ADD COLUMN last_activity_at INTEGER",
+      "ALTER TABLE agent_sessions ADD COLUMN credential_check_at INTEGER",
+      "ALTER TABLE agent_sessions ADD COLUMN cleanup_claim_at INTEGER",
+      "ALTER TABLE agent_sessions ADD COLUMN cleanup_retry_at INTEGER",
+      "ALTER TABLE agent_sessions ADD COLUMN cleanup_key TEXT",
+      "ALTER TABLE agent_sessions ADD COLUMN retired_at INTEGER",
+      "ALTER TABLE agent_sessions ADD COLUMN heard_others INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE agent_sessions ADD COLUMN model TEXT",
+    ],
+  },
 ];
 
 const ready = new WeakSet<D1Database>();
@@ -906,6 +951,21 @@ async function migrate(db: D1Database, hint: number | null): Promise<void> {
 
   await db.batch([
     ...SCHEMA.map((sql) => db.prepare(sql)),
+    ...(version > 0 && version < 32
+      ? [
+          db.prepare(`WITH activity AS (
+          SELECT session_id AS id, MAX(date) AS at FROM messages WHERE session_id IS NOT NULL GROUP BY session_id
+          UNION ALL SELECT session_id, MAX(at) FROM fires WHERE session_id IS NOT NULL GROUP BY session_id
+          UNION ALL SELECT target_session, MAX(MAX(created_at, COALESCE(taken_at, 0), COALESCE(answered_at, 0)))
+            FROM relay_jobs GROUP BY target_session
+        ), latest AS (SELECT id, MAX(at) AS at FROM activity GROUP BY id)
+        UPDATE agent_sessions SET last_activity_at = MAX(created_at, COALESCE((SELECT at FROM latest WHERE latest.id = agent_sessions.id), 0))
+        WHERE last_activity_at IS NULL`),
+          db.prepare(`UPDATE agent_sessions SET credential_check_at = unixepoch()
+          WHERE provider = 'openai' AND external_id IS NOT NULL AND signin IS NOT NULL AND retired_at IS NULL
+            AND credential_check_at IS NULL`),
+        ]
+      : []),
     db
       .prepare(
         "INSERT INTO meta (key, value) VALUES ('schema_version', ?) " +

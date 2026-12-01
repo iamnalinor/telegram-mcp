@@ -161,13 +161,19 @@ Assistant**, set up a provider, then select it to answer new messages.
 - **Codex** — install the relay on your own Linux or macOS machine and sign in with your
   ChatGPT account. Follow the [Codex setup below](#codex-on-your-machine).
 - **OpenAI** — open **Assistant → OpenAI** and send a project API key when the bot asks for it
-  in the private chat. The same screen picks the models, and **Webhook** reports failed sessions
-  to Telegram. Both the chat and its task sessions run in OpenAI's hosted container, so they
-  can run code there, billed to your API account. That includes sessions others start in your
-  groups. With **Transcribe with OpenAI API** on (the default), the assistant understands
-  your voice notes. It transcribes someone else's recording only when it reached it from you —
-  you forwarded it to the bot, or replied to it — and you asked. Recordings up to 20 MB go to
-  OpenAI's Audio API and are billed to your API account.
+  in the private chat. Trust whoever controls the key and its OpenAI project. They can access
+  the sessions and the data those sessions handle. Both chat and task sessions run in OpenAI's
+  hosted containers and are billed to your API account, including sessions started by others
+  in your groups. **Webhook** reports failed sessions to Telegram.
+
+The Codex and OpenAI settings let you choose a model family. The assistant resolves the model
+when it starts a run.
+
+With **Transcribe with OpenAI API** on (the default), any connected assistant can transcribe
+Telegram audio or upload audio it already has. Calls are billed to the configured OpenAI API
+account. The assistant decides when to transcribe based on the request, context and the permissions
+in the chat's memory. Without built-in transcription, the assistant can use a local recognizer
+when its environment allows it. Telegram's Bot API provides the voice file.
 
 Choose where the assistant can reply.
 
@@ -179,6 +185,17 @@ Choose where the assistant can reply.
 - **Guest chat** — turn on **Guest Mode** for your bot in BotFather. Tag the bot in a chat
   it hasn't joined. It can see your mention and the message you replied to. Manage guest
   chats and access for other members under **Assistant → Guest chats**.
+
+### Scheduled tasks
+
+Open **Assistant → Scheduled tasks** to create, edit, pause, run or delete a task. You can also ask
+Codex or OpenAI to schedule one. Each run starts a fresh session with the provider selected when
+the schedule fires. Write a self-contained brief with any sources and where to send the result.
+The owner's private chat is the default destination.
+
+Schedules use five-field cron and an IANA time zone, for example `0 9 * * *` in
+`Europe/Moscow` for 9 a.m. every day in Moscow. Missed runs outside the two-minute launch
+window are skipped. Claude-only tasks can also use native Claude routines.
 
 ### Set up the relay
 

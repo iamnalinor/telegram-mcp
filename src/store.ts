@@ -10,6 +10,14 @@
 import { nowSeconds } from "./crypto";
 import { redactSecrets } from "./secrets";
 
+export interface StoredAttachment {
+  file_kind: string;
+  file_id: string;
+  file_name: string | null;
+  file_mime: string | null;
+  file_size: number | null;
+}
+
 export interface StoredMessage {
   /** 0 for the bot's own chats; the user's id for their personal chats (see schema). */
   account_id: number;
@@ -33,6 +41,10 @@ export interface StoredMessage {
   file_name: string | null;
   file_mime: string | null;
   file_size: number | null;
+  /** JSON of extra attachments. Null for ordinary or pre-upgrade messages. */
+  file_attachments?: string | null;
+  /** Rich bodies use editMessageText even if their blocks contain attachments. */
+  is_rich?: boolean;
   /** JSON of `StoredButton[][]`, for messages the MCP sent with buttons. */
   buttons: string | null;
   mark_choice: boolean;
@@ -52,6 +64,21 @@ export interface StoredMessage {
   album?: string | null;
 }
 
+export function messageAttachments(message: StoredMessage): StoredAttachment[] {
+  if (!message.file_id || !message.file_kind) return [];
+  const primary = {
+    file_id: message.file_id,
+    file_kind: message.file_kind,
+    file_name: message.file_name,
+    file_mime: message.file_mime,
+    file_size: message.file_size,
+  };
+  const extra = message.file_attachments
+    ? (JSON.parse(message.file_attachments) as StoredAttachment[])
+    : [];
+  return [primary, ...extra];
+}
+
 export interface StoredButton {
   text: string;
   data?: string;
@@ -63,12 +90,13 @@ export interface StoredButton {
 
 interface MessageRow extends Omit<
   StoredMessage,
-  "mentions_bot" | "outgoing" | "mark_choice" | "as_chat"
+  "mentions_bot" | "outgoing" | "mark_choice" | "as_chat" | "is_rich"
 > {
   mentions_bot: number;
   outgoing: number;
   mark_choice: number;
   as_chat: number;
+  is_rich: number;
 }
 
 export interface Routine {
@@ -88,6 +116,12 @@ export interface AgentSession {
   kind: "chat" | "task";
   token_exp: number | null;
   created_at: number;
+  last_activity_at: number | null;
+  credential_check_at: number | null;
+  cleanup_claim_at: number | null;
+  cleanup_key: string | null;
+  retired_at: number | null;
+  model: string | null;
   /** What the owner last heard of it from the provider's webhooks. */
   told: "failed" | "action" | null;
   /** The sign-in its MCP token hangs on, and the owner's token version then. */
@@ -145,6 +179,17 @@ export type Runner = "claude-continue" | "codex-start" | "codex-resume";
 
 /** Who stands behind a message to a session, by the bot's records. */
 export type RelayOrigin = "user" | "other" | "unknown";
+
+export interface ScheduledTask {
+  id: string;
+  title: string;
+  brief: string;
+  cron: string;
+  timezone: string;
+  next_at: number | null;
+  last_at: number | null;
+  last_result: string | null;
+}
 
 export interface RelayJob {
   id: string;
@@ -534,6 +579,7 @@ function toMessage(row: MessageRow): StoredMessage {
     outgoing: row.outgoing === 1,
     mark_choice: row.mark_choice === 1,
     as_chat: row.as_chat === 1,
+    is_rich: row.is_rich === 1,
   };
 }
 
@@ -545,6 +591,21 @@ function normalize(text: string): string {
 function likePattern(keyword: string): string {
   return `%${normalize(keyword).replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
 }
+
+const FILE_COLUMNS = [
+  "file_kind",
+  "file_id",
+  "file_name",
+  "file_mime",
+  "file_size",
+  "file_attachments",
+] as const;
+const MEDIA_COLUMNS = [...FILE_COLUMNS, "is_rich"] as const;
+type MessageMedia = Pick<StoredMessage, (typeof MEDIA_COLUMNS)[number]>;
+const mediaValues = (message: MessageMedia) => [
+  ...FILE_COLUMNS.map((column) => message[column] ?? null),
+  message.is_rich ? 1 : 0,
+];
 
 const MESSAGE_COLUMNS = [
   "account_id",
@@ -563,11 +624,7 @@ const MESSAGE_COLUMNS = [
   "quote",
   "mentions_bot",
   "outgoing",
-  "file_kind",
-  "file_id",
-  "file_name",
-  "file_mime",
-  "file_size",
+  ...MEDIA_COLUMNS,
   "buttons",
   "mark_choice",
   "sent_by",
@@ -597,11 +654,7 @@ function messageValues(message: StoredMessage): unknown[] {
     redactSecrets(message.quote),
     message.mentions_bot ? 1 : 0,
     message.outgoing ? 1 : 0,
-    message.file_kind,
-    message.file_id,
-    message.file_name,
-    message.file_mime,
-    message.file_size,
+    ...mediaValues(message),
     message.buttons,
     message.mark_choice ? 1 : 0,
     message.sent_by,
@@ -1087,6 +1140,27 @@ export class Store {
         )
         .bind(...messageValues(message), ...guardValues),
       this.markDayStatement(message, condition, guardValues),
+      // Replaying a full message can recover media missing before this column
+      // existed. It does not fire the assistant as a fresh message would.
+      ...(message.file_id && message.file_attachments != null
+        ? [
+            this.db
+              .prepare(
+                `UPDATE messages SET ${MEDIA_COLUMNS.map((column) => `${column} = ?`).join(", ")}
+                 WHERE account_id = ? AND chat_id = ? AND message_id = ?
+                   AND file_attachments IS NULL AND (edited_at IS NULL OR edited_at = ?)
+                   AND ${condition}`,
+              )
+              .bind(
+                ...mediaValues(message),
+                message.account_id,
+                message.chat_id,
+                message.message_id,
+                message.edited_at,
+                ...guardValues,
+              ),
+          ]
+        : []),
     ]);
     return (inserted.meta.changes ?? 0) > 0;
   }
@@ -1139,6 +1213,15 @@ export class Store {
   /** An edit replaces the content; a message we never stored is stored now. */
   async upsertEditedMessage(message: StoredMessage, guard: Guard): Promise<void> {
     const [condition, ...guardValues] = guardSql(guard, message);
+    // A rich edit can remove media without replacing it. Ordinary caption
+    // edits still keep the file metadata when Telegram omits it.
+    const replaceMedia =
+      "is_rich = 1 OR excluded.is_rich = 1 OR excluded.file_attachments IS NOT NULL";
+    const fields = FILE_COLUMNS.map(
+      (field) =>
+        `${field} = CASE WHEN ${replaceMedia}
+          THEN excluded.${field} ELSE COALESCE(excluded.${field}, ${field}) END`,
+    );
     await this.db
       .prepare(
         `INSERT INTO messages (${MESSAGE_COLUMNS.join(", ")})
@@ -1149,12 +1232,10 @@ export class Store {
            edited_at = excluded.edited_at,
            quote = COALESCE(excluded.quote, quote),
            mentions_bot = MAX(mentions_bot, excluded.mentions_bot),
-           file_kind = COALESCE(excluded.file_kind, file_kind),
-           file_id = COALESCE(excluded.file_id, file_id),
-           file_name = COALESCE(excluded.file_name, file_name),
-           file_mime = COALESCE(excluded.file_mime, file_mime),
-           file_size = COALESCE(excluded.file_size, file_size),
-           album = COALESCE(excluded.album, album)`,
+           ${fields.join(", ")},
+           is_rich = excluded.is_rich,
+           album = COALESCE(excluded.album, album)
+         WHERE edited_at IS NULL OR excluded.edited_at >= edited_at`,
       )
       .bind(...messageValues(message), ...guardValues)
       .run();
@@ -1164,7 +1245,7 @@ export class Store {
   async updateOutgoing(
     chat: ChatRef,
     messageId: number,
-    change: { text?: string; buttons?: string | null; markChoice?: boolean },
+    change: { text?: string; buttons?: string | null; markChoice?: boolean; media?: MessageMedia },
   ): Promise<void> {
     const sets: string[] = [];
     const values: unknown[] = [];
@@ -1180,6 +1261,10 @@ export class Store {
     if (change.markChoice !== undefined) {
       sets.push("mark_choice = ?");
       values.push(change.markChoice ? 1 : 0);
+    }
+    if (change.media) {
+      sets.push(...MEDIA_COLUMNS.map((column) => `${column} = ?`));
+      values.push(...mediaValues(change.media));
     }
     if (!sets.length) return;
     sets.push("edited_at = ?");
@@ -1334,8 +1419,10 @@ export class Store {
     if (query.mentionsOnly) where.push("mentions_bot = 1");
     if (query.hasFile) where.push("file_id IS NOT NULL");
     if (query.fileKind) {
-      where.push("file_kind = ?");
-      values.push(query.fileKind);
+      where.push(`(file_kind = ? OR EXISTS (
+        SELECT 1 FROM json_each(file_attachments) WHERE json_extract(value, '$.file_kind') = ?
+      ))`);
+      values.push(query.fileKind, query.fileKind);
     }
     if (query.threadId !== undefined) {
       where.push("thread_id = ?");
@@ -1894,15 +1981,17 @@ export class Store {
     provider: string,
     configEnc: string,
     hook: string | null = null,
+    replacingOpenAIKey = false,
   ): Promise<void> {
-    await this.db
+    const save = this.db
       .prepare(
         `INSERT INTO agent_configs (provider, config_enc, updated_at, hook) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT (provider) DO UPDATE SET
            config_enc = excluded.config_enc, updated_at = excluded.updated_at, hook = excluded.hook`,
       )
-      .bind(provider, configEnc, nowSeconds(), hook)
-      .run();
+      .bind(provider, configEnc, nowSeconds(), hook);
+    if (replacingOpenAIKey) await this.db.batch([...this.endAgentSessions("openai"), save]);
+    else await save.run();
   }
 
   /** Which provider's settings a webhook path belongs to, by its hash. */
@@ -1917,8 +2006,8 @@ export class Store {
   /** One provider's settings go, and the owner's sessions with it end. */
   async deleteAgentConfig(provider: string): Promise<void> {
     await this.db.batch([
-      this.db.prepare("DELETE FROM agent_configs WHERE provider = ?").bind(provider),
       ...this.endAgentSessions(provider),
+      this.db.prepare("DELETE FROM agent_configs WHERE provider = ?").bind(provider),
     ]);
   }
 
@@ -1943,13 +2032,118 @@ export class Store {
              SELECT id FROM agent_sessions WHERE provider = ?)`,
         )
         .bind(provider),
-      this.db.prepare("DELETE FROM agent_sessions WHERE provider = ?").bind(provider),
+      provider === "openai"
+        ? this.db
+            .prepare(
+              `UPDATE agent_sessions SET retired_at = ?, credential_check_at = NULL,
+             cleanup_key = COALESCE(cleanup_key, (SELECT config_enc FROM agent_configs WHERE provider = 'openai'))
+           WHERE provider = 'openai' AND retired_at IS NULL`,
+            )
+            .bind(nowSeconds())
+        : this.db.prepare("DELETE FROM agent_sessions WHERE provider = ?").bind(provider),
     ];
   }
 
   /** Null: none chosen. */
   async setActiveProvider(provider: string | null): Promise<void> {
     await this.db.prepare("UPDATE owner SET active_provider = ?").bind(provider).run();
+  }
+
+  async listScheduledTasks(): Promise<ScheduledTask[]> {
+    const { results } = await this.db
+      .prepare("SELECT * FROM scheduled_tasks ORDER BY title COLLATE NOCASE, id")
+      .all<ScheduledTask>();
+    return results;
+  }
+
+  scheduledTask(id: string): Promise<ScheduledTask | null> {
+    return this.db.prepare("SELECT * FROM scheduled_tasks WHERE id = ?").bind(id).first();
+  }
+
+  async addScheduledTask(task: ScheduledTask): Promise<"created" | "exists" | "deleted" | "full"> {
+    const nonce = `schedule-deleted:${task.id}`;
+    const now = nowSeconds();
+    const result = await this.db
+      .prepare(
+        `INSERT INTO scheduled_tasks (id, title, brief, cron, timezone, next_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6
+         WHERE (SELECT COUNT(*) FROM scheduled_tasks) < 30
+           AND NOT EXISTS (SELECT 1 FROM upload_nonces WHERE nonce = ?7 AND expires_at > ?8)
+         ON CONFLICT DO NOTHING`,
+      )
+      .bind(task.id, task.title, task.brief, task.cron, task.timezone, task.next_at, nonce, now)
+      .run();
+    if ((result.meta.changes ?? 0) > 0) return "created";
+    const status = await this.db
+      .prepare(
+        `SELECT CASE
+           WHEN EXISTS (SELECT 1 FROM scheduled_tasks WHERE id = ?1) THEN 'exists'
+           WHEN EXISTS (SELECT 1 FROM upload_nonces WHERE nonce = ?2 AND expires_at > ?3) THEN 'deleted'
+           ELSE 'full' END AS status`,
+      )
+      .bind(task.id, nonce, now)
+      .first<{ status: "exists" | "deleted" | "full" }>();
+    return status?.status ?? "full";
+  }
+
+  async editScheduledTask(task: ScheduledTask): Promise<void> {
+    await this.db
+      .prepare(
+        `UPDATE scheduled_tasks SET title = ?2, brief = ?3, cron = ?4, timezone = ?5,
+           next_at = CASE WHEN next_at IS NULL THEN NULL ELSE ?6 END WHERE id = ?1`,
+      )
+      .bind(task.id, task.title, task.brief, task.cron, task.timezone, task.next_at)
+      .run();
+  }
+
+  async setScheduledTaskNext(id: string, next: number | null): Promise<void> {
+    await this.db
+      .prepare("UPDATE scheduled_tasks SET next_at = ? WHERE id = ?")
+      .bind(next, id)
+      .run();
+  }
+
+  async deleteScheduledTask(id: string): Promise<void> {
+    await this.db.batch([
+      // Stale webhook or MCP retries may still arrive after the owner removed the task.
+      this.db
+        .prepare(
+          `INSERT INTO upload_nonces (nonce, expires_at) SELECT ?1, ?2
+           WHERE EXISTS (SELECT 1 FROM scheduled_tasks WHERE id = ?3)
+           ON CONFLICT (nonce) DO UPDATE SET expires_at = excluded.expires_at`,
+        )
+        .bind(`schedule-deleted:${id}`, nowSeconds() + DAY, id),
+      this.db.prepare("DELETE FROM scheduled_tasks WHERE id = ?").bind(id),
+    ]);
+  }
+
+  async dueScheduledTasks(now: number): Promise<ScheduledTask[]> {
+    const { results } = await this.db
+      .prepare("SELECT * FROM scheduled_tasks WHERE next_at <= ? ORDER BY next_at, id")
+      .bind(now)
+      .all<ScheduledTask>();
+    return results;
+  }
+
+  claimScheduledTask(
+    task: ScheduledTask,
+    due: number,
+    next: number,
+  ): Promise<ScheduledTask | null> {
+    return this.db
+      .prepare(
+        `UPDATE scheduled_tasks SET next_at = ?3, last_at = ?2, last_result = NULL
+         WHERE id = ?1 AND next_at = ?2 AND cron = ?4 AND timezone = ?5 RETURNING *`,
+      )
+      .bind(task.id, due, next, task.cron, task.timezone)
+      .first<ScheduledTask>();
+  }
+
+  async finishScheduledTask(id: string, due: number, result: string): Promise<void> {
+    await this.db
+      .prepare("UPDATE scheduled_tasks SET last_result = ? WHERE id = ? AND last_at = ?")
+      .bind(result, id, due)
+      .run();
   }
 
   async setOpenAITranscription(enabled: boolean): Promise<void> {
@@ -1974,17 +2168,28 @@ export class Store {
    * (`external_id` null). The same id again (a start retried) takes the row over.
    */
   async reserveAgentSession(
-    session: Omit<AgentSession, "created_at" | "told" | "external_id" | "sandboxed"> & {
+    session: Pick<
+      AgentSession,
+      "id" | "provider" | "kind" | "token_exp" | "signin" | "token_version" | "origin"
+    > & {
       sandboxed?: boolean;
+      credentialCheckAt?: number;
+      model?: string;
+      cleanupKey?: string;
     },
   ): Promise<void> {
     await this.db
       .prepare(
         `INSERT INTO agent_sessions
-           (id, provider, kind, token_exp, signin, token_version, origin, created_at, sandboxed)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (id, provider, kind, token_exp, signin, token_version, origin, created_at,
+            last_activity_at, sandboxed, credential_check_at, model, cleanup_key)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT (id) DO UPDATE SET token_exp = excluded.token_exp,
-           signin = excluded.signin, token_version = excluded.token_version`,
+           signin = excluded.signin, token_version = excluded.token_version,
+           last_activity_at = excluded.last_activity_at,
+           credential_check_at = excluded.credential_check_at, model = excluded.model,
+           cleanup_key = excluded.cleanup_key
+         WHERE external_id IS NULL AND cleanup_claim_at IS NULL AND retired_at IS NULL`,
       )
       .bind(
         session.id,
@@ -1996,6 +2201,9 @@ export class Store {
         session.origin,
         nowSeconds(),
         session.sandboxed === undefined ? null : Number(session.sandboxed),
+        session.credentialCheckAt ?? null,
+        session.model ?? null,
+        session.cleanupKey ?? null,
       )
       .run();
   }
@@ -2003,8 +2211,8 @@ export class Store {
   /** The provider took the start: its own id for the session. */
   async setAgentExternal(id: string, externalId: string): Promise<void> {
     await this.db
-      .prepare("UPDATE agent_sessions SET external_id = ? WHERE id = ?")
-      .bind(externalId, id)
+      .prepare("UPDATE agent_sessions SET external_id = ?, last_activity_at = ? WHERE id = ?")
+      .bind(externalId, nowSeconds(), id)
       .run();
   }
 
@@ -2030,6 +2238,33 @@ export class Store {
       .prepare("SELECT * FROM agent_sessions WHERE provider = ? AND external_id = ?")
       .bind(provider, externalId)
       .first<AgentSession>();
+  }
+
+  /** Refresh retention before admitting activity. A session claimed for deletion is closed. */
+  async touchAgentSession(id: string): Promise<boolean> {
+    const now = nowSeconds();
+    const result = await this.db
+      .prepare(
+        `UPDATE agent_sessions SET last_activity_at = ?1
+         WHERE id = ?2 AND cleanup_claim_at IS NULL AND retired_at IS NULL
+           AND (last_activity_at IS NULL OR last_activity_at < ?1 - 60)`,
+      )
+      .bind(now, id)
+      .run();
+    if (result.meta.changes) return true;
+    const row = await this.getAgentSession(id);
+    return !!row && row.cleanup_claim_at === null && row.retired_at === null;
+  }
+
+  async trackClaudeSession(id: string): Promise<void> {
+    await this.db
+      .prepare(
+        `INSERT INTO agent_sessions (id, provider, kind, created_at, last_activity_at)
+         VALUES (?1, 'claude', 'chat', ?2, ?2)
+         ON CONFLICT (id) DO UPDATE SET last_activity_at = excluded.last_activity_at`,
+      )
+      .bind(id, nowSeconds())
+      .run();
   }
 
   /**
@@ -2089,14 +2324,45 @@ export class Store {
   /** The session was handed a new MCP token: when it runs out, and what it hangs on. */
   async setAgentToken(
     id: string,
-    token: { exp: number; signin: string; version: number },
+    token: { exp: number; signin: string; version: number; checkAt: number },
   ): Promise<void> {
     await this.db
       .prepare(
-        "UPDATE agent_sessions SET token_exp = ?, signin = ?, token_version = ? WHERE id = ?",
+        `UPDATE agent_sessions SET token_exp = ?1, signin = ?2, token_version = ?3,
+           credential_check_at = ?4 WHERE id = ?5 AND cleanup_claim_at IS NULL AND retired_at IS NULL`,
       )
-      .bind(token.exp, token.signin, token.version, id)
+      .bind(token.exp, token.signin, token.version, token.checkAt, id)
       .run();
+  }
+
+  async setAgentModel(id: string, model: string): Promise<void> {
+    await this.db.prepare("UPDATE agent_sessions SET model = ? WHERE id = ?").bind(model, id).run();
+  }
+
+  async setAgentCredentialCheck(
+    id: string,
+    at: number | null,
+    expected: Pick<AgentSession, "credential_check_at" | "token_exp">,
+  ): Promise<void> {
+    await this.db
+      .prepare(
+        `UPDATE agent_sessions SET credential_check_at = ? WHERE id = ?
+        AND token_exp IS ? AND credential_check_at IS ? AND cleanup_claim_at IS NULL AND retired_at IS NULL`,
+      )
+      .bind(at, id, expected.token_exp, expected.credential_check_at)
+      .run();
+  }
+
+  async dueOpenAICredentials(now: number, limit: number): Promise<AgentSession[]> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT * FROM agent_sessions WHERE provider = 'openai' AND external_id IS NOT NULL
+           AND cleanup_claim_at IS NULL AND retired_at IS NULL AND credential_check_at <= ?
+         ORDER BY credential_check_at LIMIT ?`,
+      )
+      .bind(now, limit)
+      .all<AgentSession>();
+    return results;
   }
 
   // --- where Claude answers -------------------------------------------------
@@ -2646,54 +2912,6 @@ export class Store {
       .run();
   }
 
-  /**
-   * Whether a message came to the session as its input, or with one: an input
-   * replies to it or shares its album, or it came within `burst` seconds after
-   * the start in the start's chat (a comment, then the forwards it is about).
-   * The owner's own answer to a message of the session counts too: one that
-   * replies to it, or one sent in the private chat while it waited (ask_user).
-   */
-  async reachedSession(sessionId: string, message: StoredMessage, burst: number): Promise<boolean> {
-    const row = await this.db
-      .prepare(
-        // From the message itself: the few that carry it (itself, a reply to it, its album),
-        // each looked up where it would have reached the session, never the chat as a whole.
-        `SELECT 1 FROM messages m
-         WHERE m.account_id = ?2 AND m.chat_id = ?3
-           AND (m.message_id = ?4 OR m.reply_to_id = ?4 OR (m.album IS NOT NULL AND m.album = ?5))
-           AND (
-             EXISTS (SELECT 1 FROM fires f WHERE f.chat_id = m.chat_id AND f.message_id = m.message_id
-               AND f.session_id = ?1)
-             OR EXISTS (SELECT 1 FROM fires joined JOIN fires start ON start.chat_id = joined.chat_id
-                 AND start.message_id < joined.message_id AND joined.at <= start.at + ?6
-                 AND start.session_id = ?1
-                 AND start.status IN ('pending', 'started', 'relayed')
-               WHERE joined.chat_id = m.chat_id AND joined.message_id = m.message_id
-                 AND joined.status = 'joined')
-             -- A scene's wake files its scene and event there, not a chat and message.
-             OR EXISTS (SELECT 1 FROM relay_jobs r WHERE r.target_session = ?1
-               AND r.chat_id = m.chat_id AND r.message_id = m.message_id AND r.kind != 'scene')
-             OR (m.outgoing = 0 AND m.from_id = ${OWNER_ID} AND m.sent_by IS NULL AND m.as_chat = 0
-               AND m.forwarded_from IS NULL AND m.via_bot IS NULL
-               AND EXISTS (SELECT 1 FROM messages asked WHERE asked.account_id = m.account_id
-                 AND asked.chat_id = m.chat_id AND asked.outgoing = 1 AND asked.session_id = ?1
-                 AND (asked.message_id = m.reply_to_id
-                   OR (m.chat_id = ${OWNER_ID} AND m.date BETWEEN asked.date AND asked.awaited_until))))
-           )
-         LIMIT 1`,
-      )
-      .bind(
-        sessionId,
-        message.account_id,
-        message.chat_id,
-        message.message_id,
-        message.album ?? null,
-        burst,
-      )
-      .first();
-    return row !== null;
-  }
-
   /** Whether a tag started this session, and for whom. Null: not by a tag. */
   async sessionStart(sessionId: string): Promise<{ by_other: boolean } | null> {
     const row = await this.db
@@ -2711,7 +2929,8 @@ export class Store {
     const row = await this.db
       .prepare(
         // A scene's wake from the session's own act is no third party's word.
-        `SELECT 1 FROM relay_jobs WHERE target_session = ?1 AND origin != 'user'
+        `SELECT 1 FROM agent_sessions WHERE id = ?1 AND heard_others = 1
+         UNION ALL SELECT 1 FROM relay_jobs WHERE target_session = ?1 AND origin != 'user'
            AND (kind != 'scene' OR from_session IS NULL OR from_session != ?1) LIMIT 1`,
       )
       .bind(sessionId)
@@ -3023,6 +3242,57 @@ export class Store {
 
   // --- retention -----------------------------------------------------------
 
+  async purgeLocalAgentSessions(cutoff: number): Promise<void> {
+    await this.db
+      .prepare(
+        `DELETE FROM agent_sessions WHERE (COALESCE(last_activity_at, created_at) < ?
+             OR (retired_at IS NOT NULL AND retired_at < ?2 - 600))
+           AND (provider != 'openai' OR external_id IS NULL)
+           AND NOT EXISTS (SELECT 1 FROM relay_jobs WHERE target_session = agent_sessions.id
+                             AND status IN ('queued', 'taken'))`,
+      )
+      .bind(cutoff, nowSeconds())
+      .run();
+  }
+
+  /** Exclude incoming activity while the remote deletion is in progress. A crashed claim expires. */
+  async claimExpiredOpenAISessions(
+    cutoff: number,
+    claim: number,
+    limit: number,
+  ): Promise<AgentSession[]> {
+    const { results } = await this.db
+      .prepare(
+        `UPDATE agent_sessions SET cleanup_claim_at = ?2 WHERE id IN (
+           SELECT id FROM agent_sessions WHERE provider = 'openai' AND external_id IS NOT NULL
+             AND (retired_at IS NOT NULL OR COALESCE(last_activity_at, created_at) < ?1)
+             AND (cleanup_claim_at IS NULL OR cleanup_claim_at < ?2 - 600)
+             AND (cleanup_retry_at IS NULL OR cleanup_retry_at <= ?2)
+           ORDER BY COALESCE(cleanup_retry_at, 0), retired_at IS NULL,
+             COALESCE(last_activity_at, created_at) LIMIT ?3
+         ) RETURNING *`,
+      )
+      .bind(cutoff, claim, limit)
+      .all<AgentSession>();
+    return results;
+  }
+
+  async finishAgentCleanup(id: string, claim: number): Promise<void> {
+    await this.db
+      .prepare("DELETE FROM agent_sessions WHERE id = ? AND cleanup_claim_at = ?")
+      .bind(id, claim)
+      .run();
+  }
+
+  async releaseAgentCleanup(id: string, claim: number): Promise<void> {
+    await this.db
+      .prepare(
+        "UPDATE agent_sessions SET cleanup_claim_at = NULL, cleanup_retry_at = ? WHERE id = ? AND cleanup_claim_at = ?",
+      )
+      .bind(nowSeconds() + 300, id, claim)
+      .run();
+  }
+
   async purge(cutoff: number): Promise<number> {
     const results = await this.db.batch([
       // A scene's messages stay while the scene does: they are drawn and reacted to.
@@ -3041,8 +3311,17 @@ export class Store {
       this.db.prepare("DELETE FROM refresh_sessions WHERE expires_at < ?").bind(nowSeconds() - DAY),
       this.db.prepare("DELETE FROM day_marks WHERE day < ?").bind(Math.floor(cutoff / DAY)),
       this.db.prepare("DELETE FROM fires WHERE at < ?").bind(cutoff),
+      // The transcript can stay active long after a relay record expires. Preserve its provenance.
+      this.db
+        .prepare(
+          `UPDATE agent_sessions SET heard_others = 1 WHERE heard_others = 0 AND EXISTS (
+           SELECT 1 FROM relay_jobs j WHERE j.target_session = agent_sessions.id AND j.created_at < ?
+             AND j.origin != 'user' AND (j.kind != 'scene' OR j.from_session IS NOT agent_sessions.id)
+             AND (j.status IN ('posting', 'taken', 'done') OR (j.status = 'failed'
+               AND (j.taken_at IS NOT NULL OR agent_sessions.provider = 'openai'))))`,
+        )
+        .bind(cutoff),
       this.db.prepare("DELETE FROM relay_jobs WHERE created_at < ?").bind(cutoff),
-      this.db.prepare("DELETE FROM agent_sessions WHERE created_at < ?").bind(cutoff),
       this.db.prepare("DELETE FROM guest_calls WHERE at < ?").bind(cutoff),
       // Guest chats Claude no longer answers in: turned off in the menu.
       this.db

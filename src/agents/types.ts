@@ -82,6 +82,7 @@ export type StartRequest =
     }
   | { kind: "guest"; call: number; by: "user" | "other"; continues: string | null }
   | { kind: "scene"; scene: number; seq: number; by: "user" | "other" | "session" }
+  | { kind: "scheduled"; task: string; run: string; title: string; brief: string; by: "user" }
   /** A start from the bot's menu, to check the setup: it says in the private chat what it is. */
   | { kind: "test"; chat: number; message: number; language?: string | null };
 

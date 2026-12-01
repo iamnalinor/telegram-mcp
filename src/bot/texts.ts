@@ -234,7 +234,7 @@ const en = {
     "<b>OpenAI</b>\n\nI run sessions on OpenAI's Agents API with your API key: a chat session answers and runs quick checks on a machine of its own, and hands longer work to a task session. You pay OpenAI per use: a chat message on terra costs roughly $0.02–0.05, a task on sol $0.3–1.5 (terra $1/$5, sol $2/$10 per 1M tokens in/out), plus what OpenAI charges for the machines.\n\n" +
     (p.state === "set"
       ? `✅ Key set ${p.since}.\nChat: <code>${escapeHtml(p.chatModel)}</code>, tasks: <code>${escapeHtml(p.taskModel)}</code>.` +
-        "\n\nWith transcription on, your voice notes go to OpenAI to be transcribed, and so does a recording you forward me or reply to and ask about. It is billed to this key." +
+        "\n\nWith transcription on, any connected assistant can send audio to OpenAI when needed for a request. OpenAI bills transcription to this key." +
         (p.hooked
           ? ""
           : "\n\nA session that fails on OpenAI's side does not tell me until you set up the webhook (🔔 Webhook): until then, if no answer comes, check the logs on platform.openai.com.")
@@ -244,17 +244,17 @@ const en = {
   buttonOpenAIKey: "🔑 Send the API key",
   buttonOpenAIAudio: (enabled: boolean) => `${enabled ? "☑" : "☐"} Transcribe with OpenAI API`,
   openaiKeyAsk:
-    "Send your OpenAI API key (<code>sk-proj-…</code> or <code>sk-svcacct-…</code>). I delete the message right away and keep the key encrypted.",
+    "Send your OpenAI API key (<code>sk-proj-…</code> or <code>sk-svcacct-…</code>). I delete the message right away and keep the key encrypted. Use a project you control or whose key owner you trust: they can access all of your Agents API sessions and their data, including Telegram content shared with them.",
   openaiKeyNote: "Waiting for the key.",
   buttonChatModel: (model: string) => `💬 Chat: ${model}`,
   buttonTaskModel: (model: string) => `🛠 Tasks: ${model}`,
   modelPicker: (kind: "chat" | "task"): string =>
     kind === "chat"
-      ? "The model for the chat session: it talks, reads Telegram and starts tasks."
-      : "The model for task sessions: research, code, many-step work.",
+      ? "Model family for chat sessions. New turns use the latest version available to this project."
+      : "Model family for task sessions. New turns use the latest version available to this project.",
   modelSet: "Saved.",
   confirmDeleteOpenAI:
-    "Remove the OpenAI key here? I will stop starting sessions with it. Revoke it on platform.openai.com too.",
+    "Remove the OpenAI key here? I will stop using it for new work and use it only to delete existing sessions. OpenAI may delay deletion while a session is active. Keep the key valid until those sessions disappear from your project.",
   openaiSaved: (deleted: boolean) =>
     "✅ Saved your OpenAI key, kept only encrypted" +
     (deleted ? ", and I deleted your message." : "."),
@@ -341,7 +341,8 @@ const en = {
   buttonCodexModel: (model: string | null) => `🧠 Model: ${model ?? "default"}`,
   buttonWorkdir: "📁 Working directory",
   buttonCodexSetup: "🔌 Sign Codex in",
-  codexModelPicker: "The model Codex runs with. «Default»: whatever Codex picks itself.",
+  codexModelPicker:
+    "Pick a model family. The relay uses the latest version available in Codex. «Default» follows Codex’s own selection.",
   buttonDefaultModel: "Codex's default",
   workdirAsk:
     "Send the directory Codex works in on the relay's machine: an absolute path or one under <code>~</code>, like <code>~/projects</code>. Sandboxed runs do not use it.",
@@ -850,7 +851,7 @@ const ru: Texts = {
     "<b>OpenAI</b>\n\nЯ запускаю сессии в Agents API от OpenAI с твоим API-ключом: чат-сессия отвечает и делает быстрые проверки на своей машине, а работу подольше отдаёт сессии-задаче. Платишь OpenAI по факту: сообщение в чате на terra — примерно $0.02–0.05, задача на sol — $0.3–1.5 (terra $1/$5, sol $2/$10 за 1M токенов на вход/выход), плюс то, что OpenAI берёт за машины.\n\n" +
     (p.state === "set"
       ? `✅ Ключ задан ${p.since}.\nЧат: <code>${escapeHtml(p.chatModel)}</code>, задачи: <code>${escapeHtml(p.taskModel)}</code>.` +
-        "\n\nС включённой расшифровкой твои голосовые уходят в OpenAI, как и запись, которую ты мне пересылаешь или на которую отвечаешь с просьбой. Оплата идёт с этого ключа." +
+        "\n\nЕсли включить расшифровку, любой подключённый ассистент сможет отправить запись в OpenAI, когда это нужно для запроса. Расшифровка оплачивается с этого ключа." +
         (p.hooked
           ? ""
           : "\n\nЕсли сессия упала на стороне OpenAI, я не узнаю об этом, пока ты не настроишь вебхук (🔔 Вебхук): до тех пор, если ответа нет, посмотри логи на platform.openai.com.")
@@ -860,17 +861,17 @@ const ru: Texts = {
   buttonOpenAIKey: "🔑 Прислать API-ключ",
   buttonOpenAIAudio: (enabled) => `${enabled ? "☑" : "☐"} Расшифровка через OpenAI API`,
   openaiKeyAsk:
-    "Пришли свой API-ключ OpenAI (<code>sk-proj-…</code> или <code>sk-svcacct-…</code>). Я сразу удалю сообщение, а ключ сохраню только в зашифрованном виде.",
+    "Пришли свой API-ключ OpenAI (<code>sk-proj-…</code> или <code>sk-svcacct-…</code>). Я сразу удалю сообщение, а ключ сохраню в зашифрованном виде. Используй свой проект или доверяй владельцу ключа: у него есть доступ ко всем твоим сессиям Agents API и их данным, включая всё, что попало туда из Telegram.",
   openaiKeyNote: "Жду ключ.",
   buttonChatModel: (model) => `💬 Чат: ${model}`,
   buttonTaskModel: (model) => `🛠 Задачи: ${model}`,
   modelPicker: (kind) =>
     kind === "chat"
-      ? "Модель чат-сессии: она общается, читает Telegram и запускает задачи."
-      : "Модель сессий-задач: исследования, код, многошаговая работа.",
+      ? "Семейство моделей для чат-сессий. Новый ход использует последнюю версию, доступную проекту."
+      : "Семейство моделей для задач. Новый ход использует последнюю версию, доступную проекту.",
   modelSet: "Сохранено.",
   confirmDeleteOpenAI:
-    "Удалить ключ OpenAI отсюда? Я перестану запускать с ним сессии. Отзови его и на platform.openai.com.",
+    "Удалить ключ OpenAI отсюда? Я перестану запускать с ним новые задачи и использую его только для удаления старых сессий. OpenAI может отложить удаление активной сессии. Оставь ключ действующим, пока эти сессии не исчезнут из проекта.",
   openaiSaved: (deleted) =>
     "✅ Ключ OpenAI сохранён, только в зашифрованном виде" +
     (deleted ? ", а твоё сообщение я удалил." : "."),
@@ -948,7 +949,8 @@ const ru: Texts = {
   buttonCodexModel: (model) => `🧠 Модель: ${model ?? "по умолчанию"}`,
   buttonWorkdir: "📁 Рабочая папка",
   buttonCodexSetup: "🔌 Вход в Codex",
-  codexModelPicker: "Модель, на которой работает Codex. «По умолчанию» — какую выберет сам Codex.",
+  codexModelPicker:
+    "Выбери семейство моделей. Relay подберёт последнюю доступную Codex версию. «По умолчанию» оставляет выбор самому Codex.",
   buttonDefaultModel: "По умолчанию Codex",
   workdirAsk:
     "Пришли папку, в которой Codex работает на машине relay: абсолютный путь или путь под <code>~</code>, например <code>~/projects</code>. Запуски в песочнице её не используют.",

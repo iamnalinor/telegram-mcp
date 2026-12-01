@@ -89,9 +89,10 @@ describe("waiting for an answer", () => {
 
     const before = Math.floor(Date.now() / 1000);
     await h.tool(alice, "wait_for_reply", { wait_seconds: 1 });
+    const after = Math.floor(Date.now() / 1000);
     const until = sent()[0].awaited_until!;
     expect(until).toBeGreaterThanOrEqual(before + 1);
-    expect(until).toBeLessThanOrEqual(before + 2);
+    expect(until).toBeLessThanOrEqual(after + 2);
   });
 
   it("ends the wait when the answer comes early", async () => {

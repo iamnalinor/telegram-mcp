@@ -1,14 +1,21 @@
 /**
  * Turn a Telegram message into the row we keep.
  *
- * Text and caption are one field; every kind of attachment collapses into
- * one file slot (the largest photo size, the document, the voice note…); and
+ * Text and caption are one field. An attachment has one entry per file
+ * (the largest photo size, the document, the voice note…). The rest of
  * the things a model will want to filter on — was the bot mentioned, which
  * forum topic, what is it replying to — are worked out once, here.
  */
 
-import { BOT_ACCOUNT, type StoredMessage } from "../store";
-import { displayName, type Message, type MessageEntity, type User } from "../telegram/types";
+import { BOT_ACCOUNT, type StoredAttachment, type StoredMessage } from "../store";
+import {
+  displayName,
+  type FileBase,
+  type Message,
+  type MessageEntity,
+  type PhotoSize,
+  type User,
+} from "../telegram/types";
 
 export interface BotIdentity {
   id: number;
@@ -30,95 +37,129 @@ const RICH_TEXT_LIMIT = 20_000;
  * there and keeps the strings: blocks on lines of their own, a table's row on
  * one line, inline pieces run together.
  */
-export function richText(value: unknown, join = "\n", depth = 0): string {
+export function richText(value: unknown, links = false, join = "\n", depth = 0): string {
   if (typeof value === "string") return value;
   if (!value || typeof value !== "object" || depth > 24) return "";
+  const read = (part: unknown, separator = "") => richText(part, links, separator, depth + 1);
   if (Array.isArray(value)) {
     const row = join === "\n" && value.every((item) => Array.isArray(item)) ? " | " : join;
     return value
-      .map((item) => richText(item, Array.isArray(item) ? row : join, depth + 1))
+      .map((item) => read(item, Array.isArray(item) ? row : join))
       .filter(Boolean)
       .join(join);
   }
   const node = value as Record<string, unknown>;
-  const credit = richText(node.credit, "", depth + 1);
+  const credit = read(node.credit);
+  const label = read(node.text);
+  if (links && node.type === "url" && typeof node.url === "string" && node.url !== label) {
+    return label ? `${label} (${node.url})` : node.url;
+  }
   return [
-    richText(node.label, "", depth + 1),
-    richText(node.summary, "", depth + 1),
-    richText(node.text, "", depth + 1),
+    read(node.label),
+    read(node.summary),
+    label,
     // A formula's LaTeX; a custom emoji's plain emoji.
     typeof node.expression === "string" ? `$${node.expression}$` : "",
-    richText(node.alternative_text, "", depth + 1),
-    richText(node.cells, "\n", depth + 1),
-    richText(node.items, "\n", depth + 1),
-    richText(node.blocks, "\n", depth + 1),
+    read(node.alternative_text),
+    read(node.cells, "\n"),
+    read(node.items, "\n"),
+    read(node.blocks, "\n"),
     // A row of buttons, or one button inline: their labels.
-    richText(node.buttons, " | ", depth + 1),
-    richText(node.button, "", depth + 1),
-    richText(node.caption, "", depth + 1),
+    read(node.buttons, " | "),
+    read(node.button),
+    read(node.caption),
     credit && `— ${credit}`,
   ]
     .filter(Boolean)
     .join(join === "" ? "" : " ");
 }
 
-interface FileInfo {
-  kind: string;
-  id: string;
-  name: string | null;
-  mime: string | null;
-  size: number | null;
+const EXTENSIONS: Record<string, string> = {
+  photo: "jpg",
+  video: "mp4",
+  animation: "mp4",
+  audio: "mp3",
+  voice: "ogg",
+  video_note: "mp4",
+  sticker: "webp",
+  live_photo: "mp4",
+};
+
+function largestPhoto(sizes: PhotoSize[] | undefined): FileBase | undefined {
+  if (!Array.isArray(sizes) || !sizes.length) return;
+  const largest = sizes.reduce((best, size) =>
+    size.width * size.height > best.width * best.height ? size : best,
+  );
+  return { ...largest, mime_type: "image/jpeg" };
 }
 
-function fileOf(message: Message): FileInfo | null {
-  if (message.document) {
-    const d = message.document;
-    return {
-      kind: "document",
-      id: d.file_id,
-      name: d.file_name ?? null,
-      mime: d.mime_type ?? null,
-      size: d.file_size ?? null,
-    };
+type Media = [kind: string, file: FileBase | undefined];
+
+/** List items, quotes, collages, slideshows and details can contain blocks. */
+function* richMedia(value: unknown): Generator<Media> {
+  if (Array.isArray(value)) {
+    for (const item of value) yield* richMedia(item);
+    return;
   }
-  if (message.photo?.length) {
-    const largest = message.photo.reduce((best, size) =>
-      size.width * size.height > best.width * best.height ? size : best,
-    );
-    return {
-      kind: "photo",
-      id: largest.file_id,
-      name: `photo_${message.message_id}.jpg`,
-      mime: "image/jpeg",
-      size: largest.file_size ?? null,
-    };
+  if (!value || typeof value !== "object") return;
+  const block = value as Record<string, unknown>;
+  switch (block.type) {
+    case "photo":
+      yield ["photo", largestPhoto(block.photo as PhotoSize[] | undefined)];
+      break;
+    case "voice_note":
+      yield ["voice", block.voice_note as FileBase | undefined];
+      break;
+    case "animation":
+    case "audio":
+    case "document":
+    case "video":
+      yield [block.type, block[block.type] as FileBase | undefined];
+      break;
   }
-  const simple: [string, Message[keyof Message] | undefined, string][] = [
-    ["video", message.video, "mp4"],
-    ["animation", message.animation, "mp4"],
-    ["audio", message.audio, "mp3"],
-    ["voice", message.voice, "ogg"],
-    ["video_note", message.video_note, "mp4"],
-    ["sticker", message.sticker, "webp"],
+  yield* richMedia(block.blocks);
+  yield* richMedia(block.items);
+}
+
+function filesOf(message: Message): StoredAttachment[] {
+  const media: Media[] = [
+    // Telegram repeats an animation as a document for older clients.
+    ["document", message.animation ? undefined : message.document],
+    ["photo", largestPhoto(message.photo)],
+    ["video", message.video],
+    ["animation", message.animation],
+    ["audio", message.audio],
+    ["voice", message.voice],
+    ["video_note", message.video_note],
+    ["sticker", message.sticker],
+    ["live_photo", message.live_photo],
+    ["photo", message.photo?.length ? undefined : largestPhoto(message.live_photo?.photo)],
+    ...richMedia(message.rich_message?.blocks),
   ];
-  if (message.live_photo) simple.push(["live_photo", message.live_photo, "mp4"]);
-  for (const [kind, value, extension] of simple) {
-    if (!value || typeof value !== "object" || !("file_id" in value)) continue;
-    const file = value as {
-      file_id: string;
-      file_name?: string;
-      mime_type?: string;
-      file_size?: number;
-    };
-    return {
-      kind,
-      id: file.file_id,
-      name: file.file_name ?? `${kind}_${message.message_id}.${extension}`,
-      mime: file.mime_type ?? null,
-      size: file.file_size ?? null,
-    };
+  for (const item of message.paid_media?.paid_media ?? []) {
+    if (item.type === "photo") media.push(["photo", largestPhoto(item.photo)]);
+    if (item.type === "video") media.push(["video", item.video]);
+    if (item.type === "live_photo") {
+      media.push(["photo", largestPhoto(item.live_photo.photo)], ["live_photo", item.live_photo]);
+    }
   }
-  return null;
+
+  const files: StoredAttachment[] = [];
+  for (const [kind, file] of media) {
+    if (!file?.file_id) continue;
+    const extension = EXTENSIONS[kind];
+    const suffix = files.length ? `_${files.length + 1}` : "";
+    files.push({
+      file_kind: kind,
+      file_id: file.file_id,
+      file_name:
+        file.file_name ??
+        (extension ? `${kind}_${message.message_id}${suffix}.${extension}` : null),
+      file_mime: file.mime_type ?? null,
+      file_size: file.file_size ?? null,
+    });
+  }
+  return files;
 }
 
 /** Text for messages that carry none of their own, so search and listings still say something. */
@@ -181,13 +222,13 @@ export function hasContent(message: Message): boolean {
   return Boolean(
     message.text ||
     message.caption ||
-    fileOf(message) ||
     message.location ||
     message.contact ||
     message.poll ||
     message.checklist ||
     message.rich_message ||
-    message.widget,
+    message.widget ||
+    filesOf(message).length,
   );
 }
 
@@ -255,11 +296,13 @@ export function tagsBot(message: Message, bot: BotIdentity): boolean {
 }
 
 /** What the message says: its text or caption, or a rich message's blocks read as text. */
-export function bodyOf(message: Message): string {
+export function bodyOf(message: Message, links = false): string {
   return (
     message.text ??
     message.caption ??
-    (message.rich_message ? richText(message.rich_message.blocks).slice(0, RICH_TEXT_LIMIT) : "")
+    (message.rich_message
+      ? richText(message.rich_message.blocks, links).slice(0, RICH_TEXT_LIMIT)
+      : "")
   );
 }
 
@@ -292,9 +335,9 @@ function senderOf(message: Message): {
  *   the bot sent for them are marked as sent by them.
  */
 export function toStored(message: Message, bot: BotIdentity, owner?: number): StoredMessage {
-  const file = fileOf(message);
+  const [file, ...extra] = filesOf(message);
   const sender = senderOf(message);
-  const body = bodyOf(message);
+  const body = bodyOf(message, true);
   const text = body || describeNonText(message);
   const viaBot =
     owner !== undefined && message.from?.id === owner && message.sender_business_bot?.id === bot.id;
@@ -316,11 +359,16 @@ export function toStored(message: Message, bot: BotIdentity, owner?: number): St
     mentions_bot: owner === undefined && mentionsBot(message, bot),
     outgoing: message.from?.id === (owner ?? bot.id),
     // A widget has no file to fetch; its kind alone says what the message is.
-    file_kind: file?.kind ?? (message.widget ? "widget" : null),
-    file_id: file?.id ?? null,
-    file_name: file?.name ?? null,
-    file_mime: file?.mime ?? null,
-    file_size: file?.size ?? null,
+    file_kind: file?.file_kind ?? (message.widget ? "widget" : null),
+    file_id: file?.file_id ?? null,
+    file_name: file?.file_name ?? null,
+    file_mime: file?.file_mime ?? null,
+    file_size: file?.file_size ?? null,
+    file_attachments:
+      message.rich_message || message.live_photo || message.paid_media || extra.length
+        ? JSON.stringify(extra)
+        : null,
+    is_rich: Boolean(message.rich_message),
     buttons: null,
     mark_choice: false,
     sent_by: viaBot ? owner : null,

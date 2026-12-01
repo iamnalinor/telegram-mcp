@@ -110,7 +110,7 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
         'wait_for_session later. expect_answer false sends a notice that needs no answer ("done, the PR is ' +
         "merged\") and returns once queued. A Claude Code session needs the user's " +
         "relay: if it is down, the result says so — tell whoever asked. Only for the user, or for others as far " +
-        "as the Trust section of that chat's memory allows.",
+        "as the Trust section of that chat's memory allows. Messages to isolated Codex threads stay isolated.",
       inputSchema: z.object({
         to: z
           .string()
@@ -267,6 +267,9 @@ export function registerSessionTools(server: McpServer, ctx: ToolContext): void 
     },
     async (args) => {
       try {
+        if (ctx.session && (await ctx.store.getJob(args.ask))?.target_session !== ctx.session) {
+          throw new ToolError(`There is no open ask "${args.ask}" for this session.`);
+        }
         if (!(await ctx.store.answerJob(args.ask, args.text))) {
           throw new ToolError(
             `There is no open ask "${args.ask}": it was answered already, it was a notice that needs no answer, or it never existed.`,
@@ -340,7 +343,9 @@ async function waitAnswer(ctx: ToolContext, ask: string, seconds: number): Promi
   const deadline = Date.now() + seconds * 1000;
   for (;;) {
     const job = await ctx.store.getJob(ask);
-    if (!job) throw new ToolError(`There is no ask "${ask}".`);
+    if (!job || (ctx.session && job.from_session !== ctx.session)) {
+      throw new ToolError(`There is no ask "${ask}" from this session.`);
+    }
     if (!job.wants_answer) return `${ask} was a notice: no answer will come.`;
     if (job.answer !== null) {
       const fence = new Fence(ctx.user, [job.answer]);

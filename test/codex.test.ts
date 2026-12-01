@@ -41,9 +41,9 @@ async function press(data: string, from = ALICE) {
   return { screen: h.telegram.called("editMessageText").at(-1)?.params, response };
 }
 
-const poll = async (runners = "claude,codex,codex-sandbox") =>
+const poll = async (runners = "claude,codex,codex-sandbox", models = "") =>
   (
-    await h.fetch(`/relay/jobs?runners=${runners}`, {
+    await h.fetch(`/relay/jobs?runners=${runners}&models=${models}`, {
       headers: { authorization: `Bearer ${relay}` },
     })
   ).json<Job[]>();
@@ -188,9 +188,11 @@ describe("a start", () => {
     expect(JSON.stringify(screen!.reply_markup)).toContain("✓ Codex's default");
     await press("m:cxn:1");
     ({ screen } = await press("m:cx"));
-    expect(String(screen!.text)).toContain("Model: <code>gpt-6.1-sol</code>");
+    expect(String(screen!.text)).toContain("Model: <code>sol</code>");
     await h.say(dm(ALICE), ALICE, "plan my week");
-    expect((await poll())[0].model).toBe("gpt-6.1-sol");
+    expect((await poll(undefined, "gpt-6.2-sol,gpt-6.10-sol,gpt-7-sol-preview"))[0].model).toBe(
+      "gpt-6.10-sol",
+    );
   });
 
   it("fails at once, with no other provider, when the relay is gone", async () => {
@@ -392,6 +394,56 @@ describe("a run's own token", () => {
       expect_answer: false,
       session: mine.session,
       on_behalf_of: "user",
+    });
+    expect(asked.isError).toBe(true);
+    expect(asked.text).toContain("different sandbox mode");
+    expect(await poll()).toEqual([]);
+  });
+
+  it("lets the owner's unsandboxed session ask an isolated session inside its own box", async () => {
+    const { mine, bobs } = await twoThreads();
+    await post(bobs.id, { ok: true, thread: "0199a0b1-0002" });
+    const asked = await h.tool(mine.token!, "message_session", {
+      to: bobs.session,
+      text: "How is your research going?",
+      expect_answer: true,
+      wait_seconds: 0,
+    });
+    expect(asked.isError).toBe(false);
+    const [resume] = await poll();
+    expect(resume).toMatchObject({
+      runner: "codex-resume",
+      sandbox: "read-only",
+      thread: "0199a0b1-0002",
+    });
+    const ask = resume.id;
+    expect((await h.tool(mine.token!, "answer_session", { ask, text: "spoof" })).isError).toBe(
+      true,
+    );
+    expect(
+      (await h.tool(resume.token!, "answer_session", { ask, text: "Still researching" })).isError,
+    ).toBe(false);
+    expect(
+      (await h.tool(mine.token!, "wait_for_session", { ask, wait_seconds: 1 })).text,
+    ).toContain("Still researching");
+  });
+
+  it("keeps an owner-origin isolated session isolated after the sandbox policy changes", async () => {
+    await h.say(dm(ALICE), ALICE, "Start outside");
+    const [outside] = await poll();
+    await post(outside.id, { ok: true, thread: "0199a0b1-0001" });
+    await press("m:cxs:all");
+    await h.addBot(TEAM, ALICE);
+    h.telegram.members.set(`${TEAM.id}:${ALICE.id}`, "member");
+    await press(`m:gc:${TEAM.id}`);
+    await h.say(TEAM, ALICE, "@test_mcp_bot Start inside");
+    const [inside] = await poll();
+    expect(inside.sandbox).toBe("read-only");
+    await press("m:cxs:none");
+    const asked = await h.tool(inside.token!, "message_session", {
+      to: outside.session,
+      text: "Can you change the worktree?",
+      expect_answer: false,
     });
     expect(asked.isError).toBe(true);
     expect(asked.text).toContain("different sandbox mode");

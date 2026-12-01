@@ -126,6 +126,13 @@ export const memoryHashArg = z
 
 export const messageIdArg = z.number().int().positive().describe("Message id (the #number).");
 
+export const attachmentArg = z
+  .number()
+  .int()
+  .positive()
+  .optional()
+  .describe("Attachment number as shown by get_message. Defaults to the first.");
+
 export const topicArg = z
   .number()
   .int()

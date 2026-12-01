@@ -27,6 +27,7 @@ import { messageLink } from "./links";
 import { untrustedNote, type UserRef } from "./prompts";
 import {
   BOT_ACCOUNT,
+  messageAttachments,
   refKey,
   type ChatRef,
   type PressRow,
@@ -114,6 +115,7 @@ function authored(message: StoredMessage): string[] {
     message.via_bot,
     message.file_name,
     message.file_mime,
+    message.file_attachments ?? null,
     message.buttons,
     message.agent ?? null,
   ].filter((part): part is string => part !== null);
@@ -321,10 +323,15 @@ export class Renderer {
       }
     }
     for (const item of items) {
-      if (!item.file_id) continue;
-      lines.push(
-        `  📎 ${items.length > 1 ? `#${item.message_id} ` : ""}${item.file_name ?? item.file_kind} (${humanSize(item.file_size)}, ${item.file_kind}${item.file_mime ? `, ${item.file_mime}` : ""})`,
-      );
+      const files = messageAttachments(item);
+      files.forEach((file, index) => {
+        const id = items.length > 1 ? `#${item.message_id} ` : "";
+        const number = files.length > 1 ? `attachment ${index + 1}: ` : "";
+        const mime = file.file_mime ? `, ${file.file_mime}` : "";
+        lines.push(
+          `  📎 ${id}${number}${file.file_name ?? file.file_kind} (${humanSize(file.file_size)}, ${file.file_kind}${mime})`,
+        );
+      });
     }
     if (message.album && items.length === 1 && !options.full) {
       lines.push("  (part of an album: get_message shows all of it)");

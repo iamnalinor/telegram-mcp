@@ -8,7 +8,13 @@
  */
 
 import { codex } from "../agents/codex";
-import { loadOpenAI, MODELS, openai, saveOpenAI } from "../agents/openai";
+import {
+  loadOpenAI,
+  maintainAgentSessions,
+  OPENAI_DEFAULTS,
+  openai,
+  saveOpenAI,
+} from "../agents/openai";
 import { isOwner, ownerConnected } from "../context";
 import { fire, firePayload, loadRoutine, parseRoutine, saveRoutine } from "../routine";
 import { openaiKey, TOO_LONG, webhookSecret } from "../secrets";
@@ -174,18 +180,32 @@ export async function handleSecret(
   }
   if (key) {
     const config = await loadOpenAI(ctx.store, ctx.config.secretKey, user.id);
+    const replacing = config === "broken" || (typeof config !== "string" && config.key !== key);
     try {
       // A new key keeps the models chosen before.
-      await saveOpenAI(ctx.store, ctx.config.secretKey, user.id, {
-        ...(typeof config === "string" ? { chatModel: MODELS[0], taskModel: MODELS[1] } : config),
-        key,
-      });
+      await saveOpenAI(
+        ctx.store,
+        ctx.config.secretKey,
+        user.id,
+        {
+          ...(typeof config === "string" ? OPENAI_DEFAULTS : config),
+          key,
+        },
+        replacing,
+      );
     } catch (error) {
       console.error(
         JSON.stringify({ event: "openai_save_failed", user: user.id, error: String(error) }),
       );
       await say(ctx, message.chat.id, t.openaiNotSaved + after);
       return null;
+    }
+    if (replacing) {
+      const cleanup = maintainAgentSessions(ctx, user.id, 0).catch((error: unknown) =>
+        console.error(JSON.stringify({ event: "openai_retirement_failed", error: String(error) })),
+      );
+      if (ctx.defer) ctx.defer(cleanup);
+      else await cleanup;
     }
     const active = (await ctx.store.getOwner())?.active_provider ?? null;
     await say(ctx, message.chat.id, t.openaiSaved(deleted) + after);

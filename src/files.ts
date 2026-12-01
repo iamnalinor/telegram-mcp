@@ -12,11 +12,11 @@
  */
 
 import { AccessError, type ChatView } from "./access";
-import { randomId, sign, verify } from "./crypto";
+import { randomId, sha256Base64Url, sign, verify } from "./crypto";
 import { isOwner } from "./context";
 import { humanSize } from "./format";
 import { allow, clientIp, tooManyRequests } from "./limits";
-import type { StoredMessage } from "./store";
+import { messageAttachments, type StoredAttachment, type StoredMessage } from "./store";
 import {
   MAX_DOWNLOAD_BYTES,
   MAX_PHOTO_BYTES,
@@ -71,7 +71,12 @@ interface FileBlob {
   v: number;
   c: number;
   m: number;
+  /** One-based index and hash of the selected file. Older links name only the message. */
+  a?: number;
+  h?: string;
 }
+
+type SelectedAttachment = StoredMessage & StoredAttachment;
 
 export async function uploadLink(
   ctx: ToolContext,
@@ -104,7 +109,11 @@ export async function uploadLink(
   return `${ctx.origin}/upload/${blob}`;
 }
 
-export async function downloadLink(ctx: ToolContext, message: StoredMessage): Promise<string> {
+export async function downloadLink(
+  ctx: ToolContext,
+  message: SelectedAttachment,
+  index?: number,
+): Promise<string> {
   const blob = await sign<FileBlob>(
     ctx.config.signingKey,
     "file",
@@ -113,6 +122,8 @@ export async function downloadLink(ctx: ToolContext, message: StoredMessage): Pr
       v: (await ctx.store.getOwner())?.token_version ?? 0,
       c: message.chat_id,
       m: message.message_id,
+      a: index,
+      h: await sha256Base64Url(message.file_id),
     },
     DOWNLOAD_TTL,
   );
@@ -235,7 +246,12 @@ export async function handleUpload(
   }
 }
 
-export async function attachment(ctx: ToolContext, chatId: number, messageId: number) {
+export async function attachment(
+  ctx: ToolContext,
+  chatId: number,
+  messageId: number,
+  index = 1,
+): Promise<SelectedAttachment> {
   const chat = await ctx.access.resolve(chatId, "read");
   const message = await ctx.store.getMessage(chat, messageId);
   if (!message || message.date < chat.visible_from) {
@@ -243,8 +259,14 @@ export async function attachment(ctx: ToolContext, chatId: number, messageId: nu
       `Message #${messageId} is not stored (older than retention, or never seen).`,
     );
   }
-  if (!message.file_id) throw new AccessError(`Message #${messageId} has no attachment.`);
-  return message;
+  const files = messageAttachments(message);
+  if (!files.length) throw new AccessError(`Message #${messageId} has no attachment.`);
+  const selected = files[index - 1];
+  if (!selected) {
+    const count = files.length === 1 ? "1 attachment" : `${files.length} attachments`;
+    throw new AccessError(`Message #${messageId} has ${count}. No attachment ${index}.`);
+  }
+  return { ...message, ...selected };
 }
 
 export async function handleDownload(
@@ -264,12 +286,15 @@ export async function handleDownload(
   if (!ctx || !(await stillValid(ctx, link.u, link.v))) {
     return plain("This download link was revoked. Ask for a new one.", 403);
   }
-  let message: StoredMessage;
+  let message: SelectedAttachment;
   try {
-    message = await attachment(ctx, link.c, link.m);
+    message = await attachment(ctx, link.c, link.m, link.a);
   } catch (error) {
     if (error instanceof AccessError) return plain(error.message, 403);
     throw error;
+  }
+  if (link.h && (await sha256Base64Url(message.file_id)) !== link.h) {
+    return plain("This attachment changed. Ask for a new download link.", 403);
   }
   if (message.file_size && message.file_size > MAX_DOWNLOAD_BYTES) {
     return plain(
@@ -279,7 +304,7 @@ export async function handleDownload(
   }
 
   try {
-    const { response } = await ctx.api.download(message.file_id!);
+    const { response } = await ctx.api.download(message.file_id);
     const name = message.file_name ?? `${message.file_kind}`;
     const headers = new Headers({
       "content-type":

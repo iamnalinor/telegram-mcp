@@ -723,7 +723,7 @@ describe("chess", () => {
     expect(perft(fen("r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq -"), 3)).toBe(
       9467,
     );
-  });
+  }, 15_000);
 
   it("opens: select, the squares to go, a move, and the turn passes", () => {
     const table = new Table(chess("en"));

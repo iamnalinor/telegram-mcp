@@ -25,6 +25,7 @@
  * passed on, in src/bot/fallback.ts.
  */
 
+import { modelFamily, resolveModel } from "./agents/models";
 import type { BotContext } from "./bot/context";
 import { texts } from "./bot/texts";
 import { nowSeconds, randomId, sha256Base64Url } from "./crypto";
@@ -204,6 +205,7 @@ export async function handleRelay(
       MAX_WAIT_SECONDS,
       Math.max(0, Math.floor(Number(params.get("wait")) || 0)),
     );
+    const models = (params.get("models") ?? "").slice(0, 2048).split(",");
     const deadline = Date.now() + wait * 1000;
     for (;;) {
       // A relay that hung up (restarted, say) must not be handed a job it will never see.
@@ -217,28 +219,37 @@ export async function handleRelay(
         const ctx = jobs.some((job) => job.runner !== "claude-continue") ? await botFor() : null;
         return Response.json(
           await Promise.all(
-            jobs.map(async (job) => ({
-              id: job.id,
-              runner: job.runner,
-              session: job.target_session,
-              text: job.body,
-              // As queued: a job keeps the sandbox and directory it was enqueued with.
-              ...(job.params ? (JSON.parse(job.params) as object) : {}),
-              ...(job.runner === "codex-resume" ? { thread: job.thread } : {}),
-              // A Codex run's own MCP token, bound to its session, for as long as the run may last.
-              ...(ctx && job.runner !== "claude-continue"
-                ? {
-                    token: (
-                      await mintSessionToken(
-                        ctx,
-                        owner.user_id,
-                        job.target_session,
-                        CODEX_TAKEN_SECONDS,
-                      )
-                    ).token,
-                  }
-                : {}),
-            })),
+            jobs.map(async (job) => {
+              const settings = job.params
+                ? (JSON.parse(job.params) as { modelFamily?: string; model?: string | null })
+                : {};
+              if (settings.modelFamily && modelFamily(settings.modelFamily)) {
+                settings.model = resolveModel(settings.modelFamily, models);
+              }
+              await store.touchAgentSession(job.target_session);
+              return {
+                id: job.id,
+                runner: job.runner,
+                session: job.target_session,
+                text: job.body,
+                // As queued: a job keeps the sandbox and directory it was enqueued with.
+                ...settings,
+                ...(job.runner === "codex-resume" ? { thread: job.thread } : {}),
+                // A Codex run's own MCP token, bound to its session, for as long as the run may last.
+                ...(ctx && job.runner !== "claude-continue"
+                  ? {
+                      token: (
+                        await mintSessionToken(
+                          ctx,
+                          owner.user_id,
+                          job.target_session,
+                          CODEX_TAKEN_SECONDS,
+                        )
+                      ).token,
+                    }
+                  : {}),
+              };
+            }),
           ),
         );
       }
@@ -273,6 +284,7 @@ export async function handleRelay(
     error: report.ok === true ? null : errorOf(report.error),
   });
   if (!job) return new Response(null, { status: 404 });
+  await store.touchAgentSession(job.target_session);
   // The thread may come only with the report, if the relay could not tell it sooner.
   if (job.runner === "codex-start" && thread) {
     await store.setAgentThread(job.target_session, thread);

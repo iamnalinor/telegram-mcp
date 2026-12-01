@@ -11,12 +11,13 @@ import { uploadLink } from "../files";
 import { Fence, formatTime, person } from "../format";
 import { markdownToHtml } from "../markdown";
 import { GROUP_NOTE, type UserRef } from "../prompts";
-import type { PressRow, StoredMessage } from "../store";
+import { messageAttachments, type PressRow, type StoredMessage } from "../store";
 import type { Message } from "../telegram/types";
 import {
   actIn,
   agentArg,
   asBot,
+  attachmentArg,
   buttonsArg,
   chatArg,
   formatArg,
@@ -173,10 +174,12 @@ function describeAnswer(
   }
   const message = answer.message;
   const who = person(message.from_name, message.from_username, message.from_id, user.id);
-  const file = message.file_id
-    ? `\n[attachment: ${message.file_name ?? message.file_kind} — get_file chat ${message.chat_id} message ${message.message_id}]`
-    : "";
-  const body = `${who}: ${message.text}${file}`;
+  const files = messageAttachments(message);
+  const attachments = files.map((file, index) => {
+    const number = files.length > 1 ? ` ${index + 1}` : "";
+    return `\n[attachment${number}: ${file.file_name ?? file.file_kind} — get_file chat ${message.chat_id} message ${message.message_id}${number ? ` attachment${number}` : ""}]`;
+  });
+  const body = `${who}: ${message.text}${attachments.join("")}`;
   const fence = new Fence(user, [body]);
   return (
     `Answer #${message.message_id}, ${formatTime(message.date)} UTC. ${fence.note()}\n` +
@@ -471,7 +474,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
       title: "Send several photos or files as one album",
       description:
         "Group 2–10 photos/videos (or 2–10 documents) into one album. Items are files already in Telegram — " +
-        "attachments of stored messages, by message id — or public URLs Telegram can fetch. To upload new files, " +
+        "attachments of stored messages, by message id and attachment number — or public URLs Telegram can fetch. To upload new files, " +
         `send them one by one with create_upload_url. ${GROUP_NOTE}`,
       inputSchema: z.object({
         items: z
@@ -484,6 +487,7 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
                 .optional()
                 .describe("A stored message with a photo/video/document."),
               from_chat: chatArg.describe('Chat of that message. Default: "me".'),
+              attachment: attachmentArg,
               url: z.string().url().optional().describe("Or a public https URL."),
               kind: z
                 .enum(["photo", "video", "document"])
@@ -514,16 +518,22 @@ export function registerSendTools(server: McpServer, ctx: ToolContext): void {
             const from = await ctx.access.resolve(item.from_chat, "read");
             notPersonal(from, "the bot cannot carry a personal chat's files elsewhere.");
             const stored = await ctx.store.getMessage(from, item.message_id);
-            if (!stored?.file_id || stored.date < from.visible_from) {
+            if (!stored || stored.date < from.visible_from) {
               throw new ToolError(`Message #${item.message_id} has no stored attachment.`);
             }
-            const kind = stored.file_kind ?? "";
+            const file = messageAttachments(stored)[(item.attachment ?? 1) - 1];
+            if (!file) {
+              throw new ToolError(
+                `Message #${item.message_id} has no attachment ${item.attachment ?? 1}.`,
+              );
+            }
+            const kind = file.file_kind;
             if (!["photo", "video", "document", "audio"].includes(kind)) {
               throw new ToolError(
                 `Message #${item.message_id} holds a ${kind}; albums take photos, videos, documents or audio only.`,
               );
             }
-            media.push({ type: kind, media: stored.file_id, caption: item.caption });
+            media.push({ type: kind, media: file.file_id, caption: item.caption });
           } else if (item.url) {
             media.push({ type: item.kind ?? "photo", media: item.url, caption: item.caption });
           } else {

@@ -22,6 +22,12 @@ function userLabel(user: UserRef): string {
   return `id ${user.id}`;
 }
 
+export const TRANSCRIPTION_GUIDANCE =
+  "Decide what to transcribe from the request and context. The owner's own voice note is a request even without a caption. " +
+  "For others, check what the owner permits in chat memory: if they may ask questions, you may transcribe their spoken question to answer it. " +
+  "Leave incidental recordings alone. For transcription the request or context justifies, prefer transcribe_file when available (paid OpenAI API). Otherwise, consider GigaAM when context suggests Russian " +
+  "or faster-whisper otherwise. Use upstream install instructions in a separate environment and choose settings for the available hardware.";
+
 export function instructions(p: {
   retentionDays: number;
   botUsername: string;
@@ -39,6 +45,9 @@ When to use it
 
 Decisions while the user is away
 - ask_user sends a question with answer buttons and waits for the press (or a typed reply). If it returns no answer yet, call wait_for_reply again, or continue with work that does not depend on the answer — never assume an answer.
+
+Audio
+${TRANSCRIPTION_GUIDANCE}
 
 Files
 - Built a file and have a shell (Claude Code, a sandbox with network)? create_upload_url, then run the curl command it returns. No base64 needed, up to 50 MB.

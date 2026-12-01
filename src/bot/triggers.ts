@@ -43,7 +43,7 @@ const AWAIT_GRACE = 60;
 /** How much of the message the log keeps. */
 const EXCERPT_LENGTH = 20;
 /** A private-chat message this soon after a start is read by that session. */
-export const BURST_SECONDS = 20;
+const BURST_SECONDS = 20;
 const DAY = 86_400;
 
 const silent = {

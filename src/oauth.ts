@@ -751,10 +751,10 @@ async function handleToken(request: Request, deps: OAuthDeps): Promise<Response>
 
 /**
  * Tokens for a session the Worker runs itself live this long: a session is
- * handed one when it starts and a new one when a message for it comes with
- * less than a day left (src/agents/openai.ts), so they need no refresh.
+ * handed one when it starts. OpenAI sessions rotate on delivery and during
+ * active turns. Codex launches have their own deadline and token.
  */
-const SESSION_TOKEN_TTL = 7 * 24 * 60 * 60;
+const SESSION_TOKEN_TTL = 60 * 60;
 
 /**
  * An access token for a session the Worker starts itself, bound to that
@@ -858,7 +858,7 @@ export function authorizeMcpRequest(
       async verifyAccessToken(token: string): Promise<AuthInfo> {
         const blob = await verify<TokenBlob>(deps.config.signingKey, "access", token);
         const profile = blob && (await stillValid(deps, blob, "access"));
-        if (!blob || !profile) {
+        if (!blob || !profile || (blob.as && !(await deps.store.touchAgentSession(blob.as)))) {
           throw new OAuthError(
             OAuthErrorCode.InvalidToken,
             "Access token is not valid or expired.",
