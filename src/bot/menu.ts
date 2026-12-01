@@ -79,7 +79,7 @@ import {
   type CodexConfig,
 } from "../agents/codex";
 import { MODEL_FAMILIES, pickFamily } from "../agents/models";
-import { loadOpenAI, maintainAgentSessions, OPENAI_DEFAULTS, saveOpenAI } from "../agents/openai";
+import { cleanupRetiredOpenAI, loadOpenAI, OPENAI_DEFAULTS, saveOpenAI } from "../agents/openai";
 import { codexRelayState, relaySandboxes, relayState, relayToken, tokenHash } from "../relay";
 import { routinePrompt, tokenOf } from "../routine";
 import { compile, DefinitionError, outline } from "../scenes/definition";
@@ -1139,8 +1139,11 @@ async function render(
     let config = await loadOpenAI(ctx.store, ctx.config.secretKey, user.id);
     if (typeof config === "string") return openaiScreen(ctx, user);
     // Settings saved before webhooks existed get their address now.
-    if (!config.webhookPath)
-      config = await saveOpenAI(ctx.store, ctx.config.secretKey, user.id, config);
+    if (!config.webhookPath) {
+      const saved = await saveOpenAI(ctx.store, ctx.config.secretKey, user.id, {});
+      if (!saved) return openaiScreen(ctx, user);
+      config = saved.config;
+    }
     return {
       text: t.webhookScreen(
         `${ctx.origin}${OPENAI_WEBHOOK_PATH}${config.webhookPath}`,
@@ -1166,8 +1169,8 @@ async function render(
     if (model[1] === "oam") return modelPicker(user, kind, config[field]);
     const picked = pickFamily(model[3] ?? "");
     if (!picked) return openaiScreen(ctx, user);
-    await saveOpenAI(ctx.store, ctx.config.secretKey, user.id, { ...config, [field]: picked });
-    return { ...(await openaiScreen(ctx, user)), note: t.modelSet };
+    const saved = await saveOpenAI(ctx.store, ctx.config.secretKey, user.id, { [field]: picked });
+    return { ...(await openaiScreen(ctx, user)), ...(saved ? { note: t.modelSet } : {}) };
   }
   if (name === "oatest") {
     await testOpenAI(ctx, user, 0);
@@ -1186,11 +1189,7 @@ async function render(
   }
   if (name === "oadely") {
     await ctx.store.deleteAgentConfig("openai");
-    const cleanup = maintainAgentSessions(ctx, user.id, 0).catch((error: unknown) =>
-      console.error(JSON.stringify({ event: "openai_retirement_failed", error: String(error) })),
-    );
-    if (ctx.defer) ctx.defer(cleanup);
-    else await cleanup;
+    await cleanupRetiredOpenAI(ctx, user.id);
     // Nothing answers until the user chooses another; if none is set up, the chats held go.
     if ((await ctx.store.getOwner())?.active_provider === "openai") {
       await ctx.store.setActiveProvider(null);

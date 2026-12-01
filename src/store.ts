@@ -113,7 +113,7 @@ export interface AgentSession {
   id: string;
   provider: string;
   external_id: string | null;
-  kind: "chat" | "task";
+  kind: "chat" | "task" | "scheduled";
   token_exp: number | null;
   created_at: number;
   last_activity_at: number | null;
@@ -190,6 +190,10 @@ export interface ScheduledTask {
   last_at: number | null;
   last_result: string | null;
 }
+
+export type ScheduleDetails = Pick<ScheduledTask, "title" | "brief" | "cron" | "timezone"> & {
+  next_at: number;
+};
 
 export interface RelayJob {
   id: string;
@@ -1981,17 +1985,25 @@ export class Store {
     provider: string,
     configEnc: string,
     hook: string | null = null,
-    replacingOpenAIKey = false,
-  ): Promise<void> {
+    update?: { previous: string | null; retireSessions: boolean },
+  ): Promise<boolean> {
     const save = this.db
       .prepare(
-        `INSERT INTO agent_configs (provider, config_enc, updated_at, hook) VALUES (?1, ?2, ?3, ?4)
+        `INSERT INTO agent_configs (provider, config_enc, updated_at, hook)
+         SELECT ?1, ?2, ?3, ?4
+         ${update ? "WHERE (SELECT config_enc FROM agent_configs WHERE provider = ?1) IS ?5" : ""}
          ON CONFLICT (provider) DO UPDATE SET
            config_enc = excluded.config_enc, updated_at = excluded.updated_at, hook = excluded.hook`,
       )
-      .bind(provider, configEnc, nowSeconds(), hook);
-    if (replacingOpenAIKey) await this.db.batch([...this.endAgentSessions("openai"), save]);
-    else await save.run();
+      .bind(provider, configEnc, nowSeconds(), hook, ...(update ? [update.previous] : []));
+    if (update?.retireSessions && update.previous !== null) {
+      const results = await this.db.batch([
+        ...this.endAgentSessions(provider, update.previous),
+        save,
+      ]);
+      return (results.at(-1)?.meta.changes ?? 0) > 0;
+    }
+    return ((await save.run()).meta.changes ?? 0) > 0;
   }
 
   /** Which provider's settings a webhook path belongs to, by its hash. */
@@ -2017,29 +2029,36 @@ export class Store {
    * still running loses the tools at once. The next session started gets a
    * new sign-in.
    */
-  private endAgentSessions(provider: string): D1PreparedStatement[] {
+  private endAgentSessions(provider: string, previous?: string): D1PreparedStatement[] {
     // Each provider's sessions hold tokens of a sign-in of its own (src/oauth.ts `mintSessionToken`).
     const signIn = provider === "codex" ? CODEX_SIGN_IN : AGENTS_SIGN_IN;
+    const guard =
+      previous === undefined
+        ? ""
+        : " AND (SELECT config_enc FROM agent_configs WHERE provider = 'openai') = ?";
+    const guardValues = previous === undefined ? [] : [previous];
     return [
       this.db
-        .prepare("UPDATE refresh_sessions SET revoked = 1 WHERE client_name = ? AND revoked = 0")
-        .bind(signIn),
+        .prepare(
+          `UPDATE refresh_sessions SET revoked = 1 WHERE client_name = ? AND revoked = 0${guard}`,
+        )
+        .bind(signIn, ...guardValues),
       // What the relay was still to run for them is not run.
       this.db
         .prepare(
           `UPDATE relay_jobs SET status = 'failed', error = 'its provider was removed'
            WHERE status = 'queued' AND target_session IN (
-             SELECT id FROM agent_sessions WHERE provider = ?)`,
+             SELECT id FROM agent_sessions WHERE provider = ?)${guard}`,
         )
-        .bind(provider),
+        .bind(provider, ...guardValues),
       provider === "openai"
         ? this.db
             .prepare(
               `UPDATE agent_sessions SET retired_at = ?, credential_check_at = NULL,
              cleanup_key = COALESCE(cleanup_key, (SELECT config_enc FROM agent_configs WHERE provider = 'openai'))
-           WHERE provider = 'openai' AND retired_at IS NULL`,
+           WHERE provider = 'openai' AND retired_at IS NULL${guard}`,
             )
-            .bind(nowSeconds())
+            .bind(nowSeconds(), ...guardValues)
         : this.db.prepare("DELETE FROM agent_sessions WHERE provider = ?").bind(provider),
     ];
   }
@@ -2060,7 +2079,9 @@ export class Store {
     return this.db.prepare("SELECT * FROM scheduled_tasks WHERE id = ?").bind(id).first();
   }
 
-  async addScheduledTask(task: ScheduledTask): Promise<"created" | "exists" | "deleted" | "full"> {
+  async addScheduledTask(
+    task: ScheduleDetails & { id: string },
+  ): Promise<"created" | "exists" | "deleted" | "full"> {
     const nonce = `schedule-deleted:${task.id}`;
     const now = nowSeconds();
     const result = await this.db
@@ -2086,14 +2107,28 @@ export class Store {
     return status?.status ?? "full";
   }
 
-  async editScheduledTask(task: ScheduledTask): Promise<void> {
-    await this.db
-      .prepare(
-        `UPDATE scheduled_tasks SET title = ?2, brief = ?3, cron = ?4, timezone = ?5,
-           next_at = CASE WHEN next_at IS NULL THEN NULL ELSE ?6 END WHERE id = ?1`,
-      )
-      .bind(task.id, task.title, task.brief, task.cron, task.timezone, task.next_at)
-      .run();
+  async editScheduledTask(
+    task: ScheduleDetails & { id: string },
+    messageId: number,
+  ): Promise<boolean> {
+    const now = nowSeconds();
+    const nonce = `schedule-edit:${messageId}`;
+    const [updated] = await this.db.batch([
+      this.db
+        .prepare(
+          `UPDATE scheduled_tasks SET title = ?2, brief = ?3, cron = ?4, timezone = ?5,
+           next_at = CASE WHEN next_at IS NULL THEN NULL ELSE ?6 END WHERE id = ?1
+           AND NOT EXISTS (SELECT 1 FROM upload_nonces WHERE nonce = ?7 AND expires_at > ?8)`,
+        )
+        .bind(task.id, task.title, task.brief, task.cron, task.timezone, task.next_at, nonce, now),
+      this.db
+        .prepare(
+          `INSERT INTO upload_nonces (nonce, expires_at) VALUES (?, ?)
+          ON CONFLICT (nonce) DO NOTHING`,
+        )
+        .bind(nonce, now + DAY),
+    ]);
+    return (updated.meta.changes ?? 0) > 0;
   }
 
   async setScheduledTaskNext(id: string, next: number | null): Promise<void> {
@@ -2128,14 +2163,14 @@ export class Store {
   claimScheduledTask(
     task: ScheduledTask,
     due: number,
-    next: number,
+    next: number | null,
   ): Promise<ScheduledTask | null> {
     return this.db
       .prepare(
         `UPDATE scheduled_tasks SET next_at = ?3, last_at = ?2, last_result = NULL
-         WHERE id = ?1 AND next_at = ?2 AND cron = ?4 AND timezone = ?5 RETURNING *`,
+         WHERE id = ?1 AND next_at = ?4 AND cron = ?5 AND timezone = ?6 RETURNING *`,
       )
-      .bind(task.id, due, next, task.cron, task.timezone)
+      .bind(task.id, due, next, task.next_at, task.cron, task.timezone)
       .first<ScheduledTask>();
   }
 
@@ -2164,8 +2199,8 @@ export class Store {
   }
 
   /**
-   * A session about to be started, before the provider knows it
-   * (`external_id` null). The same id again (a start retried) takes the row over.
+   * Reserve a start before calling the provider. A retry leaves the original
+   * reservation alone while its outcome is unknown.
    */
   async reserveAgentSession(
     session: Pick<
@@ -2177,19 +2212,14 @@ export class Store {
       model?: string;
       cleanupKey?: string;
     },
-  ): Promise<void> {
-    await this.db
+  ): Promise<boolean> {
+    const result = await this.db
       .prepare(
         `INSERT INTO agent_sessions
            (id, provider, kind, token_exp, signin, token_version, origin, created_at,
             last_activity_at, sandboxed, credential_check_at, model, cleanup_key)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9, ?10, ?11, ?12)
-         ON CONFLICT (id) DO UPDATE SET token_exp = excluded.token_exp,
-           signin = excluded.signin, token_version = excluded.token_version,
-           last_activity_at = excluded.last_activity_at,
-           credential_check_at = excluded.credential_check_at, model = excluded.model,
-           cleanup_key = excluded.cleanup_key
-         WHERE external_id IS NULL AND cleanup_claim_at IS NULL AND retired_at IS NULL`,
+         ON CONFLICT (id) DO NOTHING`,
       )
       .bind(
         session.id,
@@ -2206,6 +2236,7 @@ export class Store {
         session.cleanupKey ?? null,
       )
       .run();
+    return (result.meta.changes ?? 0) > 0;
   }
 
   /** The provider took the start: its own id for the session. */
@@ -3245,13 +3276,12 @@ export class Store {
   async purgeLocalAgentSessions(cutoff: number): Promise<void> {
     await this.db
       .prepare(
-        `DELETE FROM agent_sessions WHERE (COALESCE(last_activity_at, created_at) < ?
-             OR (retired_at IS NOT NULL AND retired_at < ?2 - 600))
-           AND (provider != 'openai' OR external_id IS NULL)
+        `DELETE FROM agent_sessions WHERE COALESCE(last_activity_at, created_at) < ?
+           AND provider != 'openai'
            AND NOT EXISTS (SELECT 1 FROM relay_jobs WHERE target_session = agent_sessions.id
                              AND status IN ('queued', 'taken'))`,
       )
-      .bind(cutoff, nowSeconds())
+      .bind(cutoff)
       .run();
   }
 
@@ -3264,7 +3294,8 @@ export class Store {
     const { results } = await this.db
       .prepare(
         `UPDATE agent_sessions SET cleanup_claim_at = ?2 WHERE id IN (
-           SELECT id FROM agent_sessions WHERE provider = 'openai' AND external_id IS NOT NULL
+           SELECT id FROM agent_sessions WHERE provider = 'openai'
+             AND (external_id IS NOT NULL OR created_at < ?2 - 600)
              AND (retired_at IS NOT NULL OR COALESCE(last_activity_at, created_at) < ?1)
              AND (cleanup_claim_at IS NULL OR cleanup_claim_at < ?2 - 600)
              AND (cleanup_retry_at IS NULL OR cleanup_retry_at <= ?2)

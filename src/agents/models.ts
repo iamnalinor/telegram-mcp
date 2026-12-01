@@ -1,7 +1,7 @@
 export const MODEL_FAMILIES = ["luna", "terra", "sol", "astra"] as const;
 export type ModelFamily = (typeof MODEL_FAMILIES)[number];
 
-// Used if the provider's catalog is unavailable. These are the current public model aliases.
+// Public model IDs used when the provider's catalog is unavailable.
 const DEFAULT_MODEL: Record<ModelFamily, string> = {
   luna: "gpt-6-luna",
   terra: "gpt-6.1-terra",

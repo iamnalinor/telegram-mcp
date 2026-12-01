@@ -248,11 +248,11 @@ export async function handleUpload(
 
 export async function attachment(
   ctx: ToolContext,
-  chatId: number,
+  chatArg: string | number | undefined,
   messageId: number,
   index = 1,
 ): Promise<SelectedAttachment> {
-  const chat = await ctx.access.resolve(chatId, "read");
+  const chat = await ctx.access.resolve(chatArg, "read");
   const message = await ctx.store.getMessage(chat, messageId);
   if (!message || message.date < chat.visible_from) {
     throw new AccessError(

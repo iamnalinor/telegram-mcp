@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 
 import { nowSeconds } from "../src/crypto";
 import worker from "../src/index";
@@ -20,6 +20,7 @@ const TASK = {
 
 let h: Harness;
 let store: Store;
+let menuPress = 0;
 beforeEach(async () => {
   h = new Harness();
   await h.say(DM, OWNER, "/start");
@@ -28,21 +29,29 @@ beforeEach(async () => {
 });
 afterEach(() => h.restore());
 
-async function press(data: string) {
-  const response = await h.update({
+function menuUpdate(data: string) {
+  const id = ++menuPress;
+  return {
+    update_id: 100_000 + id,
     callback_query: {
-      id: data,
+      id: String(id),
       from: OWNER,
       data,
       message: { message_id: 77, date: 1, chat: DM },
     },
-  });
+  };
+}
+
+async function press(data: string) {
+  const response = await h.update(menuUpdate(data));
   expect(response.status).toBe(200);
   return h.telegram.called("editMessageText").at(-1)?.params;
 }
 
-async function answerEditor(body: string) {
-  const prompt = String(h.telegram.called("sendMessage").at(-1)?.params.text);
+async function answerEditor(
+  body: string,
+  prompt = String(h.telegram.called("sendMessage").at(-1)?.params.text),
+) {
   const reply = await h.say(DM, OWNER, body, {
     reply_to_message: {
       from: BOT,
@@ -52,7 +61,7 @@ async function answerEditor(body: string) {
       text: prompt.replace(/<[^>]+>/g, ""),
     },
   });
-  return { text: (reply._reply as { text: string }).text, message: reply };
+  return { ...(reply._reply as { text: string; reply_markup: unknown }), message: reply };
 }
 
 const sweep = () =>
@@ -84,9 +93,14 @@ describe("assistant schedules", () => {
     const markup = assistant?.reply_markup as { inline_keyboard: { callback_data: string }[][] };
     expect(markup.inline_keyboard.flat().map((button) => button.callback_data)).toContain("m:st");
     await press("m:st:add");
-    expect((await answerEditor("an invalid reply")).text).toContain("Check the format");
+    const start = await answerEditor("/start");
+    expect(start.text).toContain("Telegram ID");
+    const invalid = await answerEditor("an invalid reply");
+    expect(invalid.text).toContain("Check the format");
+    expect(invalid.reply_markup).toEqual({ force_reply: true });
     const creation = await answerEditor(
       `${TASK.title}\n${TASK.cron}\n${TASK.timezone}\n${TASK.brief}`,
+      invalid.text,
     );
     expect(creation.text).toBe("Scheduled task saved.");
     const [created] = await store.listScheduledTasks();
@@ -94,21 +108,76 @@ describe("assistant schedules", () => {
     await press(`m:st:pause:${created.id}`);
     expect((await store.scheduledTask(created.id))?.next_at).toBeNull();
     await press(`m:st:edit:${created.id}`);
-    expect((await answerEditor("New title\n30 12 * * *\nUTC\nA complete brief.")).text).toBe(
-      "Scheduled task saved.",
-    );
+    const firstEdit = await answerEditor("New title\n30 12 * * *\nUTC\nA complete brief.");
+    expect(firstEdit.text).toBe("Scheduled task saved.");
     expect(await store.scheduledTask(created.id)).toMatchObject({
       title: "New title",
       next_at: null,
     });
     await press(`m:st:resume:${created.id}`);
     expect((await store.scheduledTask(created.id))?.next_at).toBeGreaterThan(nowSeconds());
+    await press(`m:st:edit:${created.id}`);
+    await answerEditor("Later title\n30 12 * * *\nUTC\nA complete brief.");
+    await h.update({ message: firstEdit.message });
+    expect((await store.scheduledTask(created.id))?.title).toBe("Later title");
     await press(`m:st:del:${created.id}`);
     expect(await store.scheduledTask(created.id)).not.toBeNull();
     await press(`m:st:confirm:${created.id}`);
     expect(await store.scheduledTask(created.id)).toBeNull();
     await h.update({ message: creation.message });
     expect(await store.scheduledTask(created.id)).toBeNull();
+  });
+
+  it("runs the latest still-due occurrence when the scheduler wakes after an outage", async () => {
+    await h.say(DM, OWNER, ROUTINE);
+    await press("m:ap:claude");
+    await press("m:st:add");
+    await answerEditor("Frequent task\n* * * * *\nUTC\nSend the current weather.");
+    const [task] = await store.listScheduledTasks();
+    const minute = Math.floor(nowSeconds() / 60) * 60;
+    await store.setScheduledTaskNext(task.id, minute - 600);
+    const before = h.fires.length;
+    const clock = spyOn(Date, "now").mockReturnValue(minute * 1000);
+    try {
+      await sweep();
+    } finally {
+      clock.mockRestore();
+    }
+    expect(h.fires).toHaveLength(before + 1);
+    expect(await store.scheduledTask(task.id)).toMatchObject({
+      last_at: minute,
+      next_at: minute + 60,
+    });
+  });
+
+  it("explains an expired editor without saving its reply", async () => {
+    await press("m:st:add");
+    const now = Date.now();
+    const clock = spyOn(Date, "now").mockReturnValue(now + 3_601_000);
+    try {
+      const result = await answerEditor(
+        `${TASK.title}\n${TASK.cron}\n${TASK.timezone}\n${TASK.brief}`,
+      );
+      expect(result.text).toContain("editor has expired");
+      expect(await store.listScheduledTasks()).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("records the successful Claude start even if its tracking write fails", async () => {
+    await h.say(DM, OWNER, ROUTINE);
+    await press("m:ap:claude");
+    await press("m:st:add");
+    await answerEditor(`${TASK.title}\n${TASK.cron}\n${TASK.timezone}\n${TASK.brief}`);
+    const [task] = await store.listScheduledTasks();
+    await store.setScheduledTaskNext(task.id, nowSeconds() - 1);
+    h.db.raw.exec(`CREATE TRIGGER fail_tracking BEFORE INSERT ON agent_sessions
+      WHEN NEW.provider = 'claude' BEGIN SELECT RAISE(FAIL, 'test tracking failure'); END`);
+    const before = h.fires.length;
+    await sweep();
+    expect(h.fires).toHaveLength(before + 1);
+    expect((await store.scheduledTask(task.id))?.last_result).toMatch(/^session_/);
   });
 
   it("schedules from an owner session, runs once and uses the active provider at each run", async () => {
@@ -131,9 +200,17 @@ describe("assistant schedules", () => {
     const before = openAIStarts().length;
     await Promise.all([sweep(), sweep()]);
     expect(openAIStarts()).toHaveLength(before + 1);
-    const input = String(openAIStarts().at(-1)?.body.input);
+    const scheduled = openAIStarts().at(-1)!.body as {
+      input: string;
+      agent: typeof agent;
+    };
+    const input = scheduled.input;
     expect(input).toContain(TASK.brief);
     expect(input).toContain('result to "me"');
+    const scheduledToken = scheduled.agent.tools[0].transport.authorization.replace("Bearer ", "");
+    expect((await h.tool(scheduledToken, "schedule_task", TASK)).text).toContain(
+      "cannot create another schedule",
+    );
 
     await press("m:ap:claude");
     const fired = h.fires.length;
@@ -179,8 +256,13 @@ describe("assistant schedules", () => {
     expect(job.token).toMatch(/^\S+\.\S+$/);
     expect(await h.tool(job.token, "list_chats")).toMatchObject({ isError: false });
 
-    await press(`m:st:run:${task.id}`);
-    await press(`m:st:run:${task.id}`);
+    const runNow = `m:st:run:${task.id}`;
+    const firstPress = menuUpdate(runNow);
+    await h.update(firstPress);
+    await h.update(firstPress);
+    await press(runNow);
     expect(await poll()).toHaveLength(1);
+    expect(await poll()).toHaveLength(1);
+    expect(await poll()).toHaveLength(0);
   });
 });

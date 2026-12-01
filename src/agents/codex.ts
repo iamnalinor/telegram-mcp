@@ -137,16 +137,17 @@ export const codex: Provider = {
       return { ok: false, reason: "sandbox", detail: "the relay cannot sandbox" };
     }
     const id = `cx_${bytesToHex(crypto.getRandomValues(new Uint8Array(12)))}`;
-    await ctx.store.reserveAgentSession({
+    const reserved = await ctx.store.reserveAgentSession({
       id,
       provider: "codex",
-      kind: "chat",
+      kind: request.kind === "scheduled" ? "scheduled" : "chat",
       token_exp: null,
       signin: null,
       token_version: null,
       origin: by,
       sandboxed: boxed,
     });
+    if (!reserved) return { ok: false, reason: "other", detail: "session already exists" };
     const prompt = assistantPrompt(await username(ctx), CODEX_PREAMBLE);
     await ctx.store.enqueueJob({
       id: `ask_${randomId(9)}`,

@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { notifyScheduledTask } from "../bot/schedules";
 import { bytesToHex, sha256 } from "../crypto";
-import { newScheduledTask, SCHEDULE_BRIEF_LIMIT, SCHEDULE_TITLE_LIMIT } from "../schedules";
+import { scheduleDetails, SCHEDULE_BRIEF_LIMIT, SCHEDULE_TITLE_LIMIT } from "../schedules";
 import { actIn, memoryHashArg, text, ToolError, toolError, type ToolContext } from "./common";
 import { originOf } from "./sessions";
 
@@ -34,20 +34,23 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext): void
     },
     async (args) => {
       try {
+        if ((await ctx.store.getAgentSession(session))?.kind !== "chat") {
+          throw new ToolError("Recurring and delegated runs cannot create another schedule.");
+        }
         if ((await originOf(ctx, session, undefined)) !== "user") {
           throw new ToolError("Only a session acting for the Telegram owner may schedule tasks.");
         }
         await actIn(ctx, "me", args.memory_hash);
-        const task = newScheduledTask("", args);
+        const details = scheduleDetails(args);
         // A retry after saving the schedule must not create another recurrence.
         const identity = JSON.stringify([
           session,
-          task.title,
-          task.brief,
-          task.cron,
-          task.timezone,
+          details.title,
+          details.brief,
+          details.cron,
+          details.timezone,
         ]);
-        task.id = bytesToHex(await sha256(identity)).slice(0, 24);
+        const task = { ...details, id: bytesToHex(await sha256(identity)).slice(0, 24) };
         const status = await ctx.store.addScheduledTask(task);
         if (status === "exists") return text(`Task ${task.id} is already scheduled.`);
         if (status === "deleted") throw new ToolError("The owner already deleted this schedule.");
@@ -55,7 +58,7 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext): void
           throw new ToolError("There are already 30 scheduled tasks.");
         }
         const owner = await ctx.store.getOwner();
-        const message = `Task ${task.id} scheduled. Next run: ${new Date(task.next_at! * 1000).toISOString()}.`;
+        const message = `Task ${task.id} scheduled. Next run: ${new Date(task.next_at * 1000).toISOString()}.`;
         try {
           await notifyScheduledTask(
             ctx,

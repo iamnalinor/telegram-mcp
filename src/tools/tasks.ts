@@ -49,7 +49,7 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
     async (args) => {
       try {
         const own = await ctx.store.getAgentSession(from);
-        if (own?.kind !== "chat") {
+        if (own?.kind !== "chat" && own?.kind !== "scheduled") {
           throw new ToolError("Only a chat session can start a task: do the work yourself.");
         }
         // Whom this session acts for is the bot's to say, not the brief's: the task inherits it.

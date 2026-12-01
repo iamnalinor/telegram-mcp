@@ -43,7 +43,7 @@ import { handleTranscriptionUpload, TRANSCRIBE_PATH } from "./tools/audio";
 import type { ToolContext } from "./tools/common";
 import { drawFinished, endScene } from "./bot/scenes";
 import { fallBack } from "./bot/fallback";
-import { maintainAgentSessions, renewActiveOpenAISessions } from "./agents/openai";
+import { purgeOpenAISessions, renewActiveOpenAISessions } from "./agents/openai";
 import { ASSISTANT_SCHEDULE_CRON, dispatchScheduledTasks } from "./schedules";
 
 /**
@@ -234,23 +234,24 @@ export default {
   async scheduled(event, env) {
     const core = await base(env);
     if (event.cron === ASSISTANT_SCHEDULE_CRON) {
-      await dispatchScheduledTasks(core);
+      await Promise.all([
+        dispatchScheduledTasks(core),
+        core.owner && renewActiveOpenAISessions(core, core.owner.id),
+      ]);
       return;
     }
+    const cutoff = nowSeconds() - core.config.retentionDays * 86_400;
     if (event.cron === RELAY_SWEEP) {
       await sweepRelays(
         core.store,
         async () => botContext(core, (await core.store.getMeta("public_origin")) ?? ""),
         fallBack,
       );
-      if (core.owner) {
-        await renewActiveOpenAISessions(core, core.owner.id);
-        await maintainAgentSessions(core, core.owner.id, 0);
-      }
+      if (core.owner) await purgeOpenAISessions(core, core.owner.id, cutoff);
       return;
     }
-    const cutoff = nowSeconds() - core.config.retentionDays * 86_400;
     const purged = await core.store.purge(cutoff);
+    await core.store.purgeLocalAgentSessions(cutoff);
     console.log(JSON.stringify({ event: "retention_purge", purged, cutoff }));
 
     // Groups the bot left at the owner's request keep their history for retention, then go.
@@ -259,7 +260,7 @@ export default {
 
     // What other accounts left behind from before the deployment had one owner.
     if (core.owner) {
-      await maintainAgentSessions(core, core.owner.id, cutoff);
+      await purgeOpenAISessions(core, core.owner.id, cutoff);
       const swept = await core.store.sweepForeignAccounts(core.owner.id, FOREIGN_SWEEP);
       if (swept) console.log(JSON.stringify({ event: "foreign_sweep", swept }));
     }

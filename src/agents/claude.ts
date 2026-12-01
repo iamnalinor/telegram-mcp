@@ -62,7 +62,15 @@ export const claude: Provider = {
     const result = await fire(routine.triggerId, routine.token, payloadOf(request, holder));
     if (result.ok && result.sessionId) {
       const session = sessionId(result.sessionId);
-      if (session) await ctx.store.trackClaudeSession(session);
+      if (session) {
+        await ctx.store
+          .trackClaudeSession(session)
+          .catch((error: unknown) =>
+            console.error(
+              JSON.stringify({ event: "claude_tracking_failed", session, error: String(error) }),
+            ),
+          );
+      }
     }
     return result;
   },
@@ -70,12 +78,12 @@ export const claude: Provider = {
   async deliver(ctx, holder, delivery) {
     const reach = reachOf(await ctx.store.getRelay());
     if (reach !== "online") return { ok: false, reach };
+    await ctx.store.trackClaudeSession(delivery.session);
     const ask = await enqueue(
       ctx.store,
       { ...delivery.job, target_session: delivery.session },
       delivery.envelope,
     );
-    await ctx.store.trackClaudeSession(delivery.session);
     return { ok: true, ask };
   },
 

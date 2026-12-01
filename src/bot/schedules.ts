@@ -1,5 +1,5 @@
 import { nowSeconds, sign, verify } from "../crypto";
-import { newScheduledTask, nextScheduledTime, runScheduledTask } from "../schedules";
+import { nextScheduledTime, runScheduledTask, scheduleDetails } from "../schedules";
 import type { Message, User } from "../telegram/types";
 import type { BotContext, WebhookReply } from "./context";
 import type { Screen } from "./menu";
@@ -29,6 +29,8 @@ const en = {
   full: "There are already 30 scheduled tasks.",
   invalid:
     "Check the format. Reply again with a title, a five-field cron expression, an IANA time zone and the task brief.",
+  expired: "This editor has expired. Open Scheduled tasks to start again.",
+  alreadySaved: "This edit has already been processed.",
   missing: "This scheduled task is gone.",
   instructions:
     "Reply with four parts on separate lines: title, five-field cron expression, IANA time zone and a self-contained task brief. The brief may span several lines.",
@@ -57,6 +59,8 @@ const ru: typeof en = {
   full: "Уже создано 30 задач по расписанию.",
   invalid:
     "Проверьте формат. Ответьте ещё раз, указав название, cron из пяти полей, часовой пояс IANA и описание задачи.",
+  expired: "Время редактирования истекло. Откройте список задач и попробуйте снова.",
+  alreadySaved: "Этот ответ уже обработан.",
   missing: "Эта задача уже удалена.",
   instructions:
     "Ответьте на это сообщение. На отдельных строках укажите название, cron из пяти полей, часовой пояс IANA и самодостаточное описание задачи. Описание может занимать несколько строк.",
@@ -200,15 +204,25 @@ export async function scheduleScreen(
   };
 }
 
-async function askForSchedule(ctx: BotContext, user: User, id: string, template: string) {
+async function scheduleEditor(
+  ctx: BotContext,
+  user: User,
+  id: string,
+  template: string,
+  retry = false,
+) {
   const t = copy(user.language_code);
   const marker = await sign(ctx.config.signingKey, "schedule-editor", { id }, 3600);
-  await ctx.api.call("sendMessage", {
+  return {
     chat_id: user.id,
-    text: `${t.instructions}\n\n<pre>${escapeHtml(template)}</pre>\n${editorMarker} <tg-spoiler>${marker}</tg-spoiler>`,
+    text: `${retry ? t.invalid : t.instructions}\n\n<pre>${escapeHtml(template)}</pre>\n${editorMarker} <tg-spoiler>${marker}</tg-spoiler>`,
     parse_mode: "HTML",
     reply_markup: { force_reply: true },
-  });
+  };
+}
+
+async function askForSchedule(ctx: BotContext, user: User, id: string, template: string) {
+  await ctx.api.call("sendMessage", await scheduleEditor(ctx, user, id, template));
 }
 
 export async function takeScheduleAnswer(
@@ -226,8 +240,6 @@ export async function takeScheduleAnswer(
   if (reply?.from?.id !== ctx.bot.id) return null;
   const marker = /\n⏱ ([\w-]+\.[\w-]+)$/.exec(reply.text ?? "");
   if (!marker) return null;
-  const editor = await verify<{ id: string }>(ctx.config.signingKey, "schedule-editor", marker[1]);
-  if (!editor) return null;
   const t = copy(message.from.language_code);
   const send = (text: string): WebhookReply => ({
     method: "sendMessage",
@@ -235,22 +247,26 @@ export async function takeScheduleAnswer(
     text,
     reply_markup: { inline_keyboard: [[scheduleMenuButton(message.from?.language_code)]] },
   });
+  const editor = await verify<{ id: string }>(ctx.config.signingKey, "schedule-editor", marker[1]);
+  if (!editor) return send(t.expired);
   const { id } = editor;
   const [title = "", cron = "", timezone = "", ...lines] = (message.text ?? "").split(/\r?\n/);
   let task;
   try {
-    task = newScheduledTask(id === "new" ? `t_${message.message_id}` : id, {
-      title,
-      cron,
-      timezone,
-      brief: lines.join("\n"),
-    });
+    task = {
+      id: id === "new" ? `t_${message.message_id}` : id,
+      ...scheduleDetails({ title, cron, timezone, brief: lines.join("\n") }),
+    };
   } catch {
-    return send(t.invalid);
+    return {
+      method: "sendMessage",
+      ...(await scheduleEditor(ctx, message.from, id, t.example, true)),
+    };
   }
   if (id !== "new") {
-    if (!(await ctx.store.scheduledTask(task.id))) return send(t.missing);
-    await ctx.store.editScheduledTask(task);
+    if (!(await ctx.store.editScheduledTask(task, message.message_id))) {
+      return send((await ctx.store.scheduledTask(task.id)) ? t.alreadySaved : t.missing);
+    }
   } else {
     const result = await ctx.store.addScheduledTask(task);
     if (result === "full") return send(t.full);

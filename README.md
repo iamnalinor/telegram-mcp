@@ -166,14 +166,16 @@ Assistant**, set up a provider, then select it to answer new messages.
   hosted containers and are billed to your API account, including sessions started by others
   in your groups. **Webhook** reports failed sessions to Telegram.
 
-The Codex and OpenAI settings let you choose a model family. The assistant resolves the model
-when it starts a run.
+The Codex and OpenAI settings let you choose Luna, Terra, Sol or Astra. OpenAI publishes
+versioned model IDs such as `gpt-6.2-sol`. The integration uses the provider catalog to pick
+the newest available version in the selected family.
 
-With **Transcribe with OpenAI API** on (the default), any connected assistant can transcribe
-Telegram audio or upload audio it already has. Calls are billed to the configured OpenAI API
-account. The assistant decides when to transcribe based on the request, context and the permissions
-in the chat's memory. Without built-in transcription, the assistant can use a local recognizer
-when its environment allows it. Telegram's Bot API provides the voice file.
+With an OpenAI API key configured and **Transcribe with OpenAI API** on (the default),
+`transcribe_file` is available to any client signed in to the Telegram MCP server. This works
+with or without an active Assistant provider in the bot. The tool accepts Telegram audio or a
+local audio file and bills the configured OpenAI API account. The assistant decides when to
+transcribe based on the request, context and permissions in the chat's memory. Without built-in
+transcription, the assistant can use a local recognizer when its environment allows it.
 
 Choose where the assistant can reply.
 
@@ -194,8 +196,9 @@ the schedule fires. Write a self-contained brief with any sources and where to s
 The owner's private chat is the default destination.
 
 Schedules use five-field cron and an IANA time zone, for example `0 9 * * *` in
-`Europe/Moscow` for 9 a.m. every day in Moscow. Missed runs outside the two-minute launch
-window are skipped. Claude-only tasks can also use native Claude routines.
+`Europe/Moscow` for 9 a.m. every day in Moscow. After downtime, the worker launches only the
+latest due run if it is less than two minutes late. Claude-only tasks can also use native
+Claude routines.
 
 ### Set up the relay
 

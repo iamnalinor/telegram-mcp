@@ -151,8 +151,7 @@ export async function registerAudioTools(server: McpServer, ctx: ToolContext): P
         if (args.message_id === undefined || args.filename !== undefined) {
           throw new ToolError("Specify a Telegram message_id or a local filename.");
         }
-        const chat = await ctx.access.resolve(args.chat, "read");
-        const message = await attachment(ctx, chat.chat_id, args.message_id, args.attachment);
+        const message = await attachment(ctx, args.chat, args.message_id, args.attachment);
         const format = audioFormat(message.file_name, message.file_mime);
         if (!format) throw new ToolError("This attachment is not in a supported audio format.");
         if ((message.file_size ?? 0) > MAX_DOWNLOAD_BYTES) {

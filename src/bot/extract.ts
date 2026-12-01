@@ -51,7 +51,13 @@ export function richText(value: unknown, links = false, join = "\n", depth = 0):
   const node = value as Record<string, unknown>;
   const credit = read(node.credit);
   const label = read(node.text);
-  if (links && node.type === "url" && typeof node.url === "string" && node.url !== label) {
+  // RichTextUrl has a type tag, while RichMessageButton has only its text and action.
+  if (
+    links &&
+    (node.type === "url" || (node.type === undefined && "text" in node)) &&
+    typeof node.url === "string" &&
+    node.url !== label
+  ) {
     return label ? `${label} (${node.url})` : node.url;
   }
   return [
@@ -64,7 +70,7 @@ export function richText(value: unknown, links = false, join = "\n", depth = 0):
     read(node.cells, "\n"),
     read(node.items, "\n"),
     read(node.blocks, "\n"),
-    // A row of buttons, or one button inline: their labels.
+    // Buttons may appear inline or as a row.
     read(node.buttons, " | "),
     read(node.button),
     read(node.caption),

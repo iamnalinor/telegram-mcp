@@ -63,8 +63,10 @@ describe("message attachments", () => {
           text: [
             "Article text ",
             { type: "url", text: "source", url: "https://example.com/article" },
+            { type: "button", button: { text: "Inline", url: "https://example.com/inline" } },
           ],
         },
+        { type: "buttons", buttons: [{ text: "Row", url: "https://example.com/row" }] },
         { type: "photo", photo: [photo("large", 100), photo("small", 10)] },
         {
           type: "details",
@@ -89,6 +91,8 @@ describe("message attachments", () => {
     const shown = await h.tool(token, "get_message", { chat: GROUP.id, message_id: 749 });
     expect(shown.text).toContain("Article text");
     expect(shown.text).toContain("source (https://example.com/article)");
+    expect(shown.text).toContain("Inline (https://example.com/inline)");
+    expect(shown.text).toContain("Row (https://example.com/row)");
     for (const index of [1, 2, 3]) expect(shown.text).toContain(`attachment ${index}`);
     const found = await h.tool(token, "search_messages", { chat: GROUP.id, file_kind: "voice" });
     expect(found.text).toContain("Article text");

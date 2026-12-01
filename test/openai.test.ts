@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { nowSeconds } from "../src/crypto";
+import { loadOpenAI, saveOpenAI } from "../src/agents/openai";
+import { loadConfig } from "../src/env";
 import { holdsSecret, redactCredentials, redactSecrets } from "../src/secrets";
 import worker from "../src/index";
+import { Store } from "../src/store";
 import { Harness, ORIGIN } from "./harness";
 
 const ALICE = { id: 111, first_name: "Alice", username: "alice", language_code: "en" };
@@ -266,22 +269,24 @@ describe("OpenAI sessions", () => {
     expect(new Uint8Array(await audio.arrayBuffer())).toEqual(bytes);
   });
 
-  it("transcribes with the OpenAI key while a different provider is selected", async () => {
-    h.db.raw.exec("UPDATE owner SET active_provider = 'codex'");
-    h.telegram.files.set("voice-codex", { path: "voice/codex.oga", bytes: new Uint8Array([1, 2]) });
+  it("offers transcription to a regular MCP sign-in independently of the active provider", async () => {
+    h.telegram.files.set("voice-mcp", { path: "voice/mcp.oga", bytes: new Uint8Array([1, 2]) });
     const note = await h.say(dm(ALICE), ALICE, "", {
       text: undefined,
       voice: {
-        file_id: "voice-codex",
-        file_unique_id: "vc",
+        file_id: "voice-mcp",
+        file_unique_id: "vm",
         duration: 1,
         file_size: 2,
       },
     });
-    expect(JSON.stringify((await h.mcp(alice, "tools/list")).body)).toContain("transcribe_file");
-    const result = await h.tool(alice, "transcribe_file", { message_id: note.message_id });
-    expect(result.isError).toBe(false);
-    expect(h.openaiAudio[0].headers.get("authorization")).toBe(`Bearer ${KEY}`);
+    for (const provider of ["codex", null]) {
+      h.db.raw.query("UPDATE owner SET active_provider = ?").run(provider);
+      expect(JSON.stringify((await h.mcp(alice, "tools/list")).body)).toContain("transcribe_file");
+      const result = await h.tool(alice, "transcribe_file", { message_id: note.message_id });
+      expect(result.isError).toBe(false);
+      expect(h.openaiAudio.at(-1)?.headers.get("authorization")).toBe(`Bearer ${KEY}`);
+    }
   });
 
   it("streams a local audio file without posting it and accepts the signed upload only once", async () => {
@@ -558,15 +563,18 @@ describe("OpenAI sessions", () => {
       h.db.raw.exec(
         `UPDATE agent_sessions SET credential_check_at = ${now - 1}, token_exp = ${now + 600}`,
       );
-    const sweep = () => worker.scheduled({ cron: "*/5 * * * *" } as ScheduledController, h.env);
+    const sweep = () => worker.scheduled({ cron: "* * * * *" } as ScheduledController, h.env);
     due();
     h.openaiMaintenanceAnswer = () => Response.json({ status: "in_progress" });
+    const beforeRenewal = h.openai.length;
     await sweep();
     expect(h.openaiMaintenance.at(-1)).toMatchObject({
       method: "GET",
       url: "https://api.openai.com/v1/agents/sessions/sess_0",
     });
-    const update = h.openai.at(-1)!;
+    expect(h.openai).toHaveLength(beforeRenewal + 1);
+    const update = h.openai[beforeRenewal];
+    expect(update.url).toBe("https://api.openai.com/v1/agents/sessions/sess_0");
     const fresh = (
       update.body as { agent: Body["agent"] }
     ).agent.tools[0].transport!.authorization.replace(/^Bearer /, "");
@@ -574,7 +582,7 @@ describe("OpenAI sessions", () => {
     const saved = h.db.raw.query("SELECT token_exp FROM agent_sessions").get() as {
       token_exp: number;
     };
-    expect(saved.token_exp).toBeGreaterThan(nowSeconds());
+    expect(saved.token_exp).toBeGreaterThan(nowSeconds() + 3500);
     h.openaiMaintenanceAnswer = () => Response.json({ status: "idle" });
     due();
     const previous = h.openai.length;
@@ -608,6 +616,74 @@ describe("OpenAI sessions", () => {
     await daily();
     expect(h.db.raw.query("SELECT id FROM agent_sessions").get()).toBeNull();
     expect((await h.mcp(tokenOf(0), "tools/list", {})).status).toBe(401);
+  });
+
+  it("renews a burst of 30 active sessions within the renewal window", async () => {
+    const now = nowSeconds();
+    const sessions = h.db.raw.query(
+      `INSERT INTO agent_sessions (id, provider, external_id, kind, created_at, signin,
+         token_version, token_exp, credential_check_at)
+       SELECT ?, provider, ?, kind, created_at, signin, token_version, ?, ?
+       FROM agent_sessions WHERE id = ?`,
+    );
+    for (let index = 0; index < 30; index++) {
+      sessions.run(
+        `oa_${String(index + 1).padStart(24, "0")}`,
+        `burst_${index}`,
+        now + 900,
+        now,
+        sessionOf(0),
+      );
+    }
+    h.openaiMaintenanceAnswer = () => Response.json({ status: "in_progress" });
+    for (let minute = 0; minute < 8; minute++) {
+      await worker.scheduled({ cron: "* * * * *" } as ScheduledController, h.env);
+    }
+    expect(h.openaiMaintenance.filter(({ method }) => method === "GET")).toHaveLength(30);
+    expect(
+      h.db.raw
+        .query(
+          "SELECT COUNT(*) AS count FROM agent_sessions WHERE external_id LIKE 'burst_%' AND token_exp > ?",
+        )
+        .get(now + 3500),
+    ).toEqual({ count: 30 });
+  });
+
+  it("cleans up an unconfirmed remote start and drains the expired-session queue between daily purges", async () => {
+    h.openaiAnswer = () => Promise.reject(new Error("response lost after create"));
+    const args = { brief: "Run this" };
+    expect((await h.tool(tokenOf(0), "start_task", args)).isError).toBe(true);
+    const unknownId = sessionOf(1);
+    expect(
+      h.db.raw.query("SELECT external_id FROM agent_sessions WHERE id = ?").get(unknownId),
+    ).toEqual({ external_id: null });
+    h.openaiMaintenanceAnswer = () => new Response(null, { status: 401 });
+    expect((await h.tool(tokenOf(0), "start_task", args)).isError).toBe(true);
+    expect(starts()).toHaveLength(2);
+    expect(
+      h.db.raw.query("SELECT external_id FROM agent_sessions WHERE id = ?").get(unknownId),
+    ).toEqual({ external_id: null });
+    const old = nowSeconds() - 40 * 86_400;
+    h.db.raw
+      .query("UPDATE agent_sessions SET created_at = ?, last_activity_at = ? WHERE id = ?")
+      .run(old, old, unknownId);
+    const insert = h.db.raw.query(
+      "INSERT INTO agent_sessions (id, provider, external_id, kind, created_at) VALUES (?, 'openai', ?, 'chat', ?)",
+    );
+    for (let index = 0; index < 25; index++) insert.run(`old_${index}`, `expired_${index}`, old);
+    h.openaiMaintenanceAnswer = (url, method) => {
+      if (method === "GET") {
+        expect(new URL(url).searchParams.get("metadata[session]")).toBe(unknownId);
+        return Response.json({ data: [{ id: "recovered", metadata: { session: unknownId } }] });
+      }
+      return new Response(null, { status: 204 });
+    };
+    for (let sweep = 0; sweep < 3; sweep++) {
+      await worker.scheduled({ cron: "*/5 * * * *" } as ScheduledController, h.env);
+    }
+    expect(h.openaiMaintenance.filter(({ method }) => method === "DELETE")).toHaveLength(26);
+    expect(h.openaiMaintenance.some(({ url }) => url.endsWith("/recovered"))).toBe(true);
+    expect(h.db.raw.query("SELECT id FROM agent_sessions").all()).toEqual([{ id: sessionOf(0) }]);
   });
 
   it("keeps third-party provenance after an inbound job ages out", async () => {
@@ -877,7 +953,7 @@ describe("OpenAI sessions", () => {
       expect((await h.tool(tokenOf(0), "start_task", { brief: `task ${n}` })).isError).toBe(false);
     }
     expect(starts()).toHaveLength(13);
-    h.openaiAnswer = () => new Response("{}", { status: 500 });
+    h.openaiAnswer = () => new Response("{}", { status: 400 });
     expect((await h.tool(tokenOf(0), "start_task", { brief: "refused" })).isError).toBe(true);
     expect(
       h.db.raw.query("SELECT COUNT(*) AS n FROM agent_sessions WHERE external_id IS NULL").get(),
@@ -1017,6 +1093,18 @@ describe("switching providers", () => {
 });
 
 describe("keys", () => {
+  it("does not restore a key deleted while an OpenAI setting was being saved", async () => {
+    await h.say(dm(ALICE), ALICE, KEY);
+    const { secretKey } = await loadConfig(h.env);
+    const store = new Store(h.env.DB);
+    const write = store.setAgentConfig.bind(store);
+    store.setAgentConfig = async (...args) => {
+      await store.deleteAgentConfig("openai");
+      return write(...args);
+    };
+    expect(await saveOpenAI(store, secretKey, ALICE.id, { chatModel: "astra" })).toBeNull();
+    expect(await loadOpenAI(store, secretKey, ALICE.id)).toBe("none");
+  });
   it("uses a replacement key for cleanup only when its project can verify the old session", async () => {
     await h.say(dm(ALICE), ALICE, KEY);
     const replacement = `sk-proj-${"c".repeat(48)}`;

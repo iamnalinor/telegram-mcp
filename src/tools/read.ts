@@ -42,7 +42,6 @@ import {
   messageIdArg,
   parseTime,
   text,
-  ToolError,
   toolError,
   topicArg,
   type ToolContext,
@@ -534,12 +533,7 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
     },
     async (args) => {
       try {
-        const chat = await ctx.access.resolve(args.chat, "read");
-        const message = await attachment(ctx, chat.chat_id, args.message_id, args.attachment).catch(
-          (error: unknown) => {
-            throw error instanceof Error ? new ToolError(error.message) : error;
-          },
-        );
+        const message = await attachment(ctx, args.chat, args.message_id, args.attachment);
         const link = await downloadLink(ctx, message, args.attachment);
         const name = message.file_name ?? message.file_kind ?? "file";
         const bytes = await inlineBytes(ctx, message).catch(() => null);
