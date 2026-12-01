@@ -8,7 +8,7 @@
  */
 
 import { codex } from "../agents/codex";
-import { loadOpenAI, MODELS, openai, saveOpenAI } from "../agents/openai";
+import { cleanupRetiredOpenAI, loadOpenAI, openai, saveOpenAI } from "../agents/openai";
 import { isOwner, ownerConnected } from "../context";
 import { fire, firePayload, loadRoutine, parseRoutine, saveRoutine } from "../routine";
 import { openaiKey, TOO_LONG, webhookSecret } from "../secrets";
@@ -163,23 +163,21 @@ export async function handleSecret(
   // Answering in the private chat comes on with the first assistant; groups are turned on one by one.
   const first = !(await ctx.store.hasAssistant());
   if (hook) {
-    const config = await loadOpenAI(ctx.store, ctx.config.secretKey, user.id);
-    if (typeof config === "string") {
+    const saved = await saveOpenAI(ctx.store, ctx.config.secretKey, user.id, {
+      webhookSecret: hook,
+    });
+    if (!saved) {
       await say(ctx, message.chat.id, t.webhookNoKey + after);
       return null;
     }
-    await saveOpenAI(ctx.store, ctx.config.secretKey, user.id, { ...config, webhookSecret: hook });
     await say(ctx, message.chat.id, t.webhookSaved(deleted) + after);
     return null;
   }
   if (key) {
-    const config = await loadOpenAI(ctx.store, ctx.config.secretKey, user.id);
+    let replacedKey: boolean;
     try {
-      // A new key keeps the models chosen before.
-      await saveOpenAI(ctx.store, ctx.config.secretKey, user.id, {
-        ...(typeof config === "string" ? { chatModel: MODELS[0], taskModel: MODELS[1] } : config),
-        key,
-      });
+      const saved = await saveOpenAI(ctx.store, ctx.config.secretKey, user.id, { key });
+      replacedKey = saved?.replacedKey ?? false;
     } catch (error) {
       console.error(
         JSON.stringify({ event: "openai_save_failed", user: user.id, error: String(error) }),
@@ -187,6 +185,7 @@ export async function handleSecret(
       await say(ctx, message.chat.id, t.openaiNotSaved + after);
       return null;
     }
+    if (replacedKey) await cleanupRetiredOpenAI(ctx, user.id);
     const active = (await ctx.store.getOwner())?.active_provider ?? null;
     await say(ctx, message.chat.id, t.openaiSaved(deleted) + after);
     // OpenAI answers from now on if nothing else does — once the key has started a session. Another

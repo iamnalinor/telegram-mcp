@@ -52,6 +52,7 @@ import { handleMemoryUndo, handleMenu, takeLimitAnswer } from "./menu";
 import { handleGuestPress, onGuestMessage } from "./guest";
 import { handleScenePress, sceneReaction, scenePoll, sceneReply, sceneVote } from "./scenes";
 import { handleSecret } from "./routine";
+import { takeScheduleAnswer } from "./schedules";
 import { maybeStart } from "./triggers";
 import { parseCommand, realReply, toStored, topicName, topicOf } from "./extract";
 import { texts } from "./texts";
@@ -171,13 +172,18 @@ async function onMessage(
   if (edited) return null;
   if (message.chat_shared) return handleChatShared(message);
 
+  const command = parseCommand(message, ctx.bot);
+  if (!command) {
+    const schedule = await takeScheduleAnswer(ctx, message);
+    if (schedule) return schedule;
+  }
+
   // A number typed for the menu (a limit) is the bot's to take, never a task for Claude.
   if (message.chat.type === "private" && message.from && message.reply_to_message) {
     const taken = await takeLimitAnswer(ctx, { ...message, from: message.from });
     if (taken) return taken === "asked" ? null : taken;
   }
 
-  const command = parseCommand(message, ctx.bot);
   // A reply a scene takes is the scene's: it starts no session. A command, a
   // forward or a message via an inline bot is never a scene's.
   if (

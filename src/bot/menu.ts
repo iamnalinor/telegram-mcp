@@ -72,14 +72,14 @@ import { formatTime } from "../format";
 import { isOwner, ownerConnected } from "../context";
 import {
   CODEX_DEFAULTS,
-  CODEX_MODELS,
   loadCodex,
   saveCodex,
   SANDBOX_POLICIES,
   workdirOf,
   type CodexConfig,
 } from "../agents/codex";
-import { loadOpenAI, MODELS, saveOpenAI } from "../agents/openai";
+import { MODEL_FAMILIES, pickFamily } from "../agents/models";
+import { cleanupRetiredOpenAI, loadOpenAI, OPENAI_DEFAULTS, saveOpenAI } from "../agents/openai";
 import { codexRelayState, relaySandboxes, relayState, relayToken, tokenHash } from "../relay";
 import { routinePrompt, tokenOf } from "../routine";
 import { compile, DefinitionError, outline } from "../scenes/definition";
@@ -99,6 +99,7 @@ import { notOwnerText, type BotContext, type WebhookReply } from "./context";
 import { fallBack } from "./fallback";
 import { OPENAI_WEBHOOK_PATH } from "./openaiWebhook";
 import { testCodex, testOpenAI, testRoutine } from "./routine";
+import { scheduleMenuButton, scheduleScreen } from "./schedules";
 import {
   ACTIVE_PER_CHAT,
   endScene,
@@ -331,6 +332,7 @@ async function assistantScreen(ctx: BotContext, user: User): Promise<Screen> {
     reply_markup: {
       inline_keyboard: [
         ...(Object.keys(PROVIDER_NAMES) as Kind[]).map(row),
+        [scheduleMenuButton(user.language_code)],
         [button(t.buttonBack, "main")],
       ],
     },
@@ -389,8 +391,8 @@ async function openaiScreen(ctx: BotContext, user: User): Promise<Screen> {
   return {
     text: t.openaiScreen({
       state: set ? "set" : config,
-      chatModel: set ? config.chatModel : MODELS[0],
-      taskModel: set ? config.taskModel : MODELS[1],
+      chatModel: set ? config.chatModel : OPENAI_DEFAULTS.chatModel,
+      taskModel: set ? config.taskModel : OPENAI_DEFAULTS.taskModel,
       since: since === null ? undefined : formatDate(since),
       hooked: set && !!config.webhookSecret,
     }),
@@ -421,8 +423,8 @@ function modelPicker(user: User, kind: "chat" | "task", current: string): Screen
     text: t.modelPicker(kind),
     reply_markup: {
       inline_keyboard: [
-        ...MODELS.map((model, n) => [
-          button(model === current ? `✓ ${model}` : model, `oan:${kind}:${n}`),
+        ...MODEL_FAMILIES.map((family) => [
+          button(family === current ? `✓ ${family}` : family, `oan:${kind}:${family}`),
         ]),
         [button(t.buttonBack, "oa")],
       ],
@@ -983,6 +985,7 @@ async function render(
   ctx: BotContext,
   user: User,
   name: string,
+  pressId: string,
 ): Promise<Screen & { note?: string }> {
   const t = texts(user.language_code);
   const connected = ownerConnected(ctx);
@@ -1093,6 +1096,10 @@ async function render(
         : codexScreen(ctx, user);
   }
   if (name === "as") return assistantScreen(ctx, user);
+  if (name === "st" || name.startsWith("st:")) {
+    const schedule = await scheduleScreen(ctx, user, name, pressId);
+    if (schedule) return schedule;
+  }
   const choose = /^ap:(claude|openai|codex)$/.exec(name);
   if (choose) {
     const kind = choose[1] as Kind;
@@ -1132,8 +1139,11 @@ async function render(
     let config = await loadOpenAI(ctx.store, ctx.config.secretKey, user.id);
     if (typeof config === "string") return openaiScreen(ctx, user);
     // Settings saved before webhooks existed get their address now.
-    if (!config.webhookPath)
-      config = await saveOpenAI(ctx.store, ctx.config.secretKey, user.id, config);
+    if (!config.webhookPath) {
+      const saved = await saveOpenAI(ctx.store, ctx.config.secretKey, user.id, {});
+      if (!saved) return openaiScreen(ctx, user);
+      config = saved.config;
+    }
     return {
       text: t.webhookScreen(
         `${ctx.origin}${OPENAI_WEBHOOK_PATH}${config.webhookPath}`,
@@ -1150,17 +1160,17 @@ async function render(
     });
     return { ...(await openaiScreen(ctx, user)), note: t.openaiKeyNote };
   }
-  const model = /^(oam|oan):(chat|task)(?::(\d))?$/.exec(name);
+  const model = /^(oam|oan):(chat|task)(?::(\w+))?$/.exec(name);
   if (model) {
     const kind = model[2] as "chat" | "task";
     const config = await loadOpenAI(ctx.store, ctx.config.secretKey, user.id);
     if (typeof config === "string") return openaiScreen(ctx, user);
     const field = kind === "chat" ? "chatModel" : "taskModel";
     if (model[1] === "oam") return modelPicker(user, kind, config[field]);
-    const picked = MODELS[Number(model[3])];
+    const picked = pickFamily(model[3] ?? "");
     if (!picked) return openaiScreen(ctx, user);
-    await saveOpenAI(ctx.store, ctx.config.secretKey, user.id, { ...config, [field]: picked });
-    return { ...(await openaiScreen(ctx, user)), note: t.modelSet };
+    const saved = await saveOpenAI(ctx.store, ctx.config.secretKey, user.id, { [field]: picked });
+    return { ...(await openaiScreen(ctx, user)), ...(saved ? { note: t.modelSet } : {}) };
   }
   if (name === "oatest") {
     await testOpenAI(ctx, user, 0);
@@ -1179,6 +1189,7 @@ async function render(
   }
   if (name === "oadely") {
     await ctx.store.deleteAgentConfig("openai");
+    await cleanupRetiredOpenAI(ctx, user.id);
     // Nothing answers until the user chooses another; if none is set up, the chats held go.
     if ((await ctx.store.getOwner())?.active_provider === "openai") {
       await ctx.store.setActiveProvider(null);
@@ -1231,18 +1242,18 @@ async function render(
       reply_markup: {
         inline_keyboard: [
           [button(current === null ? `✓ ${t.buttonDefaultModel}` : t.buttonDefaultModel, "cxn:d")],
-          ...CODEX_MODELS.map((model, n) => [
-            button(model === current ? `✓ ${model}` : model, `cxn:${n}`),
+          ...MODEL_FAMILIES.map((family) => [
+            button(family === current ? `✓ ${family}` : family, `cxn:${family}`),
           ]),
           [button(t.buttonBack, "cx")],
         ],
       },
     };
   }
-  const codexModel = /^cxn:(d|\d)$/.exec(name);
+  const codexModel = /^cxn:(\w+)$/.exec(name);
   if (codexModel) {
-    const picked = codexModel[1] === "d" ? null : CODEX_MODELS[Number(codexModel[1])];
-    if (picked === undefined) return codexScreen(ctx, user);
+    const picked = codexModel[1] === "d" ? null : pickFamily(codexModel[1]);
+    if (!picked && codexModel[1] !== "d") return codexScreen(ctx, user);
     await changeCodex(ctx, user, { model: picked });
     return { ...(await codexScreen(ctx, user)), note: t.modelSet };
   }
@@ -1683,7 +1694,7 @@ export async function handleMenu(
     return answer(notOwnerText(ctx, query.from).replace(/<[^>]+>/g, ""));
   }
 
-  const screen = await render(ctx, query.from, name);
+  const screen = await render(ctx, query.from, name, query.id);
 
   const body = {
     text: screen.text,

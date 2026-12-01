@@ -19,9 +19,9 @@
  *
  * A sandboxed thread lives in the sandbox, apart from the user's own: each
  * session is one or the other for good (`agent_sessions.sandboxed`). A message
- * that would run on the other side than its session starts a new session that
- * carries on — so a third party's word never goes into a thread of the
- * user's. A relay that cannot sandbox (no working bubblewrap) is not given
+ * that requires more isolation than its target starts a new session if
+ * routing allows one. An explicit session message can reach an isolated
+ * thread within its existing box. A relay that cannot sandbox is not given
  * sandboxed runs: they fail, and nothing runs unsandboxed in their place.
  *
  * A start that fails tells the user once, and the messages queued behind it
@@ -32,12 +32,9 @@ import { bytesToHex, decrypt, encrypt, randomId } from "../crypto";
 import { codexRelayState, enqueue, relaySandboxes } from "../relay";
 import type { RelayJob, Store } from "../store";
 import { payloadOf } from "./claude";
-import { MODELS } from "./openai";
+import { modelFamily, resolveModel } from "./models";
 import { assistantPrompt, CODEX_PREAMBLE } from "./prompt";
-import type { AgentContext, Provider, StartRequest } from "./types";
-
-/** Models the menu offers; none chosen, Codex picks its own. */
-export const CODEX_MODELS = MODELS;
+import { providerOf, type AgentContext, type Provider, type StartRequest } from "./types";
 
 export const SANDBOX_POLICIES = ["all", "others", "none"] as const;
 export type SandboxPolicy = (typeof SANDBOX_POLICIES)[number];
@@ -64,7 +61,8 @@ export async function loadCodex(
   const plain = await decrypt(key, sealed, sealedFor(userId));
   if (!plain) return "broken";
   try {
-    return { ...CODEX_DEFAULTS, ...(JSON.parse(plain) as Partial<CodexConfig>) };
+    const saved = { ...CODEX_DEFAULTS, ...(JSON.parse(plain) as Partial<CodexConfig>) };
+    return { ...saved, model: saved.model ? (modelFamily(saved.model) ?? saved.model) : null };
   } catch {
     return "broken";
   }
@@ -95,7 +93,8 @@ export function workdirOf(text: string): string | null {
  */
 function paramsOf(config: CodexConfig, sandboxed: boolean): string {
   return JSON.stringify({
-    model: config.model,
+    model: config.model ? resolveModel(config.model) : null,
+    modelFamily: config.model && modelFamily(config.model),
     sandbox: sandboxed ? "read-only" : "danger-full-access",
     cwd: sandboxed ? null : config.workdir,
   });
@@ -138,21 +137,22 @@ export const codex: Provider = {
       return { ok: false, reason: "sandbox", detail: "the relay cannot sandbox" };
     }
     const id = `cx_${bytesToHex(crypto.getRandomValues(new Uint8Array(12)))}`;
-    await ctx.store.reserveAgentSession({
+    const reserved = await ctx.store.reserveAgentSession({
       id,
       provider: "codex",
-      kind: "chat",
+      kind: request.kind === "scheduled" ? "scheduled" : "chat",
       token_exp: null,
       signin: null,
       token_version: null,
       origin: by,
       sandboxed: boxed,
     });
+    if (!reserved) return { ok: false, reason: "other", detail: "session already exists" };
     const prompt = assistantPrompt(await username(ctx), CODEX_PREAMBLE);
     await ctx.store.enqueueJob({
       id: `ask_${randomId(9)}`,
       target_session: id,
-      body: `${prompt}\n\n---\n\n${payloadOf(request)}\nsession: ${id}`,
+      body: `${prompt}\n\n---\n\n${payloadOf(request, holder)}\nsession: ${id}`,
       origin: by,
       from_session: null,
       chat_id: null,
@@ -175,14 +175,28 @@ export const codex: Provider = {
     }
     const relay = codexRelayState(await ctx.store.getRelay());
     if (relay !== "online") return { ok: false, reach: relay === "none" ? "none" : "offline" };
+    const from = delivery.job.from_session;
+    if (
+      delivery.job.kind === "ask" &&
+      row.sandboxed !== 1 &&
+      from &&
+      providerOf(from) === "codex" &&
+      (await ctx.store.getAgentSession(from))?.sandboxed === 1
+    ) {
+      return { ok: false, reach: "sandbox" };
+    }
     // A thread a third party ever spoke into stays sandboxed: their words are in it.
     const byOther =
       delivery.job.origin !== "user" ||
       row.origin !== "user" ||
       (await ctx.store.sessionHeardOthers(row.id));
     // The thread is where it started: one that needs the other side takes a new session.
-    const boxed = sandboxed(config, byOther);
+    // Explicit messages can reach an existing box without moving its thread or granting it more access.
+    // To an unboxed thread, the sender still has to meet the current policy.
+    const boxed =
+      (row.sandboxed === 1 && delivery.job.kind === "ask") || sandboxed(config, byOther);
     if (boxed !== (row.sandboxed === 1)) return { ok: false, reach: "sandbox" };
+    if (!(await ctx.store.touchAgentSession(row.id))) return { ok: false, reach: "none" };
     const ask = await enqueue(
       ctx.store,
       {

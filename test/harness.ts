@@ -260,6 +260,10 @@ export class Harness {
     });
   /** Calls to OpenAI's Agents API, and how the fake API answers the next one. */
   openai: { url: string; headers: Headers; body: Record<string, unknown> }[] = [];
+  openaiModels: string[] | null = null;
+  openaiMaintenance: { url: string; method: string; headers: Headers }[] = [];
+  openaiMaintenanceAnswer: (url: string, method: string) => Response | Promise<Response> = () =>
+    Response.json({ status: "idle" });
   openaiAudio: { headers: Headers; form: FormData }[] = [];
   openaiAudioAnswer: () => Response = () =>
     Response.json({ text: "The blue fox checks the audio pipeline." });
@@ -300,6 +304,21 @@ export class Harness {
         });
       }
       if (host === "api.openai.com") {
+        if (request.url.endsWith("/v1/models")) {
+          return Promise.resolve(
+            this.openaiModels
+              ? Response.json({ data: this.openaiModels.map((id) => ({ id })) })
+              : new Response(null, { status: 403 }),
+          );
+        }
+        if (request.method !== "POST") {
+          this.openaiMaintenance.push({
+            url: request.url,
+            method: request.method,
+            headers: request.headers,
+          });
+          return Promise.resolve(this.openaiMaintenanceAnswer(request.url, request.method));
+        }
         return request.json().then((body) => {
           this.openai.push({
             url: request.url,

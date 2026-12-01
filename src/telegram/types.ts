@@ -41,7 +41,7 @@ export interface MessageEntity {
   url?: string;
 }
 
-interface PhotoSize {
+export interface PhotoSize {
   file_id: string;
   file_unique_id: string;
   width: number;
@@ -49,13 +49,23 @@ interface PhotoSize {
   file_size?: number;
 }
 
-interface FileBase {
+export interface FileBase {
   file_id: string;
   file_unique_id: string;
   file_name?: string;
   mime_type?: string;
   file_size?: number;
 }
+
+interface LivePhoto extends FileBase {
+  photo?: PhotoSize[];
+}
+
+type PaidMedia =
+  | { type: "preview" }
+  | { type: "photo"; photo: PhotoSize[] }
+  | { type: "video"; video: FileBase }
+  | { type: "live_photo"; live_photo: LivePhoto };
 
 interface MessageOrigin {
   type: "user" | "hidden_user" | "chat" | "channel";
@@ -146,7 +156,7 @@ export interface Message {
   /** A forwarded story: only who posted it comes along. */
   story?: { chat: Chat; id: number };
   giveaway?: { winner_count: number; prize_description?: string };
-  paid_media?: { star_count: number };
+  paid_media?: { star_count: number; paid_media?: PaidMedia[] };
   /** Service message; an old pinned message comes with date 0 and nothing else. */
   pinned_message?: Pick<Message, "message_id" | "date" | "chat">;
   chat_shared?: ChatShared;
@@ -159,7 +169,7 @@ export interface Message {
   rich_message?: { blocks?: unknown[] };
   /** An HTML widget drawn inside the message. */
   widget?: { id?: string; chat_data?: string; public_data?: string };
-  live_photo?: FileBase;
+  live_photo?: LivePhoto;
   /** On a guest message: what answerGuestQuery takes to reply in a chat the bot is not in. */
   guest_query_id?: string;
   /** On a message only one member sees: its id among such messages; it has no ordinary id. */

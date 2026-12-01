@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 
 import { Harness } from "./harness";
 
@@ -87,11 +87,14 @@ describe("waiting for an answer", () => {
     await ask(`cse_${SUFFIX}`);
     expect(sent()[0].awaited_until).toBeNull();
 
-    const before = Math.floor(Date.now() / 1000);
-    await h.tool(alice, "wait_for_reply", { wait_seconds: 1 });
-    const until = sent()[0].awaited_until!;
-    expect(until).toBeGreaterThanOrEqual(before + 1);
-    expect(until).toBeLessThanOrEqual(before + 2);
+    const now = Math.floor(Date.now() / 1000) * 1000 + 999;
+    const clock = spyOn(Date, "now").mockReturnValue(now);
+    try {
+      await h.tool(alice, "wait_for_reply", { wait_seconds: 1 });
+      expect(sent()[0].awaited_until).toBe(Math.ceil((now + 1000) / 1000));
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("ends the wait when the answer comes early", async () => {

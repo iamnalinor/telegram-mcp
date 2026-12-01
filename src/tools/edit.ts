@@ -10,6 +10,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 import { telegramChat, type ChatView } from "../access";
+import { toStored } from "../bot/extract";
 import { markdownToHtml, TELEGRAM_CAPTION_LIMIT, TELEGRAM_TEXT_LIMIT } from "../markdown";
 import type { StoredMessage } from "../store";
 import type { Message } from "../telegram/types";
@@ -86,9 +87,10 @@ export async function editMessage(
     args.buttons === undefined ? undefined : (keyboard(args.buttons) ?? { inline_keyboard: [] });
   const base = { ...telegramChat(chat), message_id: args.message_id };
   const markdown = (args.format ?? "markdown") === "markdown";
+  let edited: Message | true | undefined;
 
   if (args.text !== undefined) {
-    const isCaption = stored.file_id !== null || stored.file_kind === "widget";
+    const isCaption = !stored.is_rich && (stored.file_id !== null || stored.file_kind === "widget");
     if (isCaption && args.text.length > TELEGRAM_CAPTION_LIMIT) {
       throw new ToolError(`Captions stop at ${TELEGRAM_CAPTION_LIMIT} characters.`);
     }
@@ -97,9 +99,9 @@ export async function editMessage(
     }
     const newText = args.text;
     const rich = args.format === "rich" && !isCaption;
-    await withPlainFallback((plain) => {
+    edited = await withPlainFallback((plain) => {
       if (plain) richAsPlain(newText);
-      return ctx.api.call(isCaption ? "editMessageCaption" : "editMessageText", {
+      return ctx.api.call<Message | true>(isCaption ? "editMessageCaption" : "editMessageText", {
         ...base,
         ...(rich && !plain
           ? { rich_message: { markdown: newText } }
@@ -121,6 +123,10 @@ export async function editMessage(
   await ctx.store.updateOutgoing(chat, args.message_id, {
     text: args.text,
     buttons: args.buttons === undefined ? undefined : storedButtons(args.buttons),
+    media:
+      typeof edited === "object" && (stored.is_rich || edited.rich_message)
+        ? toStored(edited, ctx.bot)
+        : undefined,
   });
 }
 

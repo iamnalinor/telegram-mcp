@@ -695,9 +695,14 @@ while true; do
   # With as many Codex runs as it takes going, it asks for no more until one ends.
   BUSY=
   [ "$(jobs -rp | wc -l)" -ge "$CODEX_MAX" ] && BUSY=codex
+  MODELS=
+  if [ "$RELAY_AGENT" = codex ] && [ -z "$BUSY" ]; then
+    # Codex refreshes this catalog for its current sign-in. Send only public model ids.
+    MODELS=$(jq -r '[.models[]?.slug | strings | select(test("^gpt-[0-9]{1,3}([.][0-9]{1,3})?-(luna|terra|sol|astra)$"))] | unique | join(",")' "$(dirname "$CODEX_AUTH")/models_cache.json" 2>/dev/null) || MODELS=
+  fi
   # The Worker holds the request until a job comes, up to 25 s: no busy polling, no delay.
   ASKED=$(date +%s)
-  JOBS=$(curl -fsS --max-time 40 -H @"$AUTH" "$API/jobs?wait=25&start=$START&runners=$RUNNERS&busy=$BUSY") || { sleep 20; continue; }
+  JOBS=$(curl -fsS --max-time 40 -H @"$AUTH" "$API/jobs?wait=25&start=$START&runners=$RUNNERS&busy=$BUSY&models=$MODELS") || { sleep 20; continue; }
   START=0
   COUNT=$(printf '%s' "$JOBS" | jq 'length' 2>/dev/null || echo 0)
   for ((i = 0; i < COUNT; i++)); do

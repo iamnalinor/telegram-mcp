@@ -142,9 +142,10 @@ describe("the menu", () => {
     const prompt = sentTexts().at(-1)!;
     expect(prompt).toContain("<pre>");
     expect(prompt).toContain("do not act for @alice without their consent");
-    expect(prompt).toContain("not as a habit on every message");
-    expect(prompt).toContain("subagent on Opus");
-    expect(prompt).toContain("Write the way the chat does");
+    expect(prompt).toContain("Match the chat's language, tone, length and use of emoji");
+    expect(prompt).toContain("including image generation");
+    expect(prompt).toContain("Use native Claude routines");
+    expect(prompt).toContain("Opus background subagent");
     expect(prompt.length).toBeLessThan(4096);
     // A rich message would not open in every client.
     expect(h.telegram.called("sendRichMessage")).toHaveLength(0);

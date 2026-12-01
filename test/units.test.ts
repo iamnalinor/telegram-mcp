@@ -489,7 +489,7 @@ describe("schema upgrade", () => {
       ensureSchema(new SqliteD1Proxy(db).asD1(), null),
       ensureSchema(new SqliteD1Proxy(db).asD1(), null),
     ]);
-    expect(version(db)).toBe("29");
+    expect(version(db)).toBe("32");
     const stored = await new Store(db.asD1()).getMessage(
       { account_id: BOT_ACCOUNT, chat_id: -100 },
       7,
@@ -509,7 +509,7 @@ describe("schema upgrade", () => {
       INSERT INTO routines (user_id, trigger_id, token_enc, updated_at) VALUES (2, 'trig_x', 'x', 1);
       UPDATE meta SET value = '19' WHERE key = 'schema_version';`);
     await ensureSchema(new SqliteD1Proxy(db).asD1(), 2);
-    expect(version(db)).toBe("29");
+    expect(version(db)).toBe("32");
     // An owner with a routine keeps Claude answering.
     expect(db.raw.query("SELECT user_id, active_provider FROM owner").all()).toEqual([
       { user_id: 2, active_provider: "claude" },
@@ -530,7 +530,7 @@ describe("schema upgrade", () => {
       ALTER TABLE agent_sessions DROP COLUMN origin;
       UPDATE meta SET value = '21' WHERE key = 'schema_version';`);
     await ensureSchema(new SqliteD1Proxy(db).asD1(), null);
-    expect(version(db)).toBe("29");
+    expect(version(db)).toBe("32");
     db.raw
       .exec(`INSERT INTO agent_sessions (id, provider, kind, created_at, signin, token_version, origin)
       VALUES ('oa_1', 'openai', 'task', 1, 's', 0, 'other');`);
@@ -538,6 +538,7 @@ describe("schema upgrade", () => {
       .query("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'agent_sessions'")
       .all() as { name: string }[];
     expect(indexes.map((row) => row.name).sort()).toEqual([
+      "agent_sessions_by_credential",
       "agent_sessions_by_kind",
       "agent_sessions_by_provider",
     ]);
@@ -554,7 +555,7 @@ describe("schema upgrade", () => {
       VALUES ('ask_old', 1, 'session_x', 'b', 'user', 'queued', 1);
       UPDATE meta SET value = '22' WHERE key = 'schema_version';`);
     await ensureSchema(new SqliteD1Proxy(db).asD1(), 1);
-    expect(version(db)).toBe("29");
+    expect(version(db)).toBe("32");
     expect(db.raw.query("SELECT runner, params FROM relay_jobs").get()).toEqual({
       runner: "claude-continue",
       params: null,
@@ -573,7 +574,7 @@ describe("schema upgrade", () => {
       INSERT INTO agent_sessions (id, user_id, provider, kind, created_at) VALUES ('cx_1', 1, 'codex', 'chat', 1);
       UPDATE meta SET value = '23' WHERE key = 'schema_version';`);
     await ensureSchema(new SqliteD1Proxy(db).asD1(), 1);
-    expect(version(db)).toBe("29");
+    expect(version(db)).toBe("32");
     expect(db.raw.query("SELECT sandboxed FROM agent_sessions").get()).toEqual({ sandboxed: null });
   });
 
@@ -591,7 +592,7 @@ describe("schema upgrade", () => {
       VALUES (-100, 1, 'A', 'T', '{}', '{}', 0, 1, 1);
       UPDATE meta SET value = '24' WHERE key = 'schema_version';`);
     await ensureSchema(new SqliteD1Proxy(db).asD1(), 1);
-    expect(version(db)).toBe("29");
+    expect(version(db)).toBe("32");
     // What was there stays, with nothing on it yet.
     expect(db.raw.query("SELECT answer, buttons, media, scene_id FROM guest_calls").get()).toEqual({
       answer: "hello",
@@ -623,7 +624,7 @@ describe("schema upgrade", () => {
       UPDATE meta SET value = '25' WHERE key = 'schema_version';`);
     await ensureSchema(new SqliteD1Proxy(db).asD1(), null);
     const store = new Store(db.asD1());
-    expect(version(db)).toBe("29");
+    expect(version(db)).toBe("32");
     expect((await store.getOwner())?.openai_transcription).toBe(1);
     await store.setOpenAITranscription(false);
     expect((await store.getOwner())?.openai_transcription).toBe(0);
@@ -640,7 +641,7 @@ describe("schema upgrade", () => {
       INSERT INTO fires (chat_id, message_id, user_id, by_other, status, at) VALUES (-1, 2, 1, 0, 'started', 1);
       UPDATE meta SET value = '26' WHERE key = 'schema_version';`);
     await ensureSchema(new SqliteD1Proxy(db).asD1(), 1);
-    expect(version(db)).toBe("29");
+    expect(version(db)).toBe("32");
     expect(db.raw.query("SELECT message_id, charged FROM fires ORDER BY message_id").all()).toEqual(
       [
         { message_id: 1, charged: 1 },
@@ -658,7 +659,7 @@ describe("schema upgrade", () => {
       DROP TABLE scene_templates; DROP TABLE scene_template_history;
       UPDATE meta SET value = '18' WHERE key = 'schema_version';`);
     await ensureSchema(new SqliteD1Proxy(db).asD1(), null);
-    expect(version(db)).toBe("29");
+    expect(version(db)).toBe("32");
     db.raw.exec(`INSERT INTO scene_templates (name, title, definition, created, updated, used)
       VALUES ('a', 'A', '{}', 1, 1, 1);
       UPDATE scenes SET template_id = 1, template_version = 1;`);
@@ -675,7 +676,7 @@ describe("schema upgrade", () => {
       INSERT INTO users (user_id, created_at) VALUES (1, 1);
       ${V2_TABLES}`);
     await ensureSchema(db.asD1(), 1);
-    expect(version(db)).toBe("29");
+    expect(version(db)).toBe("32");
     expect(
       db.raw.query("SELECT name FROM sqlite_master WHERE name = 'refresh_sessions'").get(),
     ).not.toBeNull();
@@ -699,7 +700,7 @@ describe("schema upgrade", () => {
       ensureSchema(db.asD1(), null),
       ensureSchema(new SqliteD1Proxy(db).asD1(), null),
     ]);
-    expect(version(db)).toBe("29");
+    expect(version(db)).toBe("32");
 
     const store = new Store(db.asD1());
     const ref = { account_id: BOT_ACCOUNT, chat_id: -100 };

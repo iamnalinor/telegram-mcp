@@ -31,9 +31,10 @@
   ],
 
   // Daily: delete messages past retention, and re-register the webhook if it drifted.
-  // Every 5 minutes: fail relay jobs nobody picked up (src/relay.ts).
+  // Every 5 minutes: fail stale relay jobs and clean up expired hosted sessions.
+  // Every minute: launch due assistant tasks and renew active OpenAI credentials.
   "triggers": {
-    "crons": ["17 3 * * *", "*/5 * * * *"],
+    "crons": ["17 3 * * *", "*/5 * * * *", "* * * * *"],
   },
 
   // Branch builds on Cloudflare run `wrangler preview`, which inherits no

@@ -105,7 +105,7 @@ describe("step 28: the owner", () => {
       `(111, 'alice', 'Alice', 'en', 0, 1, 5, NULL, 1), (222, 'bob', 'Bob', 'ru', 3, 2, 6, 'openai', 0)`,
     );
     expect((await request()).status).toBe(404);
-    expect(version()).toBe("29");
+    expect(version()).toBe("32");
     expect(owners()).toEqual([
       {
         slot: 1,
@@ -156,7 +156,7 @@ describe("step 28: the owner", () => {
   it("leaves a deployment nobody signed in to unbound, until the first sign-in", async () => {
     v27({}, `(222, 'bob', 'Bob', 'en', 0, 1, NULL, NULL, 1)`);
     await request();
-    expect(version()).toBe("29");
+    expect(version()).toBe("32");
     expect(owners()).toEqual([]);
     await h.connect(ALICE);
     expect(owners().map((row) => row.user_id)).toEqual([111]);
@@ -181,7 +181,7 @@ describe("step 28: the owner", () => {
 
     h.env.OWNER_USER_ID = String(BOB.id);
     expect((await request()).status).toBe(404);
-    expect(version()).toBe("29");
+    expect(version()).toBe("32");
     expect(owners().map((row) => row.user_id)).toEqual([222]);
   });
 
@@ -202,7 +202,7 @@ describe("step 28: the owner", () => {
 
     const call = await h.tool(access_token, "list_chats");
     expect(call.isError).toBe(false);
-    expect(version()).toBe("29");
+    expect(version()).toBe("32");
     expect(owners().map((row) => row.user_id)).toEqual([111]);
     expect(await loadRoutine(store, config.secretKey, ALICE.id)).toEqual({
       triggerId: "trig_1",
@@ -392,7 +392,7 @@ describe("step 29: one owner's data", () => {
   it("keeps only the owner's rows in every table, and drops users", async () => {
     both({ OWNER_USER_ID: String(ALICE.id) }, true);
     await request();
-    expect(version()).toBe("29");
+    expect(version()).toBe("32");
     expect(owners().map((row) => row.user_id)).toEqual([111]);
     expect(left()).toEqual(ALICES);
     expect(tableExists("users")).toBe(false);
@@ -432,7 +432,7 @@ describe("step 29: one owner's data", () => {
   it("with no owner, keeps nobody's rows", async () => {
     both({}, false);
     await request();
-    expect(version()).toBe("29");
+    expect(version()).toBe("32");
     expect(owners()).toEqual([]);
     expect(Object.values(left()).flat()).toEqual([]);
     expect(tableExists("users")).toBe(false);
@@ -447,7 +447,7 @@ describe("step 29: one owner's data", () => {
     delete h.env.OWNER_USER_ID;
     h.reopen();
     expect((await request()).status).not.toBe(500);
-    expect(version()).toBe("29");
+    expect(version()).toBe("32");
     expect(owners().map((row) => row.user_id)).toEqual([111]);
     expect(left()).toEqual(ALICES);
   });
@@ -458,7 +458,7 @@ describe("step 29: one owner's data", () => {
       INSERT INTO owner (slot, user_id, first_name, created_at, connected_at) VALUES (1, 111, 'Alice', 1, 1);
       ${seed(ALICE.id, 1)} ${seed(BOB.id, 2)}`);
     await request();
-    expect(version()).toBe("29");
+    expect(version()).toBe("32");
     expect(left()).toEqual(ALICES);
     // The version-27 table a migrated v28 database still holds is gone.
     expect(h.db.raw.query("SELECT 1 FROM sqlite_master WHERE name = 'users'").get()).toBeNull();
