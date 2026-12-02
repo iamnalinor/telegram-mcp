@@ -209,6 +209,25 @@ describe("memory in the menu and lifecycle", () => {
     expect(notices()).toHaveLength(1);
   });
 
+  it("shows private and general memory ahead of newer group memory", async () => {
+    await h.addBot(TEAM, ALICE);
+    await memory({ command: "create", chat: "me", text: "private" });
+    await memory({ command: "create", chat: "general", text: "shared" });
+    await memory({ command: "create", chat: TEAM.id, text: "team" });
+    h.db.raw.exec(
+      "UPDATE memory_docs SET updated_at = CASE WHEN chat_id < 0 THEN 3 WHEN chat_id = 0 THEN 2 ELSE 1 END",
+    );
+
+    const list = await menu("m:mem");
+    const rows = (list.reply_markup as { inline_keyboard: Button[][] }).inline_keyboard;
+    expect(rows.slice(0, 3).map(([item]) => item.text)).toEqual([
+      "Chat with me",
+      "General rules",
+      TEAM.title,
+    ]);
+    expect(String(list.text)).toMatch(/Chat with me[\s\S]*General rules[\s\S]*Team chat/);
+  });
+
   it("sends memory as a file when escaping would make it too long to show", async () => {
     await memory({ command: "create", chat: "me", text: "<".repeat(1000) });
     await menu(`m:mv:${ALICE.id}`);

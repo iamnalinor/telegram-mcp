@@ -205,6 +205,12 @@ async function memoryChatTitle(
 async function memoryListScreen(ctx: BotContext, user: User): Promise<Screen> {
   const t = texts(user.language_code);
   const docs = await ctx.store.listMemory();
+  const priority = (chatId: number) => {
+    if (chatId === user.id) return 0;
+    if (chatId === GENERAL_CHAT) return 1;
+    return 2;
+  };
+  docs.sort((a, b) => priority(a.chat_id) - priority(b.chat_id));
   const titled = await Promise.all(
     docs.map(async (doc) => ({ ...doc, title: await memoryChatTitle(ctx, user, doc.chat_id) })),
   );
