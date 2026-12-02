@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test";
 import { existsSync } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, readFile, stat, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -16,6 +16,7 @@ const TRIGGER = "trig_01F9YA8ci7HHDqR8LkjEAqLv";
 const TOKEN = `sk-ant-oat01-${"A".repeat(40)}`;
 const SESSION = "01Svopn2AB4YoGuZVfSMUKGR";
 const OTHER = "01OtherSession0000000000";
+const JUST_AFTER_MIDNIGHT = Date.parse("2026-12-02T00:00:06Z");
 
 let h: Harness;
 let alice: string;
@@ -27,7 +28,10 @@ beforeEach(async () => {
   await h.say(dm(ALICE), ALICE, `${TRIGGER} ${TOKEN}`);
   h.fires.length = 0;
 });
-afterEach(() => h.restore());
+afterEach(() => {
+  setSystemTime();
+  h.restore();
+});
 
 async function press(data: string) {
   await h.update({
@@ -339,8 +343,9 @@ describe("what the review found", () => {
 });
 
 describe("the private chat's day session", () => {
-  const age = (seconds: number) => h.db.raw.exec(`UPDATE fires SET at = at - ${seconds}`);
   const reactions = () => h.telegram.called("setMessageReaction").length;
+
+  beforeEach(() => setSystemTime(new Date(JUST_AFTER_MIDNIGHT)));
 
   it("takes the day's messages into one session, without 👀, and starts afresh the next day", async () => {
     const token = await relayToken();
@@ -351,7 +356,8 @@ describe("the private chat's day session", () => {
     const started = (h.db.raw.query("SELECT session_id FROM fires").get() as { session_id: string })
       .session_id;
 
-    age(120); // past the burst a starting session reads along
+    // Past the burst that joins new messages to a starting session, still on the same UTC day.
+    setSystemTime(new Date(JUST_AFTER_MIDNIGHT + 60_000));
     await h.say(dm(ALICE), ALICE, "and book the gym");
     expect(h.fires).toHaveLength(1);
     expect(reactions()).toBe(1);
@@ -360,7 +366,8 @@ describe("the private chat's day session", () => {
     expect(job.text).toContain("the day's messages there come to this session");
     expect(job.text).toContain("the ones right after it too");
 
-    age(86_400);
+    setSystemTime(new Date(JUST_AFTER_MIDNIGHT + 86_400_000));
+    await poll(token);
     await h.say(dm(ALICE), ALICE, "new day");
     expect(h.fires).toHaveLength(2);
   });
@@ -369,7 +376,7 @@ describe("the private chat's day session", () => {
     const token = await relayToken();
     await poll(token);
     await h.say(dm(ALICE), ALICE, "plan my week");
-    age(120);
+    setSystemTime(new Date(JUST_AFTER_MIDNIGHT + 60_000));
     await h.say(dm(ALICE), ALICE, "and book the gym");
     const [job] = await jobs(token);
     await report(token, job.id, { ok: false, error: "cloud session is archived" });
@@ -403,8 +410,6 @@ describe("long poll", () => {
 });
 
 describe("after review", () => {
-  const age = (seconds: number) => h.db.raw.exec(`UPDATE fires SET at = at - ${seconds}`);
-
   it("two messages handled at once do not both wait on each other", async () => {
     // A later message's start, claimed in the same instant, must not hold this one back.
     h.db.raw.exec(
@@ -433,10 +438,11 @@ describe("after review", () => {
   });
 
   it("messages queued for a day session that is gone start one new session", async () => {
+    setSystemTime(new Date(JUST_AFTER_MIDNIGHT));
     const token = await relayToken();
     await poll(token);
     await h.say(dm(ALICE), ALICE, "plan my week");
-    age(120);
+    setSystemTime(new Date(JUST_AFTER_MIDNIGHT + 60_000));
     await h.say(dm(ALICE), ALICE, "and the gym");
     await h.say(dm(ALICE), ALICE, "and groceries");
     const [job] = await jobs(token);
