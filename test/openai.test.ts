@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test";
 
 import { nowSeconds } from "../src/crypto";
 import { loadOpenAI, saveOpenAI } from "../src/agents/openai";
@@ -37,7 +37,10 @@ beforeEach(async () => {
   await h.say(dm(ALICE), ALICE, "/start");
   alice = (await h.connect(ALICE)).access_token;
 });
-afterEach(() => h.restore());
+afterEach(() => {
+  setSystemTime();
+  h.restore();
+});
 
 const sentTexts = () => h.telegram.called("sendMessage").map((call) => String(call.params.text));
 const storedTexts = () =>
@@ -373,9 +376,10 @@ describe("OpenAI sessions", () => {
   });
 
   it("transcribes a forward that joins a comment going into the day's session", async () => {
+    setSystemTime(new Date("2026-12-02T00:00:06Z"));
     h.telegram.files.set("joined", { path: "voice/joined.oga", bytes: new Uint8Array([1, 2]) });
     await h.say(dm(ALICE), ALICE, "morning");
-    h.db.raw.exec("UPDATE fires SET at = at - 60");
+    setSystemTime(new Date("2026-12-02T00:01:06Z"));
     const answer = h.openaiAnswer;
     let forward: Record<string, unknown> | null = null;
     h.openaiAnswer = async (url) => {
