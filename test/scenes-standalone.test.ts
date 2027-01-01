@@ -342,7 +342,7 @@ describe("ready-made games in 🎬 Scenes", () => {
 
     // The same button a second time starts nothing, and the hub offers a fresh one.
     const again = await menu("m:rgo:ttt:0");
-    expect(again.note).toContain("Already started.");
+    expect(again.note).toContain("has started since this screen was shown");
     expect(again.buttons.map((b) => b.callback_data)).toContain(`m:rgo:ttt:${scene.id}`);
     expect(scenesOf()).toHaveLength(1);
 
@@ -419,7 +419,7 @@ describe("ready-made games in 🎬 Scenes", () => {
     holdFirstInsert();
     const [one, two] = await Promise.all([menu("m:rgo:ttt:0"), menu("m:rgo:ttt:0")]);
     expect([one.note, two.note].sort()).toEqual([
-      "Already started. Press again if you want another one.",
+      "A scene has started since this screen was shown. Press again to start another.",
       "Started — see the message below.",
     ]);
     expect(scenesOf()).toHaveLength(1);

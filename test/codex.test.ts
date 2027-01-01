@@ -183,6 +183,32 @@ describe("a start", () => {
     });
   });
 
+  it("a new install command asks first while a relay is in place", async () => {
+    const hash = () => h.db.raw.query("SELECT * FROM relays").all();
+    const before = hash();
+    for (const [ask, back] of [
+      ["cxnew", "cxsetup"],
+      ["rlnew", "rl"],
+    ]) {
+      const { screen } = await press(`m:${ask}`);
+      expect(String(screen!.text)).toContain("cut off at once");
+      expect(JSON.stringify(screen!.reply_markup)).toContain(`"m:${ask}y"`);
+      expect(JSON.stringify(screen!.reply_markup)).toContain(`"m:${back}"`);
+      expect(hash()).toEqual(before);
+    }
+    await press("m:cxnewy");
+    expect(sentTexts().at(-1)).toContain("RELAY_AGENT=codex bash");
+    expect(hash()).not.toEqual(before);
+  });
+
+  it("the sandbox and connection screens lead back to Codex", async () => {
+    for (const name of ["cxs", "cxsetup"]) {
+      const { screen } = await press(`m:${name}`);
+      expect(JSON.stringify(screen!.reply_markup)).toContain('"m:cx"');
+    }
+    expect(String((await press("m:cxs")).screen!.text)).toContain("<b>Sandbox</b>");
+  });
+
   it("takes the model picked in the menu", async () => {
     let { screen } = await press("m:cxm");
     expect(JSON.stringify(screen!.reply_markup)).toContain("✓ Codex's default");

@@ -215,12 +215,12 @@ Install command**, run the command there, sign in with `claude` and `/login`, an
 
 #### Codex on your machine
 
-1. In Telegram, open **Assistant → Codex → Install command** and run the command on your Linux
-   or macOS machine.
+1. In Telegram, open **Assistant → Codex → Install command** (**Codex → Connection** once it is
+   set up) and run the command on your Linux or macOS machine.
 2. Sign in with `codex login`. For sandboxed runs the login has to be in a file:
    `codex -c 'cli_auth_credentials_store="file"' login`.
-3. [Restart the relay](#restart-the-relay). Once the bot shows **Relay: online**, select **Use
-   Codex** and send the bot a test message. The Codex screen sets the working directory and the
+3. [Restart the relay](#restart-the-relay). Once the Codex screen says **Online**, press **Switch
+   to Codex** and send the bot a test message. The Codex screen sets the working directory and the
    sandbox policy.
 
 #### The Codex sandbox

@@ -38,7 +38,8 @@
  *   m:cltest      starts the routine once, as a check
  *   m:cldel       remove the routine: asks first; m:cldely does it
  *   m:rl          the relay that carries messages to sessions; m:rlnew sends a new
- *                 install command (new token), m:rloff turns it off
+ *                 install command (new token), m:rloff turns it off; with a relay in
+ *                 place m:rlnew and m:cxnew ask first, m:rlnewy and m:cxnewy do it
  *   m:gc:<id>     Claude in that group: on (taking it over from a holder who left) or off
  *   m:go:<id>     other members too: asks first; m:goy:<id> turns it on
  *   m:gl:<id>     their hourly limit: a picker; m:gn:<id>:<n> sets it, m:gk:<id> asks
@@ -1168,19 +1169,31 @@ async function render(
     return { ...(await openaiScreen(ctx, user)), note: t.routineDeleted };
   }
   if (name === "rl") return relayScreen(ctx, user);
-  if (name === "rlnew" || name === "cxnew") {
+  // A new token cuts the running relay off at once, so with one in place this asks first.
+  if ((name === "rlnew" || name === "cxnew") && relayState(await ctx.store.getRelay()) !== "none") {
+    return {
+      text: t.confirmNewRelay,
+      reply_markup: {
+        inline_keyboard: [
+          [button(t.buttonConfirmNewRelay, `${name}y`)],
+          [button(t.buttonCancel, name === "rlnew" ? "rl" : "cxsetup")],
+        ],
+      },
+    };
+  }
+  if (["rlnew", "rlnewy", "cxnew", "cxnewy"].includes(name)) {
+    const claude = name.startsWith("rl");
     const token = relayToken();
     await ctx.store.setRelay(await tokenHash(token));
     const command = `curl -fsSL ${ctx.origin}/relay/install.sh | RELAY_TOKEN=${token}`;
     await ctx.api.call("sendMessage", {
       chat_id: user.id,
-      text:
-        name === "rlnew"
-          ? t.relayInstall(`${command} RELAY_AGENT=claude bash`)
-          : t.codexInstall(`${command} RELAY_AGENT=codex bash`),
+      text: claude
+        ? t.relayInstall(`${command} RELAY_AGENT=claude bash`)
+        : t.codexInstall(`${command} RELAY_AGENT=codex bash`),
       parse_mode: "HTML",
     });
-    return name === "rlnew" ? relayScreen(ctx, user) : codexSetupScreen(user, "cx");
+    return claude ? relayScreen(ctx, user) : codexSetupScreen(user, "cx");
   }
   if (name === "cx") return codexScreen(ctx, user);
   if (name === "cxsetup") return codexSetupScreen(user, "cx");

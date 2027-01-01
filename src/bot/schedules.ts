@@ -11,7 +11,8 @@ const editorMarker = "⏱";
 const en = {
   title: "Scheduled tasks",
   button: "⏰ Schedule",
-  intro: "Easiest is to ask your assistant: “every day at 9 send me the news”.",
+  intro: "Each run goes to the assistant chosen at that moment.",
+  ask: "Easiest is to ask your assistant: “every day at 9 send me the news”.",
   none: "No tasks yet.",
   add: "➕ Add by hand",
   edit: "Edit",
@@ -26,6 +27,7 @@ const en = {
   missed: "missed",
   failed: "start failed",
   started: "Started.",
+  ran: "started",
   starting: "start unconfirmed",
   saved: "Scheduled task saved.",
   full: "There are already 30 scheduled tasks.",
@@ -43,7 +45,8 @@ const en = {
 const ru: typeof en = {
   title: "Задачи по расписанию",
   button: "⏰ Расписание",
-  intro: "Проще всего попросить ассистента: «каждый день в 9 — сводка новостей».",
+  intro: "Каждый запуск выполняет ассистент, выбранный в этот момент.",
+  ask: "Проще всего попросить ассистента: «каждый день в 9 — сводка новостей».",
   none: "Задач пока нет.",
   add: "➕ Добавить вручную",
   edit: "Изменить",
@@ -58,6 +61,7 @@ const ru: typeof en = {
   missed: "пропущен",
   failed: "ошибка запуска",
   started: "Запущено.",
+  ran: "запущен",
   starting: "запуск не подтверждён",
   saved: "Задача по расписанию сохранена.",
   full: "Уже создано 30 задач по расписанию.",
@@ -103,8 +107,13 @@ function showTime(at: number, timezone: string, language?: string): string {
 async function scheduleList(ctx: BotContext, user: User): Promise<Screen> {
   const t = copy(user.language_code);
   const tasks = await ctx.store.listScheduledTasks();
+  // Claude schedules on claude.ai, where this list does not reach: only the others can add to it.
+  const provider = (await ctx.store.getOwner())?.active_provider;
+  const canAsk = provider === "codex" || provider === "openai";
   return {
-    text: `<b>${t.title}</b>\n\n${tasks.length ? "" : `${t.none}\n\n`}${t.intro}`,
+    text: [`<b>${t.title}</b>`, tasks.length ? "" : t.none, canAsk ? t.ask : "", t.intro]
+      .filter(Boolean)
+      .join("\n\n"),
     reply_markup: {
       inline_keyboard: [
         ...tasks.map((task) => [
@@ -178,7 +187,7 @@ export async function scheduleScreen(
         ? t.failed
         : task.last_result === null
           ? t.starting
-          : t.started;
+          : t.ran;
   return {
     text: [
       `<b>${escapeHtml(task.title)}</b>`,

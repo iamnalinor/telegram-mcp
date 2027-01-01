@@ -497,6 +497,9 @@ const en = {
     }[p.state],
   buttonRelayInstall: "📋 Install command",
   buttonRelayOff: "Turn off",
+  confirmNewRelay:
+    "Get a new install command? The relay you have now is cut off at once, whichever assistant it serves, until you run the new command.",
+  buttonConfirmNewRelay: "📋 Get a new command",
   relayInstall: (command: string) =>
     "Run this on Linux with systemd, or on macOS with Homebrew as the user logged in to the desktop. " +
     `It installs Claude Code if needed and starts the relay.\n<pre>${escapeHtml(command)}</pre>\nRun <code>claude</code>, then /login, and restart the relay.\n${RELAY_RESTART}\n\nThis command holds the ` +
@@ -552,7 +555,7 @@ const en = {
     (p.saved ? "." : " once there is one.") +
     `\n\n${p.running ? `Running: ${p.running}` : "None running."}` +
     (p.pages > 1 ? ` · page ${p.page + 1} of ${p.pages}` : "") +
-    "\n\nThe games below start in one tap and need no assistant.",
+    "\n\nThe games below start in one tap and need no assistant. To play in a group, ask your assistant to start one there.",
   gameButtons: { ttt: "❌⭕ Tic-tac-toe", chk: "⚪⚫ Checkers", chs: "♞ Chess" },
   buttonStopAllScenes: "■ Stop all scenes",
   confirmStopAll: (n: number) =>
@@ -589,7 +592,8 @@ const en = {
   savedDeleted: "Deleted.",
   savedChanged:
     "This saved scene changed since you opened it. Here it is as it is now: check it, then start it again.",
-  savedStartedAlready: "Already started. Press again if you want another one.",
+  savedStartedAlready:
+    "A scene has started since this screen was shown. Press again to start another.",
   sceneStarted: "Started — see the message below.",
   sceneCannotStart:
     "This saved scene cannot start: it no longer checks out. Ask your assistant to fix it.",
@@ -597,8 +601,6 @@ const en = {
   scenesFull: (n: number) => `You have ${n} scenes running in this chat: stop one first.`,
   sceneMenuGone: "That is gone already.",
   privateChatName: "this chat",
-  buttonPrev: "← Newer",
-  buttonNext: "Older →",
   othersLimited: (limit: number) =>
     `😴 This chat's ${limit} starts for the hour are used up: members' starts count, and so do the scene wakes and tasks of sessions working for them. Members wait until the hour passes (they see 😴). Change the limit in 💬 Chats.`,
   routineFirst: "Set up 🤖 Assistant first.",
@@ -1062,6 +1064,9 @@ const ru: Texts = {
     }[p.state],
   buttonRelayInstall: "📋 Команда установки",
   buttonRelayOff: "Отключить",
+  confirmNewRelay:
+    "Получить новую команду установки? Нынешний ретранслятор сразу отключится, какому бы ассистенту он ни служил, и не заработает, пока вы не выполните новую команду.",
+  buttonConfirmNewRelay: "📋 Получить новую команду",
   relayInstall: (command) =>
     "Запустите на Linux с systemd или на macOS с Homebrew от пользователя, вошедшего в рабочий стол. " +
     `Команда при необходимости установит Claude Code и запустит ретранслятор.\n<pre>${escapeHtml(command)}</pre>\nЗапустите <code>claude</code>, выполните /login и перезапустите ретранслятор.\n${RELAY_RESTART}\n\nВ команде токен ` +
@@ -1115,7 +1120,7 @@ const ru: Texts = {
     "🎬 <b>Сцены</b>\n\nСообщения с кнопками, которые работают сами: голосования, игры, панели. Попросите ассистента сделать такую — она сохранится здесь, и её можно будет запустить снова." +
     `\n\n${p.running ? `Идут: ${p.running}` : "Ни одной не идёт."}` +
     (p.pages > 1 ? ` · страница ${p.page + 1} из ${p.pages}` : "") +
-    "\n\nИгры ниже запускаются в одно нажатие, ассистент для них не нужен.",
+    "\n\nИгры ниже запускаются в одно нажатие, ассистент для них не нужен. Чтобы сыграть в группе, попросите ассистента запустить игру там.",
   gameButtons: { ttt: "❌⭕ Крестики-нолики", chk: "⚪⚫ Шашки", chs: "♞ Шахматы" },
   buttonStopAllScenes: "■ Остановить все сцены",
   confirmStopAll: (n) =>
@@ -1144,7 +1149,8 @@ const ru: Texts = {
   savedDeleted: "Удалена.",
   savedChanged:
     "Эта сохранённая сцена изменилась, пока была открыта. Вот она сейчас: проверьте и запустите снова.",
-  savedStartedAlready: "Уже запущено. Если нужна ещё одна, нажмите снова.",
+  savedStartedAlready:
+    "С тех пор как открыт этот экран, уже запустилась сцена. Чтобы запустить ещё одну, нажмите снова.",
   sceneStarted: "Запущено — сообщение ниже.",
   sceneCannotStart:
     "Эту сохранённую сцену не запустить: она больше не проходит проверку. Попросите ассистента её исправить.",
@@ -1152,8 +1158,6 @@ const ru: Texts = {
   scenesFull: (n) => `В этом чате уже идут ${n} сцен: сначала остановите одну.`,
   sceneMenuGone: "Этого уже нет.",
   privateChatName: "этот чат",
-  buttonPrev: "← Новее",
-  buttonNext: "Старше →",
   othersLimited: (limit) =>
     `😴 ${limit} запусков этого чата за час закончились: считаются запуски участников, а ещё пробуждения сцен и задачи сессий, которые работают на них. Теги участников подождут, пока час пройдёт (они видят 😴). Лимит меняется в 💬 Чатах.`,
   routineFirst: "Сначала настройте 🤖 Ассистента.",

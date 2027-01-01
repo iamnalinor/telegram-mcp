@@ -458,13 +458,13 @@ describe("saved scenes in the menu", () => {
     const go = startOf(await menu(`m:st:${id}:0`))!;
     const [one, two] = await Promise.all([menu(go), menu(go)]);
     expect([one.note, two.note].sort()).toEqual([
-      "Already started. Press again if you want another one.",
+      "A scene has started since this screen was shown. Press again to start another.",
       "Started — see the message below.",
     ]);
     expect(privateScenes()).toBe(1);
     // In turn, too: the second press shows the card again, whose ▶ starts another.
     const again = await menu(go);
-    expect(again.note).toContain("Already started.");
+    expect(again.note).toContain("has started since this screen was shown");
     expect(again.text).toContain("started 2 times");
     expect((await menu(startOf(again)!)).note).toBe("Started — see the message below.");
     expect(privateScenes()).toBe(2);

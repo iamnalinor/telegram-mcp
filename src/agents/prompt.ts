@@ -48,7 +48,7 @@ const SOURCE =
   "For how this Telegram integration works, see https://github.com/iamnalinor/telegram-mcp.";
 
 const TELEGRAM_SCHEDULES =
-  "For owner-requested recurring work, use Telegram's schedule_task. Write a self-contained brief: runs use the current assistant. The owner manages them in Assistant.";
+  "For owner-requested recurring work, use Telegram's schedule_task. Write a self-contained brief: runs use the current assistant. The owner manages them in the bot menu → ⏰ Schedule.";
 
 /** A session started on a Telegram message, a guest call or a scene's wake. */
 export function assistantPrompt(username: string | null, p: Preamble): string {

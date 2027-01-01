@@ -146,10 +146,11 @@ export function pageTexts(lang: Lang): typeof en {
 }
 
 // Inter (public/, OFL), served from this address: no request to anyone else.
+// Cached for good (public/_headers), so a replaced file needs a new name.
 const STYLE = `
-  @font-face { font-family: Inter; src: url(/inter-cyrillic.woff2) format("woff2"); font-weight: 100 900; font-display: swap;
+  @font-face { font-family: Inter; src: url(/inter-cyrillic-v1.woff2) format("woff2"); font-weight: 100 900; font-display: swap;
                unicode-range: U+301, U+400-45F, U+490-491, U+4B0-4B1, U+2116; }
-  @font-face { font-family: Inter; src: url(/inter-latin.woff2) format("woff2"); font-weight: 100 900; font-display: swap;
+  @font-face { font-family: Inter; src: url(/inter-latin-v1.woff2) format("woff2"); font-weight: 100 900; font-display: swap;
                unicode-range: U+0-FF, U+131, U+152-153, U+2BB-2BC, U+2C6, U+2DA, U+2DC, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212; }
   :root { color-scheme: light dark; --bg: #fff; --fg: #000; --line: #e4e4e4; --soft: #f4f4f4; }
   @media (prefers-color-scheme: dark) { :root { --bg: #000; --fg: #fff; --line: #2c2c2c; --soft: #141414; } }

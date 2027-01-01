@@ -88,6 +88,19 @@ describe("assistant schedules", () => {
     expect(() => nextScheduledTime("0 0 9 * * *", "UTC", 0)).toThrow();
   });
 
+  it("suggests asking the assistant only where it can add to this list", async () => {
+    for (const [provider, asks] of [
+      ["claude", false],
+      ["openai", true],
+      ["codex", true],
+    ] as const) {
+      await store.setActiveProvider(provider);
+      const text = String((await press("m:st"))?.text);
+      expect(text).toContain("the assistant chosen at that moment");
+      expect(text.includes("ask your assistant")).toBe(asks);
+    }
+  });
+
   it("creates, pauses, edits, resumes and deletes from Telegram", async () => {
     const main = await press("m:main");
     const markup = main?.reply_markup as { inline_keyboard: { callback_data: string }[][] };
