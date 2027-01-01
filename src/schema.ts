@@ -16,7 +16,7 @@
 
 import { GUEST_BASE } from "./store";
 
-const SCHEMA_VERSION = 32;
+const SCHEMA_VERSION = 33;
 
 const MESSAGES_COLUMNS = `
     account_id INTEGER NOT NULL DEFAULT 0,
@@ -547,6 +547,7 @@ const SCHEMA: string[] = [
     title TEXT NOT NULL,
     brief TEXT,
     def TEXT NOT NULL,
+    source TEXT,
     state TEXT NOT NULL,
     version INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'active',
@@ -886,6 +887,7 @@ const UPGRADES: {
       "ALTER TABLE agent_sessions ADD COLUMN model TEXT",
     ],
   },
+  { target: 33, alter: ["ALTER TABLE scenes ADD COLUMN source TEXT"] },
 ];
 
 const ready = new WeakSet<D1Database>();

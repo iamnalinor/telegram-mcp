@@ -240,6 +240,8 @@ export async function startScene(
     session: string | null;
     agent: string | null;
     compiled: Compiled;
+    /** The definition as written. */
+    source: unknown;
     state: Record<string, Value>;
     /** The saved scene it comes from, at which version. */
     template?: { id: number; version: number } | null;
@@ -258,6 +260,7 @@ export async function startScene(
     title: p.compiled.title,
     brief: p.compiled.brief,
     def: JSON.stringify(p.compiled),
+    source: JSON.stringify(p.source),
     state: JSON.stringify(p.state),
     template_id: p.template?.id ?? null,
     template_version: p.template?.version ?? null,
@@ -313,6 +316,8 @@ export async function startGuestScene(
     session: string | null;
     agent: string | null;
     compiled: Compiled;
+    /** The definition as written. */
+    source: unknown;
     state: Record<string, Value>;
     template?: { id: number; version: number } | null;
   },
@@ -326,6 +331,7 @@ export async function startGuestScene(
     title: p.compiled.title,
     brief: p.compiled.brief,
     def: JSON.stringify(p.compiled),
+    source: JSON.stringify(p.source),
     state: JSON.stringify(p.state),
     template_id: p.template?.id ?? null,
     template_version: p.template?.version ?? null,
@@ -518,6 +524,11 @@ async function attempt(
     const { compiled, state, messages } = loaded(row);
 
     if (press) {
+      const stale = (): Answer => {
+        // The screen may be old because its drawing is still owed: draw it, or every press stays stale.
+        if (row.dirty) later(ctx, row.id);
+        return { text: t.sceneStale };
+      };
       // Only a button on the message as drawn now counts: an old keyboard, or
       // callback_data made up by a client, changes nothing.
       const index = row.inline_id
@@ -526,7 +537,7 @@ async function attempt(
           : -1
         : messages.findIndex((message) => message.id === press.messageId);
       if (index < 0 || (!row.inline_id && row.chat_id !== press.chatId)) {
-        return { text: t.sceneStale };
+        return stale();
       }
       let current: Rendered;
       try {
@@ -539,7 +550,7 @@ async function attempt(
       } catch {
         return { text: t.sceneFailed };
       }
-      if (!onScreen(current, press)) return { text: t.sceneStale };
+      if (!onScreen(current, press)) return stale();
     }
 
     const event: SceneEvent = { ...incoming, now: nowSeconds(), owner };
@@ -943,14 +954,13 @@ async function recordError(
 async function drawOwed(ctx: SceneContext, sceneId: number): Promise<boolean> {
   const row = await ctx.store.claimRedraw(sceneId, Date.now());
   if (!row) return false;
-  await redraw(ctx, row);
-  return true;
+  return (await redraw(ctx, row)) !== "later";
 }
 
 /**
  * An edit held back: one of those waiting draws, a little later. If Telegram
  * asked for quiet, it waits that out when it is short; a longer quiet is left
- * to the next event (or, for a finished scene, the daily run).
+ * to the next event or press, or the daily run.
  */
 function later(ctx: SceneContext, sceneId: number): void {
   const work = (async () => {
@@ -1028,10 +1038,16 @@ export async function signOutAll(ctx: SceneContext): Promise<void> {
   await ctx.store.bumpTokenVersion();
 }
 
-/** For the daily run: draw a finished scene whose last drawing is still owed. */
-export async function drawFinished(ctx: SceneContext, sceneId: number): Promise<void> {
+/** For the daily run: draw a scene whose last drawing is still owed. */
+export async function drawUndrawn(ctx: SceneContext, sceneId: number): Promise<void> {
   await drawOwed(ctx, sceneId);
 }
+
+/**
+ * How a redraw went: every message drawn; `later` when Telegram asked to wait;
+ * `gone` when the main message was deleted; `refused` when one was not taken.
+ */
+type Redrawn = "drawn" | "later" | "gone" | "refused";
 
 /**
  * Bring every live message of the scene up to its state, editing only those
@@ -1042,7 +1058,7 @@ async function redraw(
   ctx: SceneContext,
   row: SceneRow,
   drawn?: Map<string, Rendered>,
-): Promise<void> {
+): Promise<Redrawn> {
   const owner = await ownerOf(ctx, row);
   const { messages } = loaded(row);
   const finished = row.status !== "active";
@@ -1052,9 +1068,10 @@ async function redraw(
     try {
       current = screens(row, owner);
     } catch {
-      return;
+      return "refused";
     }
   }
+  let refused = false;
   for (const [index, message] of messages.entries()) {
     const rendered = current.get(viewOf(row, messages, index));
     if (!rendered) continue;
@@ -1071,20 +1088,24 @@ async function redraw(
         reply_markup: finished ? { inline_keyboard: [] } : keyboard(rendered.rows, row.id),
       });
     } catch (error) {
-      if (!(error instanceof TelegramError)) throw error;
+      if (!(error instanceof TelegramError)) {
+        // No answer: the edit may not have arrived, so it stays owed.
+        await ctx.store.markSceneDrawn(row.id, { dirty: 1 });
+        throw error;
+      }
       if (error.code === 429) {
         // Everything is committed; the scene stays quiet and the edit is owed.
         await ctx.store.markSceneDrawn(row.id, {
           dirty: 1,
           quiet_until: Date.now() + (error.retryAfter ?? 30) * 1000,
         });
-        return;
+        return refused ? "refused" : "later";
       }
       if (/message to edit not found|message can't be edited/i.test(error.description)) {
         if (index === 0) {
           // The main message is gone: no press can reach the scene any more.
           await ctx.store.finishScene(row.id);
-          return;
+          return "gone";
         }
         // Another live message is gone: it leaves the list, and its slot is free.
         await ctx.store.dropLiveMessage(row.id, message.id);
@@ -1093,6 +1114,7 @@ async function redraw(
       }
       if (!/message is not modified/i.test(error.description)) {
         await recordError(ctx, row, null, "edit", error.description);
+        refused = true;
         continue;
       }
     }
@@ -1100,6 +1122,136 @@ async function redraw(
       await ctx.store.updateOutgoing(chat, message.id, { text: rendered.plain, buttons });
     }
   }
+  return refused ? "refused" : "drawn";
+}
+
+/** What a state field holds, as far as rules written for one kind fail on another. */
+function kindOf(value: Value): string {
+  if (value === null) return "null";
+  return Array.isArray(value) ? "list" : typeof value;
+}
+
+/**
+ * The scene's owner replaces its definition (update_scene): text, buttons and
+ * rules, in place — the same message, the same id. Fields of the state the
+ * scene has already keep their values; `fields` sets some. The scene is then
+ * the session's that wrote it: another session is not woken with a note it
+ * did not write. Refused, by the checks or by Telegram, it stays as it was.
+ */
+export async function redefineScene(
+  ctx: SceneContext,
+  sceneId: number,
+  definition: { compiled: Compiled; source: unknown; state: Record<string, Value> },
+  fields: Record<string, Value>,
+  session: string | null,
+): Promise<{ done: "drawn" | "later" | "unconfirmed" } | { refused: string }> {
+  const { compiled } = definition;
+  for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+    const row = await ctx.store.getScene(sceneId);
+    if (!row || row.status !== "active") return { refused: "The scene is over." };
+    const { state } = loaded(row);
+    const next: Record<string, Value> = { ...definition.state, ...fields };
+    const unknown = Object.keys(fields).find((key) => !Object.hasOwn(definition.state, key));
+    if (unknown) return { refused: `"${unknown}" is not a field of the new definition's state.` };
+    for (const [key, fresh] of Object.entries(definition.state)) {
+      if (Object.hasOwn(fields, key) || !Object.hasOwn(state, key)) continue;
+      const [was, becomes] = [kindOf(state[key]), kindOf(fresh)];
+      // A null where the new definition counts on a value would break its rules; a value may fill a null.
+      if (was !== becomes && becomes !== "null") {
+        return {
+          refused:
+            `state.${key} holds a ${was} in the running scene and a ${becomes} in the new definition: ` +
+            "pass its new value in state.",
+        };
+      }
+      next[key] = state[key];
+    }
+    const size = new TextEncoder().encode(JSON.stringify(next)).byteLength;
+    if (size > 8192) return { refused: `The state would be ${size} bytes; it holds 8192.` };
+    const fieldsOfRow = {
+      title: compiled.title,
+      brief: compiled.brief,
+      def: JSON.stringify(compiled),
+      source: JSON.stringify(definition.source),
+      state: JSON.stringify(next),
+      // A screen the new definition lacks gives way to the main one.
+      view: Object.hasOwn(compiled.views, row.view) ? row.view : "main",
+      ...(row.session_id === session
+        ? {}
+        : { session_id: session, others_session_id: null, agent: null }),
+    } satisfies ScenePatch;
+    const changed: SceneRow = { ...row, ...fieldsOfRow };
+    let drawn: Map<string, Rendered>;
+    try {
+      drawn = screens(changed, await ownerOf(ctx, row));
+    } catch (error) {
+      if (error instanceof LangError) {
+        return { refused: `The scene could not draw that state: ${error.message}` };
+      }
+      throw error;
+    }
+    // Drawn at once, not at the edits' pace: only then can a refusal be undone.
+    const now = Date.now();
+    const quiet = now < row.quiet_until;
+    // Owed until it is seen drawn: an isolate that dies in between leaves the edit to the sweep.
+    const patch: ScenePatch = { ...fieldsOfRow, dirty: 1, ...(quiet ? {} : { edited_at: now }) };
+    if (!(await ctx.store.commitScene(row.id, row.version, patch))) continue;
+    if (quiet) {
+      later(ctx, row.id);
+      return { done: "later" };
+    }
+    let outcome: Redrawn;
+    try {
+      outcome = await redraw(ctx, { ...changed, ...patch, version: row.version + 1 }, drawn);
+    } catch (error) {
+      // Saved, and Telegram may have taken the screen: undoing it could be as wrong, so it is drawn again.
+      console.error(
+        JSON.stringify({ event: "scene_redraw_failed", scene: row.id, error: String(error) }),
+      );
+      later(ctx, row.id);
+      return { done: "unconfirmed" };
+    }
+    if (outcome === "gone")
+      return { refused: "The scene's message was deleted: the scene is over." };
+    if (outcome === "drawn") {
+      // Used meanwhile: this may have drawn over a newer screen, so an edit is owed again,
+      // even if the newer one counted as drawn.
+      if ((await ctx.store.getScene(row.id))?.version === row.version + 1) {
+        await ctx.store.markSceneDrawn(row.id, { dirty: 0 });
+      } else {
+        await ctx.store.markSceneDrawn(row.id, { dirty: 1 });
+        later(ctx, row.id);
+      }
+    }
+    if (outcome === "later") later(ctx, row.id);
+    if (outcome !== "refused") return { done: outcome };
+    const back = await ctx.store.commitScene(row.id, row.version + 1, {
+      title: row.title,
+      brief: row.brief,
+      def: row.def,
+      source: row.source,
+      state: row.state,
+      view: row.view,
+      session_id: row.session_id,
+      others_session_id: row.others_session_id,
+      agent: row.agent,
+      // Messages that took the new screen get the old one again.
+      dirty: 1,
+    });
+    if (!back) await ctx.store.markSceneDrawn(row.id, { dirty: 1 });
+    later(ctx, row.id);
+    if (!back) {
+      return {
+        refused:
+          "Telegram refused the new screen, and the scene was used meanwhile, so the new definition " +
+          "stays: pass a corrected one (get_scene shows why).",
+      };
+    }
+    return {
+      refused: "Telegram refused the new screen (get_scene shows why): the scene is as it was.",
+    };
+  }
+  return { refused: "The scene kept changing under the update; try again." };
 }
 
 /**

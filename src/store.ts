@@ -492,6 +492,8 @@ export interface SceneRow {
   brief: string | null;
   /** JSON of the compiled definition. */
   def: string;
+  /** JSON of the definition as written, to change it from; null on scenes from before it was kept. */
+  source: string | null;
   /** JSON of the state. */
   state: string;
   version: number;
@@ -563,6 +565,13 @@ export interface SceneEventRow {
 }
 
 export interface ScenePatch {
+  title?: string;
+  brief?: string | null;
+  def?: string;
+  source?: string | null;
+  session_id?: string | null;
+  others_session_id?: string | null;
+  agent?: string | null;
   state?: string;
   view?: string;
   status?: "active" | "finished";
@@ -745,6 +754,7 @@ type NewScene = {
   title: string;
   brief: string | null;
   def: string;
+  source: string;
   state: string;
   template_id?: number | null;
   template_version?: number | null;
@@ -3429,8 +3439,8 @@ export class Store {
     const created = await this.db
       .prepare(
         `INSERT INTO scenes (chat_id, thread_id, owner_name, session_id, agent, title, brief,
-           def, state, template_id, template_version, inline_id, messages, created, updated)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+           def, source, state, template_id, template_version, inline_id, messages, created, updated)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          ${claim ? GUARD : ""} RETURNING id`,
       )
       .bind(
@@ -3442,6 +3452,7 @@ export class Store {
         row.title,
         row.brief,
         row.def,
+        row.source,
         row.state,
         row.template_id ?? null,
         row.template_version ?? null,
@@ -3639,10 +3650,10 @@ export class Store {
     return results.map((row) => row.id);
   }
 
-  /** Finished scenes whose last drawing is still owed (Telegram asked for quiet then). */
+  /** Scenes whose last drawing is still owed (Telegram asked for quiet then), finished ones first. */
   async undrawnScenes(limit: number): Promise<number[]> {
     const { results } = await this.db
-      .prepare("SELECT id FROM scenes WHERE status = 'finished' AND dirty = 1 LIMIT ?")
+      .prepare("SELECT id FROM scenes WHERE dirty = 1 ORDER BY status = 'active' LIMIT ?")
       .bind(limit)
       .all<{ id: number }>();
     return results.map((row) => row.id);

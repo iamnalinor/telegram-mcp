@@ -40,7 +40,7 @@ import { botIdentity } from "./telegram/api";
 import type { WebhookInfo } from "./telegram/types";
 import { handleTranscriptionUpload, TRANSCRIBE_PATH } from "./tools/audio";
 import type { ToolContext } from "./tools/common";
-import { drawFinished, endScene } from "./bot/scenes";
+import { drawUndrawn, endScene } from "./bot/scenes";
 import { fallBack } from "./bot/fallback";
 import { purgeOpenAISessions, renewActiveOpenAISessions } from "./agents/openai";
 import { ASSISTANT_SCHEDULE_CRON, dispatchScheduledTasks } from "./schedules";
@@ -260,7 +260,7 @@ export default {
 
     // Scenes nobody touched within retention end (their buttons go, where Telegram
     // still lets the bot edit); finished ones go a retention later.
-    // A finished scene whose last drawing Telegram held back is drawn now.
+    // A scene whose last drawing Telegram held back is drawn now.
     const idle = await core.store.idleScenes(cutoff, IDLE_SCENES_PER_RUN);
     const undrawn = await core.store.undrawnScenes(IDLE_SCENES_PER_RUN);
     if (idle.length || undrawn.length) {
@@ -268,7 +268,7 @@ export default {
       const failed = (scene: number) => (error: unknown) =>
         console.error(JSON.stringify({ event: "scene_end_failed", scene, error: String(error) }));
       for (const scene of idle) await endScene(bot, scene).catch(failed(scene));
-      for (const scene of undrawn) await drawFinished(bot, scene).catch(failed(scene));
+      for (const scene of undrawn) await drawUndrawn(bot, scene).catch(failed(scene));
     }
     await core.store.dropFinishedScenes(cutoff);
 
