@@ -1284,7 +1284,12 @@ export async function redefineScene(
       }
       next = fit;
     }
-    // Messages that took the new screen get the old one again.
+    // Messages that took the new screen get the old one again, even if only the format differs.
+    if (!at.inline_id) {
+      for (const message of loaded(at).messages) {
+        await ctx.store.updateOutgoing(chatRef(at), message.id, UNKNOWN);
+      }
+    }
     await ctx.store.releaseScene(row.id, hold);
     later(ctx, row.id);
     if (outcome === "refused") {

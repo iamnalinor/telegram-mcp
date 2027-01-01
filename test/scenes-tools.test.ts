@@ -330,8 +330,9 @@ describe("reading and driving a scene", () => {
       expect(result.text).toContain("as it was");
       expect(row(id).def).toBe(before);
       await Bun.sleep(60);
-      // The message that took the new screen got the old one again.
-      expect(screen()).toBe("main 0");
+      // Both messages are sent the old screen again.
+      const edits = h.telegram.called("editMessageText").map((call) => call.params.text);
+      expect(edits.slice(-2)).toEqual(["main 0", "extra 0"]);
       expect(row(id).dirty).toBe(0);
     });
 
@@ -389,6 +390,25 @@ describe("reading and driving a scene", () => {
       expect(row(id)).toMatchObject({ def: before, dirty: 0, quiet_until: 0 });
       expect(screen()).toBe("n = 1");
       expect(stateOf(id)).toMatchObject({ n: 1 });
+    });
+
+    it("takes the formatting back, too, when another message is refused", async () => {
+      const two = (main: string, extra: string) => ({
+        ...COUNTER,
+        state: { n: "**Go**" },
+        view: undefined,
+        views: { main: { text: main }, extra: { text: extra } },
+        rules: [{ on: "act:more", do: ["post('extra')"] }],
+      });
+      const id = idOf(await create(two("{n}", "extra")));
+      await h.tool(alice, "update_scene", { scene: id, act: { name: "more" } });
+      failing(new TgError(400, "Bad Request: BUTTON_DATA_INVALID"), (t) => t === "new extra");
+      const result = await change(id, two("**Go**", "new extra"));
+      expect(result.text).toContain("as it was");
+      await Bun.sleep(60);
+      const texts = h.telegram.called("editMessageText").map((call) => call.params.text);
+      expect(texts).toEqual(["<b>Go</b>", "new extra", "**Go**", "extra"]);
+      expect(row(id).dirty).toBe(0);
     });
 
     it("sends a screen that differs only in its formatting", async () => {
