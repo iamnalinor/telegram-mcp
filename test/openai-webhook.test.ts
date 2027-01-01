@@ -206,7 +206,7 @@ describe("OpenAI webhooks", () => {
   it("keeps the secret encrypted and deletes its message; the menu shows it set", async () => {
     await h.say(dm(ALICE), ALICE, KEY);
     let screen = await press(ALICE, "m:oa");
-    expect(String(screen!.text)).toContain("does not tell me until you set up the webhook");
+    expect(String(screen!.text)).toContain("Without the 🔔 webhook");
     const message = await h.say(dm(ALICE), ALICE, SECRET);
     expect(h.telegram.called("deleteMessage").at(-1)!.params).toEqual({
       chat_id: ALICE.id,

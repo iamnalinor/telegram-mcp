@@ -89,12 +89,12 @@ describe("assistant schedules", () => {
   });
 
   it("creates, pauses, edits, resumes and deletes from Telegram", async () => {
-    const assistant = await press("m:as");
-    const markup = assistant?.reply_markup as { inline_keyboard: { callback_data: string }[][] };
+    const main = await press("m:main");
+    const markup = main?.reply_markup as { inline_keyboard: { callback_data: string }[][] };
     expect(markup.inline_keyboard.flat().map((button) => button.callback_data)).toContain("m:st");
     await press("m:st:add");
     const start = await answerEditor("/start");
-    expect(start.text).toContain("Telegram ID");
+    expect(JSON.stringify(start.reply_markup)).toContain("m:as");
     const invalid = await answerEditor("an invalid reply");
     expect(invalid.text).toContain("Check the format");
     expect(invalid.reply_markup).toEqual({ force_reply: true });

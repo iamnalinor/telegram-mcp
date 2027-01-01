@@ -174,7 +174,7 @@ describe("answers to a press", () => {
       "failed",
       async (lang) => press({ ...BOB, language_code: lang }, await scene(COUNTER), "bad"),
       "That did not work. Try again.",
-      "Не получилось, попробуй ещё раз.",
+      "Не получилось, попробуйте ещё раз.",
     ],
   ];
   for (const [name, act, en, ru] of cases) {

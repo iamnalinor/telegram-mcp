@@ -4,6 +4,8 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-10-22",
   "compatibility_flags": ["nodejs_compat"],
+  // The sign-in pages' font. Every other path goes to the Worker.
+  "assets": { "directory": "./public" },
   "observability": {
     "enabled": true,
     "traces": { "enabled": true },

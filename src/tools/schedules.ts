@@ -18,7 +18,7 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext): void
         "Create a recurring task only at the Telegram owner's request. Telegram launches a fresh " +
         "session with the currently selected assistant on each run. Include everything the task " +
         "needs in the brief, including any destination other than the owner's private bot chat. " +
-        "The owner is notified and can manage the task in Assistant → Scheduled tasks.",
+        "The owner is notified and can manage the task in the bot menu → ⏰ Schedule.",
       inputSchema: z.object({
         title: z.string().min(1).max(SCHEDULE_TITLE_LIMIT),
         brief: z.string().min(1).max(SCHEDULE_BRIEF_LIMIT),

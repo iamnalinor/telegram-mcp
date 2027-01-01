@@ -242,7 +242,7 @@ describe("the guide", () => {
     for (const text of told) {
       expect(text).toContain("A game is a scene by default");
       expect(text).toContain("tictactoe, checkers, chess, quiz, mafia");
-      expect(text).toContain("🎬 Scenes → Ready-made");
+      expect(text).toContain("from the bot's menu (🎬 Scenes)");
       expect(text).toContain("an HTML artifact, a text game in the chat");
     }
     // A widget is not offered for games any more.

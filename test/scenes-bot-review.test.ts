@@ -279,7 +279,7 @@ describe("A4: failures after the commit", () => {
   it("a failure before the commit answers in the presser's language", async () => {
     const at = await create();
     hook("commitScene", () => () => Promise.reject(new Error("D1 down")));
-    expect((await press(CAROL, at, "add")).text).toBe("Не получилось, попробуй ещё раз.");
+    expect((await press(CAROL, at, "add")).text).toBe("Не получилось, попробуйте ещё раз.");
     expect(n(at.id)).toBe(0);
   });
 });
@@ -558,7 +558,7 @@ describe("races, made to happen", () => {
     overtake(3);
     expect((await press(BOB, at, "add")).text).toBe("That did not work. Try again.");
     overtake(3);
-    expect((await press(CAROL, at, "add")).text).toBe("Не получилось, попробуй ещё раз.");
+    expect((await press(CAROL, at, "add")).text).toBe("Не получилось, попробуйте ещё раз.");
     expect(n(at.id)).toBe(0);
   });
 });

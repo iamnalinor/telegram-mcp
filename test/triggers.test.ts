@@ -424,10 +424,10 @@ describe("in a group", () => {
 
   it("marks the group in the list, and warns when the bot sees only mentions", async () => {
     let list = await press(ALICE, "m:groups");
-    expect(String(list!.text)).toContain("🤖 <b>Team chat</b>");
+    expect(JSON.stringify(list!.reply_markup)).toContain('"🤖 Team chat"');
     await press(ALICE, `m:goy:${TEAM.id}`);
     list = await press(ALICE, "m:groups");
-    expect(String(list!.text)).toContain("🤖⚠️ <b>Team chat</b>");
+    expect(JSON.stringify(list!.reply_markup)).toContain('"🤖⚠️ Team chat"');
 
     expect(String((await press(ALICE, `m:g:${TEAM.id}`))!.text)).not.toContain("privacy mode");
     h.telegram.privacyOn = true;

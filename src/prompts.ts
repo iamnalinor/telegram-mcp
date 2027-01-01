@@ -117,7 +117,7 @@ export const GAMES_NOTE =
   "A game is a scene by default: when the user asks for a game or to play something (a board, quiz or " +
   "party game), make it a scene — scene_guide has presets: tictactoe, checkers, chess, quiz, mafia — unless they " +
   "ask for something else: an HTML artifact, a text game in the chat, an outside app. The user can also " +
-  "start tic-tac-toe, checkers and chess themselves from the bot's menu (🎬 Scenes → Ready-made); those cannot " +
+  "start tic-tac-toe, checkers and chess themselves from the bot's menu (🎬 Scenes); those cannot " +
   "be deleted there.";
 
 /** Appended to every tool that posts to a chat. */

@@ -38,7 +38,7 @@ const ROTATE_BEFORE = 15 * 60;
 const MAINTENANCE_BATCH = 12;
 const RENEWAL_BATCH = 4;
 
-export const OPENAI_DEFAULTS = { chatModel: "terra", taskModel: "sol" } as const;
+const OPENAI_DEFAULTS = { chatModel: "terra", taskModel: "sol" } as const;
 
 export interface OpenAIConfig {
   key: string;

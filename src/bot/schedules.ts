@@ -10,8 +10,10 @@ const editorMarker = "⏱";
 
 const en = {
   title: "Scheduled tasks",
-  intro: "Tasks run with the assistant selected at the time of each run.",
-  add: "Add task",
+  button: "⏰ Schedule",
+  intro: "Easiest is to ask your assistant: “every day at 9 send me the news”.",
+  none: "No tasks yet.",
+  add: "➕ Add by hand",
   edit: "Edit",
   remove: "Delete",
   confirm: "Delete this scheduled task?",
@@ -23,7 +25,7 @@ const en = {
   last: "Last run",
   missed: "missed",
   failed: "start failed",
-  started: "started",
+  started: "Started.",
   starting: "start unconfirmed",
   saved: "Scheduled task saved.",
   full: "There are already 30 scheduled tasks.",
@@ -40,8 +42,10 @@ const en = {
 
 const ru: typeof en = {
   title: "Задачи по расписанию",
-  intro: "Каждый запуск выполняет ассистент, выбранный на тот момент.",
-  add: "Добавить задачу",
+  button: "⏰ Расписание",
+  intro: "Проще всего попросить ассистента: «каждый день в 9 — сводка новостей».",
+  none: "Задач пока нет.",
+  add: "➕ Добавить вручную",
   edit: "Изменить",
   remove: "Удалить",
   confirm: "Удалить эту задачу по расписанию?",
@@ -53,7 +57,7 @@ const ru: typeof en = {
   last: "Последний запуск",
   missed: "пропущен",
   failed: "ошибка запуска",
-  started: "запущен",
+  started: "Запущено.",
   starting: "запуск не подтверждён",
   saved: "Задача по расписанию сохранена.",
   full: "Уже создано 30 задач по расписанию.",
@@ -65,13 +69,13 @@ const ru: typeof en = {
   instructions:
     "Ответьте на это сообщение. На отдельных строках укажите название, cron из пяти полей, часовой пояс IANA и самодостаточное описание задачи. Описание может занимать несколько строк.",
   example:
-    "Дайджест\n0 9 * * *\nEurope/Moscow\nСобери вчерашние новости о SQLite и пришли мне сводку.",
+    "Дайджест\n0 9 * * *\nEurope/Moscow\nСобрать вчерашние новости о SQLite и прислать сводку.",
 };
 
 const copy = (language?: string | null) => (language?.startsWith("ru") ? ru : en);
 
 export function scheduleMenuButton(language?: string | null) {
-  return button(copy(language).title, "st");
+  return button(copy(language).button, "st");
 }
 
 export async function notifyScheduledTask(
@@ -100,14 +104,14 @@ async function scheduleList(ctx: BotContext, user: User): Promise<Screen> {
   const t = copy(user.language_code);
   const tasks = await ctx.store.listScheduledTasks();
   return {
-    text: `<b>${t.title}</b>\n\n${t.intro}`,
+    text: `<b>${t.title}</b>\n\n${tasks.length ? "" : `${t.none}\n\n`}${t.intro}`,
     reply_markup: {
       inline_keyboard: [
         ...tasks.map((task) => [
           button(`${task.next_at === null ? "⏸ " : ""}${task.title}`, `st:view:${task.id}`),
         ]),
         [button(t.add, "st:add")],
-        [button(texts(user.language_code).buttonBack, "as")],
+        [button(texts(user.language_code).buttonBack, "main")],
       ],
     },
   };

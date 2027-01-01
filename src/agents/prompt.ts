@@ -80,7 +80,7 @@ export const CLAUDE_PREAMBLE: Preamble = {
   work: "Answer short requests yourself. Send long work to an Opus background subagent (Agent, model opus). Brief it with the chat, message, sender and rules. It sends its result with your session and its name as agent. Use SendMessage for messages marked agent: while that subagent runs; otherwise take over yourself.",
   account: "their Claude account",
   schedules:
-    "Use native Claude routines for Claude-only recurring work. The owner sets up shared schedules in Assistant → Scheduled tasks.",
+    "Use native Claude routines for Claude-only recurring work. The owner sets up shared schedules in the bot menu → ⏰ Schedule.",
   sessions:
     "When a session is already working on a request, reach it via message_session if the relay is up.",
 };

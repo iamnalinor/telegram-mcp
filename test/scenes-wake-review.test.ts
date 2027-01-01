@@ -579,7 +579,7 @@ describe("the tools' and menu's minor findings", () => {
       ._reply as {
       text: string;
     };
-    expect(command.text).toContain("Your Telegram ID");
+    expect(command.text).toContain("<b>Claude</b> answers");
     h.db.raw.exec(`DELETE FROM claude_chats WHERE chat_id = ${TEAM.id}`);
     const reply = (await h.say(dm(ALICE), ALICE, "3", { reply_to_message: replyTo }))._reply as {
       text: string;

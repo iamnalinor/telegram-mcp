@@ -35,11 +35,20 @@ import {
 } from "@modelcontextprotocol/server";
 
 import { providerOf } from "./agents/types";
-import { escapeHtml, texts } from "./bot/texts";
+import { texts } from "./bot/texts";
 import { isOwner, type Owner } from "./context";
 import { nowSeconds, randomId, sha256Base64Url, sign, verify } from "./crypto";
 import type { Config, Env } from "./env";
 import { allow, clientIp, RETRY_AFTER_HEADERS } from "./limits";
+import {
+  consentPage,
+  errorPage,
+  pageLang,
+  pageTexts,
+  returnPage,
+  type Client,
+  type Lang,
+} from "./pages";
 import { AGENTS_SIGN_IN, CODEX_SIGN_IN, type Store } from "./store";
 import { verifyLogin, type LoginUser } from "./telegram/login";
 
@@ -63,7 +72,7 @@ const ROTATION_GRACE = 10 * 60;
  * hold the PKCE verifier. Loopback (Codex, Claude Code and other local
  * clients) is allowed on any port and path: only the machine itself listens.
  */
-const CALLBACKS: Record<string, string> = {
+const CALLBACKS: Record<string, "Claude" | "ChatGPT"> = {
   "https://claude.ai/api/mcp/auth_callback": "Claude",
   "https://claude.com/api/mcp/auth_callback": "Claude",
   "https://chatgpt.com/connector_platform_oauth_redirect": "ChatGPT",
@@ -131,12 +140,12 @@ function publicMcpUrl(request: Request): URL {
 }
 
 /**
- * Who a code for `target` goes to — "Claude", "ChatGPT", or an app on this
+ * Who a code for `target` goes to — Claude, ChatGPT, or an app on this
  * computer — or null when codes may not go there at all. Callbacks must match
  * exactly as written, so the string stored and redirected to is the one
  * checked.
  */
-function redirectOwner(target: string): string | null {
+function redirectOwner(target: string): Client | null {
   let url: URL;
   try {
     url = new URL(target);
@@ -145,10 +154,10 @@ function redirectOwner(target: string): string | null {
   }
   if (LOOPBACK.includes(url.hostname)) {
     return url.protocol === "http:" || url.protocol === "https:"
-      ? `an app on this computer (${url.host})`
+      ? { name: null, host: url.host }
       : null;
   }
-  return Object.hasOwn(CALLBACKS, target) ? CALLBACKS[target] : null;
+  return Object.hasOwn(CALLBACKS, target) ? { name: CALLBACKS[target] } : null;
 }
 
 /**
@@ -212,60 +221,6 @@ function jsonResponse(body: unknown, status = 200, extra: HeadersInit = {}): Res
 
 function oauthError(error: string, description: string, status = 400, extra: HeadersInit = {}) {
   return jsonResponse({ error, error_description: description }, status, extra);
-}
-
-const PAGE_STYLE = `
-  :root { color-scheme: light; --fg: #111; --muted: #777; --line: #eaeaea; --bad: #c62828; }
-  * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 16px;
-         background: #fff; color: var(--fg); font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main { width: 100%; max-width: 360px; text-align: center; }
-  h1 { font-size: 18px; font-weight: 600; margin: 0 0 6px; }
-  p { color: var(--muted); margin: 0 0 14px; }
-  .state[hidden] { display: none; }
-  .spinner { width: 18px; height: 18px; margin: 14px auto; border-radius: 50%; border: 2px solid var(--line);
-             border-top-color: var(--fg); animation: spin 0.8s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  .error { color: var(--bad); margin: 0 0 18px; overflow-wrap: anywhere; }
-  a { color: var(--fg); }
-  a.button { display: inline-block; color: #fff; background: var(--fg); text-decoration: none; padding: 9px 18px;
-             border-radius: 8px; font-weight: 500; }
-  .widget { margin-top: 18px; min-height: 40px; }
-  .rows { text-align: left; margin: 18px 0 0; }
-  .rows div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
-  .rows div span:first-child { color: var(--muted); }
-  .rows div span:last-child { text-align: right; overflow-wrap: anywhere; }
-  code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
-  footer { margin-top: 32px; font-size: 13px; color: var(--muted); }
-  footer a { color: inherit; }
-  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }`;
-
-export function page(title: string, body: string, status = 200, script = ""): Response {
-  return new Response(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>${escapeHtml(title)}</title><style>${PAGE_STYLE}</style></head>
-<body><main>${body}</main>${script}</body></html>`,
-    {
-      status,
-      headers: {
-        "content-type": "text/html; charset=utf-8",
-        "cache-control": "no-store",
-        "referrer-policy": "no-referrer",
-        "x-frame-options": "DENY",
-      },
-    },
-  );
-}
-
-function setupError(message: string, status = 400): Response {
-  return page(
-    "Can't connect",
-    `<h1>Can't connect</h1><p class="error" role="alert">${escapeHtml(message)}</p>
-<p>Start connecting again from your assistant's settings.</p>`,
-    status,
-  );
 }
 
 /** Credentials from the request body or an HTTP Basic header. */
@@ -338,9 +293,13 @@ async function handleAuthorize(request: Request, deps: OAuthDeps): Promise<Respo
   const redirectUri = params.get("redirect_uri");
   const clientId = params.get("client_id") ?? "";
 
-  if (!redirectUri) return setupError("Missing redirect_uri.");
-  if (!allowedRedirect(redirectUri) || !(await clientAllows(deps, clientId, redirectUri))) {
-    return setupError(`redirect_uri ${redirectUri} is not allowed for this client.`);
+  const lang = pageLang(request);
+  const t = pageTexts(lang);
+
+  if (!redirectUri) return errorPage(lang, t.noRedirect);
+  const client = redirectOwner(redirectUri);
+  if (!client || !(await clientAllows(deps, clientId, redirectUri))) {
+    return errorPage(lang, t.badRedirect(redirectUri));
   }
 
   const back = (error: string) => {
@@ -371,46 +330,18 @@ async function handleAuthorize(request: Request, deps: OAuthDeps): Promise<Respo
     },
     STATE_TTL,
   );
-  const response = consentPage(
-    deps,
-    redirectUri,
-    telegramLoginUrl(deps.config, publicOrigin(request), state),
-    back("access_denied").headers.get("location")!,
-  );
+  // One click before Telegram. Without it, a link someone else started — their client, their PKCE —
+  // would hand them access after a single "Accept" on Telegram's page, which names the bot but not
+  // who gets it. The assistant is named after where the code goes, not the client's own name, which
+  // anyone registering a client may choose. The cookie set here must come back from Telegram, so the
+  // link on the page cannot be copied and sent to someone else: their browser never saw this page.
+  const response = consentPage(lang, {
+    client,
+    bot: deps.botUsername,
+    telegramUrl: telegramLoginUrl(deps.config, publicOrigin(request), state),
+  });
   response.headers.append("set-cookie", consentCookie(nonce, STATE_TTL));
   return response;
-}
-
-/**
- * One click between /authorize and Telegram. Without it, a link someone else
- * started — their client, their PKCE — would hand them access after a single
- * "Accept" on Telegram's page, which names the bot but not who gets it. The
- * assistant is named after where the code goes, not the client's own name,
- * which anyone registering a client may choose.
- *
- * The page also sets a cookie the return from Telegram must carry, so the
- * Telegram link on it cannot be copied and sent to someone else: their
- * browser never saw this page.
- */
-function consentPage(
-  deps: OAuthDeps,
-  redirectUri: string,
-  telegramUrl: string,
-  cancelUrl: string,
-): Response {
-  const owner = escapeHtml(redirectOwner(redirectUri) ?? redirectUri);
-  const Owner = owner.charAt(0).toUpperCase() + owner.slice(1);
-  const bot = escapeHtml(deps.botUsername);
-  return page(
-    "Connect Telegram",
-    `<h1>Connect ${owner} to @${bot}?</h1>
-<p>${Owner} will read the messages @${bot} receives — your private chat with it and the groups you
-connect — and send messages as the bot.</p>
-<p>Continue only if you started connecting it yourself, just now.</p>
-<a class="button" id="continue" href="${escapeHtml(telegramUrl)}">Continue with Telegram</a>
-<p><a id="cancel" href="${escapeHtml(cancelUrl)}">Cancel</a></p>
-<footer><a href="https://t.me/${bot}">@${bot}</a></footer>`,
-  );
 }
 
 /**
@@ -437,15 +368,10 @@ async function handleTelegramReturn(request: Request, deps: OAuthDeps): Promise<
   const url = new URL(request.url);
   const stateBlob = url.searchParams.get("st") ?? "";
   const state = await verify<StateBlob>(deps.config.signingKey, "state", stateBlob);
-  if (!state) {
-    return setupError("This sign-in link has expired. Start connecting again from your assistant.");
-  }
-  if (!hasConsentCookie(request, state.n)) {
-    return setupError(
-      "This sign-in was not started in this browser. Start connecting from your assistant here.",
-      403,
-    );
-  }
+  const lang = pageLang(request);
+  const t = pageTexts(lang);
+  if (!state) return errorPage(lang, t.expired);
+  if (!hasConsentCookie(request, state.n)) return errorPage(lang, t.otherBrowser, 403);
   const finished = { "set-cookie": consentCookie(state.n, 0) };
 
   if (request.method === "POST") {
@@ -456,9 +382,9 @@ async function handleTelegramReturn(request: Request, deps: OAuthDeps): Promise<
       // Treated as a failed login below.
     }
     if (!login || typeof login !== "object") {
-      return jsonResponse({ error: "Telegram did not return a login." }, 400);
+      return jsonResponse({ error: t.noLogin }, 400);
     }
-    const outcome = await completeLogin(deps, state, login);
+    const outcome = await completeLogin(deps, state, login, lang);
     return typeof outcome === "string"
       ? jsonResponse({ redirect: outcome }, 200, finished)
       : jsonResponse({ error: outcome.error }, 400);
@@ -466,88 +392,20 @@ async function handleTelegramReturn(request: Request, deps: OAuthDeps): Promise<
 
   if (url.searchParams.has("hash")) {
     const fields = Object.fromEntries([...url.searchParams].filter(([key]) => key !== "st"));
-    const outcome = await completeLogin(deps, state, fields);
+    const outcome = await completeLogin(deps, state, fields, lang);
     return typeof outcome === "string"
       ? new Response(null, { status: 302, headers: { location: outcome, ...finished } })
-      : setupError(outcome.error, 403);
+      : errorPage(lang, outcome.error, 403);
   }
 
-  return loginPage(deps, request, stateBlob);
-}
-
-function loginPage(deps: OAuthDeps, request: Request, stateBlob: string): Response {
   const origin = publicOrigin(request);
-  const returnUrl = `${origin}/auth/telegram?st=${encodeURIComponent(stateBlob)}`;
-  const retry = telegramLoginUrl(deps.config, origin, stateBlob);
-  const bot = escapeHtml(deps.botUsername);
-
-  // Every value from Telegram or the server goes in through textContent, never as HTML.
-  const script = `<script>
-(function () {
-  function $(id) { return document.getElementById(id); }
-  function show(id) {
-    ["loading", "done", "failed"].forEach(function (s) { $(s).hidden = s !== id; });
-  }
-  function fail(message) {
-    $("error").textContent = message;
-    show("failed");
-    document.title = "Sign-in failed";
-  }
-
-  var match = /tgAuthResult=([^&]+)/.exec(location.hash);
-  history.replaceState(null, "", location.pathname + location.search);
-  if (!match) { fail("Telegram did not finish the sign-in. Try again."); return; }
-
-  var data = null;
-  try {
-    var b64 = decodeURIComponent(match[1]).replace(/-/g, "+").replace(/_/g, "/");
-    while (b64.length % 4) b64 += "=";
-    data = JSON.parse(decodeURIComponent(escape(atob(b64))));
-  } catch (e) { data = null; }
-  if (!data || typeof data !== "object") { fail("Sign-in was cancelled."); return; }
-
-  fetch(location.href, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) })
-    .then(function (r) { return r.json(); })
-    .then(function (body) {
-      if (!body.redirect) { fail(body.error || "Sign-in failed."); return; }
-      var name = [data.first_name, data.last_name].filter(Boolean).join(" ") || "Telegram user";
-      $("who").textContent = "Signed in as " + name + (data.username ? " (@" + data.username + ")" : "") + ".";
-      var host = "your assistant";
-      try { host = new URL(body.redirect).hostname.replace(/^www\\./, ""); } catch (e) {}
-      $("back").textContent = "Taking you back to " + host + "…";
-      $("manual").href = body.redirect;
-      show("done");
-      document.title = "Connected";
-      setTimeout(function () { location.replace(body.redirect); }, 900);
-    })
-    .catch(function () { fail("Network error. Check your connection and try again."); });
-})();
-</script>`;
-
-  return page(
-    "Connecting Telegram…",
-    `<section id="loading" class="state">
-  <h1>Connecting Telegram</h1>
-  <div class="spinner" role="status" aria-label="Loading"></div>
-</section>
-<section id="done" class="state" hidden>
-  <h1>Connected</h1>
-  <p id="who"></p>
-  <p id="back">Taking you back…</p>
-  <p><a id="manual" href="#">Continue</a></p>
-</section>
-<section id="failed" class="state" hidden>
-  <h1>Couldn't sign in</h1>
-  <p class="error" id="error" role="alert"></p>
-  <a class="button" href="${escapeHtml(retry)}">Try again</a>
-  <div class="widget"><script async src="https://telegram.org/js/telegram-widget.js?22"
-    data-telegram-login="${bot}" data-size="medium" data-radius="8"
-    data-auth-url="${escapeHtml(returnUrl)}" data-request-access="write"></script></div>
-</section>
-<footer><a href="https://t.me/${bot}">@${bot}</a></footer>`,
-    200,
-    script,
-  );
+  return returnPage(lang, {
+    // Signed by /authorize, which only takes a callback with an owner.
+    client: redirectOwner(state.r)!,
+    bot: deps.botUsername,
+    retryUrl: telegramLoginUrl(deps.config, origin, stateBlob),
+    widgetUrl: `${origin}/auth/telegram?st=${encodeURIComponent(stateBlob)}`,
+  });
 }
 
 /** A verified login becomes a code for the client. Returns the redirect, or why not. */
@@ -555,10 +413,10 @@ async function completeLogin(
   deps: OAuthDeps,
   state: StateBlob,
   fields: Record<string, unknown>,
+  lang: Lang,
 ): Promise<string | { error: string }> {
   const user: LoginUser | null = await verifyLogin(fields, deps.config.loginKey);
-  if (!user)
-    return { error: "Telegram's sign-in could not be verified, or it is too old. Try again." };
+  if (!user) return { error: pageTexts(lang).unverified };
   // The first account to sign in owns the deployment; of two at once, one does.
   const owner =
     deps.owner?.id ??
@@ -568,7 +426,7 @@ async function completeLogin(
     }));
   if (owner !== user.id) {
     return {
-      error: texts("en")
+      error: texts(lang)
         .notOwner(user.id)
         .replace(/<[^>]+>/g, ""),
     };

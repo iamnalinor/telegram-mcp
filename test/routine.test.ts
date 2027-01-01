@@ -131,10 +131,9 @@ describe("keys never reach storage", () => {
 
 describe("the menu", () => {
   it("guides, sends the prompt, asks for the routine, tests and removes it", async () => {
+    // With no routine, Claude's screen is the guide itself.
     let screen = await press("m:cl");
-    expect(String(screen!.text)).toContain("Not set up yet");
-
-    screen = await press("m:clh");
+    expect(String(screen!.text)).toContain("trig_… sk-ant-oat01-…");
     const guide = (screen!.reply_markup as { inline_keyboard: Button[][] }).inline_keyboard.flat();
     expect(guide.find((b) => b.url)?.url).toBe("https://claude.ai/code/routines");
 
@@ -149,10 +148,6 @@ describe("the menu", () => {
     expect(prompt.length).toBeLessThan(4096);
     // A rich message would not open in every client.
     expect(h.telegram.called("sendRichMessage")).toHaveLength(0);
-
-    await press("m:clset");
-    const ask = h.telegram.called("sendMessage").at(-1)!.params;
-    expect(ask.reply_markup).toBeUndefined();
 
     await h.say(dm(ALICE), ALICE, `${TRIGGER} ${TOKEN}`);
     screen = await press("m:cl");

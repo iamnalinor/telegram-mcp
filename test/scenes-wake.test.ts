@@ -235,7 +235,7 @@ describe("the menu", () => {
     expect(buttons.find((b) => b.callback_data === `m:sc:${TEAM.id}`)!.text).toBe("🎬 Scenes (1)");
 
     const list = await menu(`m:sc:${TEAM.id}`);
-    expect(String(list!.text)).toContain("▶ Deploy panel");
+    expect(JSON.stringify(list!.reply_markup)).toContain("▶ Deploy panel");
     const screen = await menu(`m:sv:${at.id}`);
     expect(String(screen!.text)).toContain("Events logged: 0.");
     // The old wake limit button on a message sent before just opens the scene.

@@ -18,7 +18,6 @@
 
 import { createMcpHandler, type McpHttpHandler } from "@modelcontextprotocol/server";
 
-import { escapeHtml } from "./bot/texts";
 import { ensureWebhook, WEBHOOK_PATH } from "./bot/setup";
 import { handleWebhook } from "./bot/webhook";
 import { handleOpenAIWebhook, OPENAI_WEBHOOK_PATH } from "./bot/openaiWebhook";
@@ -33,10 +32,10 @@ import {
   authorizeMcpRequest,
   handleOAuthRequest,
   isOAuthPath,
-  page,
   publicOrigin,
   type McpAuth,
 } from "./oauth";
+import { homePage, pageLang, pageTexts } from "./pages";
 import { botIdentity } from "./telegram/api";
 import type { WebhookInfo } from "./telegram/types";
 import { handleTranscriptionUpload, TRANSCRIBE_PATH } from "./tools/audio";
@@ -71,37 +70,31 @@ async function oauthDeps(core: Base, env: Env) {
 async function statusPage(request: Request, core: Base): Promise<Response> {
   const origin = publicOrigin(request);
   const me = await botIdentity(core.api);
-  let webhook: string;
+  const lang = pageLang(request);
+  const t = pageTexts(lang);
+  let webhook: { ok: boolean; text: string };
   try {
     const bound = await ensureWebhook(core.api, core.config, core.store, origin);
     const info = await core.api.call<WebhookInfo>("getWebhookInfo");
     webhook =
       bound !== origin
-        ? `bound to ${bound}, not this address`
-        : info.url === `${origin}${WEBHOOK_PATH}`
-          ? info.last_error_message
-            ? "registered (Telegram reported a delivery error recently)"
-            : "registered"
-          : `points elsewhere (${info.url || "none"})`;
+        ? { ok: false, text: t.webhookBound(bound) }
+        : info.url !== `${origin}${WEBHOOK_PATH}`
+          ? { ok: false, text: t.webhookElsewhere(info.url || "—") }
+          : info.last_error_message
+            ? { ok: false, text: t.webhookError }
+            : { ok: true, text: t.webhookOk };
   } catch (error) {
-    webhook = `could not register: ${error instanceof Error ? error.message : String(error)}`;
+    const why = error instanceof Error ? error.message : String(error);
+    webhook = { ok: false, text: t.webhookFailed(why) };
   }
-  const host = new URL(origin).host;
-  const bot = escapeHtml(me.username ?? "");
-  const row = (label: string, value: string) =>
-    `<div><span>${label}</span><span>${value}</span></div>`;
-  return page(
-    "Telegram MCP",
-    `<h1>@${bot}</h1>
-<p>Add this URL as a custom connector in Claude or ChatGPT:</p>
-<p><code>${escapeHtml(origin)}/</code></p>
-<div class="rows">
-${row("Webhook", escapeHtml(webhook))}
-${row("Privacy mode", me.can_read_all_group_messages ? "off" : "on — @BotFather → /setprivacy → Disable, then re-add the bot to groups")}
-${row("Login domain", `@BotFather → /setdomain → <code>${escapeHtml(host)}</code>`)}
-${row("Your Telegram ID", `send /start to <a href="https://t.me/${bot}">the bot</a>`)}
-</div>`,
-  );
+  return homePage(lang, {
+    bot: me.username ?? "",
+    address: `${origin}/`,
+    host: new URL(origin).host,
+    privacyOn: !me.can_read_all_group_messages,
+    webhook,
+  });
 }
 
 async function handleMcp(

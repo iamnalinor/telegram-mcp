@@ -188,17 +188,19 @@ describe("the 🎬 Scenes menu", () => {
 
     const empty = await menu("m:scn");
     expect(empty.text).toContain("None running.");
-    expect(empty.text).toContain("No saved scenes yet");
+    expect(empty.text).toContain("each is saved here");
 
     const at = await create();
     const hub = await menu("m:scn");
-    expect(hub.text).toContain("▶ Guess — Team chat");
-    expect(hub.buttons.map((b) => b.callback_data)).toContain(`m:sv:${at.id}`);
-    expect(hub.buttons.find((b) => b.callback_data === "m:sl:0")!.text).toBe("📚 Saved scenes (1)");
+    expect(hub.buttons).toContainEqual({
+      text: "▶ Guess · Team chat",
+      callback_data: `m:sv:${at.id}`,
+    });
+    expect(hub.buttons.find((b) => b.callback_data === "m:sl:0")!.text).toBe("📚 Saved (1)");
 
     const saved = await menu("m:sl:0");
-    expect(saved.text).toContain("<code>guess</code> — Guess");
-    expect(saved.buttons.map((b) => b.callback_data)).toContain(`m:st:${templateId("guess")}:0`);
+    const card = saved.buttons.find((b) => b.callback_data === `m:st:${templateId("guess")}:0`);
+    expect(card!.text).toContain("Guess");
   });
 
   it("starts a saved scene in the private chat, owned by the user, with no session", async () => {
@@ -214,7 +216,7 @@ describe("the 🎬 Scenes menu", () => {
     ]);
 
     const started = await menu(`m:sgo:${id}:1:1:0`);
-    expect(started.note).toBe("Started: it is in this chat now.");
+    expect(started.note).toBe("Started — see the message below.");
     const sent = h.telegram.called("sendMessage").at(-1)!;
     expect(sent.params.chat_id).toBe(ALICE.id);
     expect(sent.params.text).toBe("Guesses: 0");
@@ -227,7 +229,7 @@ describe("the 🎬 Scenes menu", () => {
       (h.db.raw.query("SELECT uses FROM scene_templates WHERE id = ?").get(id) as { uses: number })
         .uses,
     ).toBe(2);
-    expect(started.text).toContain("▶ Guess — your private chat");
+    expect(started.buttons.map((b) => b.text)).toContain("▶ Guess · this chat");
 
     // It plays like any scene, and its waking rule runs without an assistant.
     const at = { id: row.id, message: (JSON.parse(scene.messages) as { id: number }[])[0].id };
@@ -242,7 +244,7 @@ describe("the 🎬 Scenes menu", () => {
     await create();
     await h.say(dm(ALICE), ALICE, "/disconnect");
     const started = await startSaved(templateId("guess")!);
-    expect(started.note).toBe("Started: it is in this chat now.");
+    expect(started.note).toBe("Started — see the message below.");
   });
 
   it("stops a running scene from the list", async () => {
@@ -291,9 +293,7 @@ describe("the 🎬 Scenes menu", () => {
     await create();
     const hub = await menu("m:scn", { id: ALICE.id, language_code: "ru" });
     expect(hub.text).toContain("Сцены");
-    expect(hub.buttons.find((b) => b.callback_data === "m:sl:0")!.text).toBe(
-      "📚 Сохранённые сцены (1)",
-    );
+    expect(hub.buttons.find((b) => b.callback_data === "m:sl:0")!.text).toBe("📚 Сохранённые (1)");
   });
 });
 
@@ -311,25 +311,22 @@ describe("ready-made games in 🎬 Scenes", () => {
   const templates = () =>
     (h.db.raw.query("SELECT COUNT(*) AS n FROM scene_templates").get() as { n: number }).n;
 
-  it("are on the hub with an empty library, and ▶ starts one here as the user's", async () => {
+  it("start from the hub with one tap, as the user's, with an empty library", async () => {
     const hub = await menu("m:scn");
-    expect(hub.text).toContain("No saved scenes yet");
-    expect(hub.text).toContain("<b>Ready-made</b>");
-    const games = hub.buttons.filter((b) => b.callback_data?.startsWith("m:rg:"));
+    const games = hub.buttons.filter((b) => b.callback_data?.startsWith("m:rgo:"));
     expect(games.map((b) => [b.text, b.callback_data])).toEqual([
-      ["❌⭕ Tic-tac-toe", "m:rg:ttt"],
-      ["⚪⚫ Checkers", "m:rg:chk"],
-      ["♞ Chess", "m:rg:chs"],
+      ["❌⭕ Tic-tac-toe", "m:rgo:ttt:0"],
+      ["⚪⚫ Checkers", "m:rgo:chk:0"],
+      ["♞ Chess", "m:rgo:chs:0"],
     ]);
 
-    const card = await menu("m:rg:ttt");
-    expect(card.text).toContain("<b>Tic-tac-toe</b>");
-    expect(card.text).toContain("It starts in this chat, as yours.");
-    expect(card.buttons.map((b) => b.callback_data)).toEqual(["m:rgo:ttt:0", "m:scn"]);
+    // The game's card on a message sent before opens the hub and starts nothing.
+    expect(await menu("m:rg:ttt")).toEqual(hub);
+    expect(scenesOf()).toHaveLength(0);
 
     const started = await menu("m:rgo:ttt:0");
-    expect(started.note).toBe("Started: it is in this chat now.");
-    expect(started.text).toContain("▶ Tic-tac-toe — your private chat");
+    expect(started.note).toBe("Started — see the message below.");
+    expect(started.buttons.map((b) => b.text)).toContain("▶ Tic-tac-toe · this chat");
     const [scene] = scenesOf();
     expect(scene).toMatchObject({
       chat_id: ALICE.id,
@@ -343,9 +340,9 @@ describe("ready-made games in 🎬 Scenes", () => {
     expect(sent.params.chat_id).toBe(ALICE.id);
     expect(String(sent.params.text)).toContain("Tic-tac-toe");
 
-    // The same ▶ a second time starts nothing, and the card offers a fresh one.
+    // The same button a second time starts nothing, and the hub offers a fresh one.
     const again = await menu("m:rgo:ttt:0");
-    expect(again.note).toContain("It has been started since this card was shown");
+    expect(again.note).toContain("Already started.");
     expect(again.buttons.map((b) => b.callback_data)).toContain(`m:rgo:ttt:${scene.id}`);
     expect(scenesOf()).toHaveLength(1);
 
@@ -360,13 +357,9 @@ describe("ready-made games in 🎬 Scenes", () => {
   it("start checkers in the user's language", async () => {
     const ru = { ...ALICE, language_code: "ru" };
     const hub = await menu("m:scn", ru);
-    expect(hub.text).toContain("<b>Готовые</b>");
-    expect(hub.buttons.map((b) => b.text)).toContain("⚪⚫ Шашки");
-    const card = await menu("m:rg:chk", ru);
-    expect(card.text).toContain("Русские шашки");
-    const go = card.buttons.find((b) => b.callback_data?.startsWith("m:rgo:chk:"))!;
-    expect(go.text).toBe("▶ Запустить здесь");
-    expect((await menu(go.callback_data!, ru)).note).toBe("Запущена: она в этом чате.");
+    const go = hub.buttons.find((b) => b.callback_data?.startsWith("m:rgo:chk:"))!;
+    expect(go.text).toBe("⚪⚫ Шашки");
+    expect((await menu(go.callback_data!, ru)).note).toBe("Запущено — сообщение ниже.");
     const [scene] = scenesOf();
     expect(scene.title).toBe("Шашки");
     const keyboard = h.telegram.called("sendMessage").at(-1)!.params.reply_markup as Keyboard;
@@ -379,7 +372,7 @@ describe("ready-made games in 🎬 Scenes", () => {
   it("refuses a start past the chat's limit, and an unknown game", async () => {
     for (let i = 0; i < 20; i++) {
       const last = scenesOf().at(-1)?.id ?? 0;
-      expect((await menu(`m:rgo:ttt:${last}`)).note).toBe("Started: it is in this chat now.");
+      expect((await menu(`m:rgo:ttt:${last}`)).note).toBe("Started — see the message below.");
     }
     const last = scenesOf().at(-1)!.id;
     expect((await menu(`m:rgo:chk:${last}`)).note).toBe(
@@ -426,8 +419,8 @@ describe("ready-made games in 🎬 Scenes", () => {
     holdFirstInsert();
     const [one, two] = await Promise.all([menu("m:rgo:ttt:0"), menu("m:rgo:ttt:0")]);
     expect([one.note, two.note].sort()).toEqual([
-      "It has been started since this card was shown (a second tap?). Press ▶ again for another one.",
-      "Started: it is in this chat now.",
+      "Already started. Press again if you want another one.",
+      "Started — see the message below.",
     ]);
     expect(scenesOf()).toHaveLength(1);
   });
@@ -439,7 +432,7 @@ describe("ready-made games in 🎬 Scenes", () => {
     const last = scenesOf().at(-1)!.id;
     holdFirstInsert();
     const notes = await Promise.all([menu(`m:rgo:ttt:${last}`), menu(`m:rgo:chk:${last}`)]);
-    expect(notes.filter((s) => s.note === "Started: it is in this chat now.")).toHaveLength(1);
+    expect(notes.filter((s) => s.note === "Started — see the message below.")).toHaveLength(1);
     expect(scenesOf()).toHaveLength(20);
     expect((await menu(`m:rgo:ttt:${scenesOf().at(-1)!.id}`)).note).toBe(
       "You have 20 scenes running in this chat: stop one first.",

@@ -3,7 +3,7 @@
  *
  * Not a press but a wake() in a rule wakes the session, and before such a
  * rule runs the gate decides whether it may: the event must be the owner's,
- * or come from a chat where the owner holds Claude-on-tag with "Others too"
+ * or come from a chat where the owner holds Claude-on-tag with "Answer other members"
  * on, or from the session that set the scene up (update_scene act); someone
  * must be able to answer (a routine, or the relay with the right session);
  * and the limits must allow it — the scene's own, per hour, and the ones

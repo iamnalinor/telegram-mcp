@@ -188,7 +188,9 @@ describe("oauth misuse", () => {
     expect(auth.headers.get("x-frame-options")).toBe("DENY");
     const html = await auth.clone().text();
     expect(html).toContain("Connect ChatGPT to @test_mcp_bot?");
-    expect(html).toContain("error=access_denied");
+    // No way out but closing the tab: the page says when to go on, and how to undo it later.
+    expect(html).toContain("Continue only if you started connecting it yourself");
+    expect(html).toContain("Sign it out at any time");
     const { telegram, returnTo, cookie } = await consentLink(auth);
     expect(telegram.host).toBe("oauth.telegram.org");
     expect(cookie).toStartWith("__Host-tg-");
@@ -286,7 +288,7 @@ describe("login page", () => {
       'id="done"',
       'id="failed"',
       "telegram-widget.js",
-      "@test_mcp_bot",
+      '"bot":"test_mcp_bot"',
     ]) {
       expect(html).toContain(id);
     }

@@ -202,7 +202,7 @@ async function accessReport(
   const claim = await ctx.store.getClaudeChat(chat.chat_id);
   const refused = `other members get "This button is only for ${name}"`;
   if (!claim) return onlyUser(`The user's assistant does not answer here, so ${refused}`);
-  if (!claim.others) return onlyUser(`"Others too" is off here, so ${refused}`);
+  if (!claim.others) return onlyUser(`"Answer other members" is off here, so ${refused}`);
   const conditional = members.some((rule) => rule.who === "expr")
     ? " where the rule's `who` lets them"
     : "";

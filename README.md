@@ -52,11 +52,11 @@ Use your deployment's URL with the trailing slash, for example
 `https://telegram-mcp.<your-subdomain>.workers.dev/`. When the assistant opens Telegram sign-in,
 confirm your account and allow the bot to message you.
 
-- **Claude and Cowork** — go to **Customize → Connectors → Add → Add custom connector**. On
+- **Claude and Cowork** — open **Plugins → Add → Add custom connector**. On
   Team and Enterprise, ask an authorized admin to use **Organization settings → Connectors →
   Add → Custom → Web**. Enter the URL, choose sign-in, and select **Register automatically**
-  if asked how to register the OAuth client. Find the connector under **Customize →
-  Connectors**, click **Connect**, and enable it in your conversation. See
+  if asked how to register the OAuth client. Find the connector under **Plugins**, click
+  **Connect**, and enable it in your conversation. See
   [Claude's connector guide](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
 - **ChatGPT on the web** — go to **Plugins → + → Add custom MCP server**. Enter the URL, choose
   **OAuth** with automatic registration (DCR), and select **Create as a plugin**. Install it
@@ -125,16 +125,16 @@ Some Team users report that Cowork still blocks domains they added
 
 ### Groups
 
-1. In the bot's private chat, open **/start → Connect a group** and pick a group. If the bot
-   is already there, send `/connect@YourBotUsername` in the group.
+1. In the bot's private chat, open **/start → 💬 Chats → ➕ Add to a group** and pick a group.
+   If the bot is already there, send `/connect@YourBotUsername` in the group.
 2. Ask your assistant to read or post in that group by name. You can also name a forum topic.
-3. Manage access from **/start → Groups** or `/groups`. Each member connects or revokes
+3. Manage access from **/start → 💬 Chats** or `/groups`. Each member connects or revokes
    access for their own assistant.
 
 If you want the bot to see regular group messages, disable privacy mode with
 `/setprivacy` in BotFather and re-add it to existing groups, or make it a group admin.
 With privacy mode on, a non-admin bot sees commands, mentions and replies to it. The
-**Groups** screen tells you how far back your assistant can read.
+group's screen in **💬 Chats** tells you how far back your assistant can read.
 
 ### Personal chats
 
@@ -180,17 +180,17 @@ transcription, the assistant can use a local recognizer when its environment all
 Choose where the assistant can reply.
 
 - **Private chat** — write to the bot or forward a message with what you'd like it to do.
-  Use **Here** in the **Assistant** menu to turn replies on or off for this chat.
-- **Group** — open the group in the bot's **Groups** menu and turn on answering. Tag the bot
-  or reply to an assistant message. **Others too** allows other group members to start the
-  assistant. You can set their hourly limit and see starts in the group's menu.
+  Use **💬 Answer in this chat** in the **🤖 Assistant** menu to turn replies on or off.
+- **Group** — open the group in **💬 Chats** and turn on **🤖 Answer here**. Tag the bot
+  or reply to an assistant message. **👥 Answer other members** allows other group members to
+  start the assistant. You can set their hourly limit and see starts in the group's menu.
 - **Guest chat** — turn on **Guest Mode** for your bot in BotFather. Tag the bot in a chat
-  it hasn't joined. It can see your mention and the message you replied to. Manage guest
-  chats and access for other members under **Assistant → Guest chats**.
+  it hasn't joined. It can see your mention and the message you replied to. Guest chats
+  appear in **💬 Chats** too, with access for other members and **🔌 Unlink this chat**.
 
 ### Scheduled tasks
 
-Open **Assistant → Scheduled tasks** to create, edit, pause, run or delete a task. You can also ask
+Open **/start → ⏰ Schedule** to create, edit, pause, run or delete a task. You can also ask
 Codex or OpenAI to schedule one. Each run starts a fresh session with the provider selected when
 the schedule fires. Write a self-contained brief with any sources and where to send the result.
 The owner's private chat is the default destination.
@@ -297,8 +297,8 @@ A scene is an interactive Telegram message that keeps working after the assistan
 Ask the assistant to make a sign-up list, checklist, quiz, game or a panel with buttons. Try
 “Make a sign-up in the Design group for Friday lunch, with Join and Leave buttons.”
 
-Open **/start → Scenes** to see or stop running scenes. **Saved scenes** lets you start
-one again in your private chat. **Ready-made** has tic-tac-toe and checkers. You can also
+Open **/start → 🎬 Scenes** to see or stop running scenes. **📚 Saved** lets you start
+one again in your private chat. Tic-tac-toe and checkers start from the same screen in one tap. You can also
 ask the assistant to start a game in a group. To stop them all, use **Stop all scenes**.
 
 ### Memory
@@ -318,13 +318,13 @@ apply everywhere.
 
 If someone other than you adds the bot to a group, the bot stays silent there and stores nothing.
 You get a private message saying who added it, with **Connect** and **Leave** buttons. To leave
-such groups without a notice, use the switch at the bottom of **/start → Groups**. **Leave and
+such groups without a notice, use the switch at the bottom of **/start → 💬 Chats**. **Leave and
 disconnect** on a group makes the bot leave it: the assistant can no longer send there, and
 messages already stored stay readable until the retention period ends.
 
 ## Manage access and history
 
-- Sign one assistant out in **/start → Sign-ins**, or all of them with `/disconnect`. Running
+- Sign one assistant out in **/start → 🔑 Sign-ins**, or all of them with `/disconnect`. Running
   scenes stop separately, with **Stop all scenes**.
 - The bot keeps what it receives for 30 days. Whoever deploys it can change that with
   `RETENTION_DAYS`; a Wrangler deploy needs the value again each time, for example

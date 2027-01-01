@@ -41,7 +41,7 @@ describe("sign-ins", () => {
     await h.connect(ALICE, { redirect: "http://127.0.0.1:3118/callback", name: "Claude Code" });
     const { screen } = await press("m:si");
     const text = String(screen!.text);
-    expect(text).toContain("<b>Claude</b> —");
+    expect(text).toContain("<b>Claude</b>\n");
     expect(text).toContain("Claude Code (on this computer)");
     const outs = buttons(screen!.reply_markup).filter((b) => b.callback_data?.startsWith("m:sx:"));
     expect(outs).toHaveLength(2);
@@ -99,7 +99,6 @@ describe("sign-ins", () => {
     const confirm = await press("m:out");
     expect(buttons(confirm.screen!.reply_markup).map((b) => b.callback_data)).toEqual([
       "m:outyes",
-      "m:scx",
       "m:si",
     ]);
     expect(await works(one.access_token)).toBe(true);

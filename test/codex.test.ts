@@ -188,7 +188,7 @@ describe("a start", () => {
     expect(JSON.stringify(screen!.reply_markup)).toContain("✓ Codex's default");
     await press("m:cxn:1");
     ({ screen } = await press("m:cx"));
-    expect(String(screen!.text)).toContain("Model: <code>sol</code>");
+    expect(JSON.stringify(screen!.reply_markup)).toContain("Model: sol");
     await h.say(dm(ALICE), ALICE, "plan my week");
     expect((await poll(undefined, "gpt-6.2-sol,gpt-6.10-sol,gpt-7-sol-preview"))[0].model).toBe(
       "gpt-6.10-sol",
@@ -582,9 +582,11 @@ describe("switching providers", () => {
     h.db.raw.exec("UPDATE relays SET runners = 'claude'");
     const { response, screen } = await press("m:ap:codex");
     expect((await response.json<{ text?: string }>()).text).toBe("Set Codex up first.");
-    expect(String(screen!.text)).toContain("✓ Codex");
-    const codex = await press("m:cx");
-    expect(String(codex.screen!.text)).toContain("it serves Claude");
+    // Codex's own screen, where the way to set it up is.
+    expect(String(screen!.text)).toContain("it serves Claude");
+    expect(JSON.stringify((await press("m:as")).screen!.reply_markup)).toContain(
+      "⚙️ Codex · answers",
+    );
   });
 
   it("removing Codex leaves the OpenAI sign-in alone and fails what was queued", async () => {
