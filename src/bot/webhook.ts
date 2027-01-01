@@ -17,7 +17,7 @@
  * signed an assistant in. Everything else is read and dropped.
  */
 
-import { rightsOf } from "../access";
+import { rightsOf, shownRights } from "../access";
 import { nowSeconds, timingSafeEqual } from "../crypto";
 import { isOwner, ownerConnected } from "../context";
 import { holdsSecret } from "../secrets";
@@ -491,9 +491,7 @@ async function onBusinessConnection(
   return say(
     t.business({
       changed,
-      reply: rights.can_reply === true,
-      read: rights.can_read_messages === true,
-      delete: rights.can_delete_sent_messages === true,
+      ...shownRights(rights),
       retention: ctx.config.retentionDays,
       signedIn: ownerConnected(ctx),
     }),

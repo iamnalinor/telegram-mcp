@@ -142,6 +142,21 @@ describe("menu", () => {
     expect(String(screen!.text)).toContain("/connect@test_mcp_bot");
   });
 
+  it("personal chats have a screen of their own: how to connect them, or what is allowed", async () => {
+    h.markConnected(ALICE);
+    const off = await press(ALICE, "m:groups");
+    expect(buttons(off!.reply_markup).map((b) => b.text)).toContain(
+      "🔗 Personal chats: not connected",
+    );
+    expect(String((await press(ALICE, "m:personal", "q2"))!.text)).toContain("Add me in Telegram");
+    await h.businessConnect(ALICE, { can_reply: true });
+    const on = await press(ALICE, "m:groups", "q3");
+    expect(buttons(on!.reply_markup).map((b) => b.text)).toContain("🔗 Personal chats: connected");
+    const screen = String((await press(ALICE, "m:personal", "q4"))!.text);
+    expect(screen).toContain("✅ reply on your behalf");
+    expect(screen).toContain("🚫 mark messages as read");
+  });
+
   it("shows nothing to someone else and lets them revoke nothing", async () => {
     await h.addBot(TEAM, ALICE);
     expect(await press(BOB, `m:g:${TEAM.id}`)).toBeUndefined();

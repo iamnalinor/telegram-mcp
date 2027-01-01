@@ -5,6 +5,7 @@
  *   m:main        who answers, and the way to everything else
  *   m:groups      💬 Chats: groups and guest chats, a button each (m:groups:<page>),
  *                 how to connect more
+ *   m:personal    personal chats: whether they are connected, what the assistant may do
  *   m:g:<id>      one group: what the assistant sees there, its settings
  *   m:rv:<id>     leave and disconnect that group: asks first; m:rvy:<id> does it
  *   m:sa          what to do when someone else adds the bot to a group: tell the
@@ -62,13 +63,14 @@
  *   m:q:<n>       a guest chat, where the bot was called without being a member; m:qo / m:qoy / m:ql / m:qn / m:qk / m:qs as for a group,
  *                 m:qx lets it go
  *
- * Screens that are gone (m:add, m:personal, m:gq, m:rg, m:clset, m:oaset, and
+ * Screens that are gone (m:add, m:gq, m:rg, m:clset, m:oaset, and
  * m:cldm / m:oadm / m:cxdm for m:dm) still work from old messages: each opens what
  * took its place.
  *
  * Every press is checked again: anyone can send any callback_data.
  */
 
+import { rightsOf, shownRights } from "../access";
 import { nowSeconds } from "../crypto";
 import { formatTime } from "../format";
 import { isOwner, ownerConnected } from "../context";
@@ -159,6 +161,7 @@ export async function groupsScreen(ctx: BotContext, user: User, page = 0): Promi
   const leave = (await ctx.store.getOwner())?.stranger_adds === "leave";
   const grants = await ctx.store.listGrants();
   const claude = await ctx.store.claudeChatsOf();
+  const personal = (await ctx.store.getBusinessConnection())?.enabled === 1;
   // 🤖 Claude answers there for this user; ⚠️ for the other members too; 🕊 the bot is no member.
   const mark = (chatId: number) =>
     claude.has(chatId) ? (claude.get(chatId) ? "🤖⚠️ " : "🤖 ") : "";
@@ -181,17 +184,28 @@ export async function groupsScreen(ctx: BotContext, user: User, page = 0): Promi
       any: chats.length > 0,
       page: at,
       pages: last + 1,
-      personal: (await ctx.store.getBusinessConnection())?.enabled === 1,
     }),
     reply_markup: {
       inline_keyboard: [
         ...chats.slice(at * CHATS_PAGE, (at + 1) * CHATS_PAGE).map((chat) => [chat]),
         ...pager(at, last, (n) => `groups:${n}`),
         [{ text: t.buttonAddToGroup, url: addToGroupUrl(ctx) }],
+        [button(t.buttonPersonal(personal), "personal")],
         [button(t.strangerToggle(leave), "sa")],
         [button(t.buttonBack, "main")],
       ],
     },
+  };
+}
+
+/** 🔗 Personal chats (Telegram Business): what the assistant may do there, or how to connect them. */
+async function personalScreen(ctx: BotContext, user: User): Promise<Screen> {
+  const t = texts(user.language_code);
+  const connection = await ctx.store.getBusinessConnection();
+  const rights = connection?.enabled === 1 ? shownRights(rightsOf(connection)) : null;
+  return {
+    text: t.personalScreen(rights),
+    reply_markup: { inline_keyboard: [[button(t.buttonBack, "groups")]] },
   };
 }
 
@@ -989,7 +1003,8 @@ async function render(
   }
   if (!connected) return mainScreen(ctx, user);
 
-  if (["add", "personal", "gq"].includes(name)) return groupsScreen(ctx, user);
+  if (["add", "gq"].includes(name)) return groupsScreen(ctx, user);
+  if (name === "personal") return personalScreen(ctx, user);
   const chats = /^groups(?::(\d{1,4}))?$/.exec(name);
   if (chats) return groupsScreen(ctx, user, Number(chats[1] ?? 0));
   if (name === "sa") {

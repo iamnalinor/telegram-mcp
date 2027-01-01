@@ -147,7 +147,8 @@ group's screen in **💬 Chats** tells you how far back your assistant can read.
    hours of the other person's last message.
 
 The assistant can read selected personal chats from the time you connect them. Removing the
-bot from **Chatbots** deletes the personal chat history it stored.
+bot from **Chatbots** deletes the personal chat history it stored. **/start → 💬 Chats →
+🔗 Personal chats** shows whether they are connected and what the assistant may do there.
 
 ## Start an assistant from Telegram
 

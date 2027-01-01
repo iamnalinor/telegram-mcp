@@ -39,6 +39,14 @@ const RELAY_RESTART =
 const RELAY_LOGS =
   "Linux — <code>journalctl -u tg-relay</code>\nmacOS — <code>~/.tg-relay/relay.log</code>";
 
+const enMayThere = (p: PersonalRights) =>
+  [
+    "What your assistant may do there:",
+    `${p.reply ? "✅" : "🚫"} reply on your behalf — people will see these messages as yours`,
+    `${p.read ? "✅" : "🚫"} mark messages as read`,
+    `${p.delete ? "✅" : "🚫"} delete messages it sent`,
+  ].join("\n");
+
 const en = {
   notOwner: (id: number) =>
     `This bot belongs to another Telegram account. Your Telegram ID is <code>${id}</code>.`,
@@ -79,23 +87,21 @@ const en = {
     ].join("\n"),
   // Spelled with the bot's name: with privacy mode on and other bots in the
   // group, a bare /connect may never reach this one.
-  chatsScreen: (p: {
-    bot: string;
-    any: boolean;
-    page: number;
-    pages: number;
-    /** Whether the owner gave the bot their personal chats (Telegram Business). */
-    personal: boolean;
-  }) =>
+  chatsScreen: (p: { bot: string; any: boolean; page: number; pages: number }) =>
     `<b>Chats</b>${p.pages > 1 ? ` · page ${p.page + 1} of ${p.pages}` : ""}\n\n` +
     "Your assistant reads the groups you connect, and answers where you turn that on.\n\n" +
     (p.any
       ? "🤖 answers you · ⚠️ answers everyone · 🕊 I am not in the chat and come when mentioned"
-      : "No groups yet. Add me to one with the button below.") +
-    `\n\nAlready in a group? Send <code>/connect@${p.bot}</code> there.\n\n` +
-    (p.personal
-      ? "✅ Personal chats are connected."
-      : "Personal chats are not connected. To let your assistant read them, add me in Telegram Settings → Telegram Business → Chatbots."),
+      : `No groups yet. Add me to one with the button below. Already there? Send <code>/connect@${p.bot}</code> in it.`),
+  buttonPersonal: (on: boolean) => `🔗 Personal chats: ${on ? "connected" : "not connected"}`,
+  personalScreen: (p: PersonalRights | null) =>
+    "<b>Personal chats</b>\n\n" +
+    (p
+      ? "Your assistant reads the chats you chose, from the moment you connected them.\n\n" +
+        `${enMayThere(p)}\n\n` +
+        "Change this or disconnect: Telegram Settings → Telegram Business → Chatbots."
+      : "Your assistant can read the chats you choose, from the moment you connect them, and reply as you if you allow it.\n\n" +
+        "Add me in Telegram Settings → Telegram Business → Chatbots."),
   connectInPrivate: (bot: string) =>
     `Add me to a group with the button below, or send <code>/connect@${bot}</code> in a group I'm already in.`,
   groupScreen: (p: { title: string; full: boolean; since: string }) =>
@@ -212,10 +218,7 @@ const en = {
         ? "🔗 Permissions for your personal chats changed."
         : "🔗 You connected me to your account. Your assistant can now read the personal chats you gave me in Telegram's settings, from this moment on. Secret chats, groups and older messages stay out of reach.",
       "",
-      "What your assistant may do there:",
-      `${p.reply ? "✅" : "🚫"} reply on your behalf — people will see these messages as yours`,
-      `${p.read ? "✅" : "🚫"} mark messages as read`,
-      `${p.delete ? "✅" : "🚫"} delete messages it sent`,
+      enMayThere(p),
       "",
       `Only you decide this: Settings → Telegram Business → Chatbots. I keep messages for ${p.retention} days; removing me there deletes them.` +
         (p.signedIn
@@ -631,16 +634,28 @@ type FireFailure =
   | "none"
   | "broken";
 
-interface BusinessStatus {
-  changed: boolean;
+/** What the owner lets the bot do in their personal chats, besides reading. */
+interface PersonalRights {
   reply: boolean;
   read: boolean;
   delete: boolean;
+}
+
+interface BusinessStatus extends PersonalRights {
+  changed: boolean;
   retention: number;
   signedIn: boolean;
 }
 
 type Texts = typeof en;
+
+const ruMayThere = (p: PersonalRights) =>
+  [
+    "Что ассистент может делать в них:",
+    `${p.reply ? "✅" : "🚫"} отвечать от вашего имени — собеседники увидят это как ваши сообщения`,
+    `${p.read ? "✅" : "🚫"} отмечать сообщения прочитанными`,
+    `${p.delete ? "✅" : "🚫"} удалять отправленные им сообщения`,
+  ].join("\n");
 
 const ru: Texts = {
   notOwner: (id) =>
@@ -683,11 +698,16 @@ const ru: Texts = {
     "Ассистент читает подключённые группы, а отвечает только там, где вы это включили.\n\n" +
     (p.any
       ? "🤖 отвечает вам · ⚠️ отвечает всем · 🕊 меня в чате нет, прихожу, когда упомянут"
-      : "Групп пока нет. Добавьте меня в группу кнопкой ниже.") +
-    `\n\nЯ уже в группе? Отправьте там <code>/connect@${p.bot}</code>.\n\n` +
-    (p.personal
-      ? "✅ Личные переписки подключены."
-      : "Личные переписки не подключены. Чтобы ассистент их читал, добавьте меня в настройках Telegram: Telegram для бизнеса → Чат-боты."),
+      : `Групп пока нет. Добавьте меня в группу кнопкой ниже. Я уже там? Отправьте в ней <code>/connect@${p.bot}</code>.`),
+  buttonPersonal: (on) => `🔗 Личные переписки: ${on ? "подключены" : "не подключены"}`,
+  personalScreen: (p) =>
+    "<b>Личные переписки</b>\n\n" +
+    (p
+      ? "Ассистент читает переписки, которые вы выбрали, с момента подключения.\n\n" +
+        `${ruMayThere(p)}\n\n` +
+        "Изменить или отключить: Настройки Telegram → Telegram для бизнеса → Чат-боты."
+      : "Ассистент сможет читать переписки, которые вы выберете, с момента подключения, а если разрешите, то и отвечать от вашего имени.\n\n" +
+        "Добавьте меня: Настройки Telegram → Telegram для бизнеса → Чат-боты."),
   connectInPrivate: (bot) =>
     `Добавьте меня в группу кнопкой ниже или отправьте <code>/connect@${bot}</code> в группе, где я уже есть.`,
   groupScreen: (p) =>
@@ -802,10 +822,7 @@ const ru: Texts = {
         ? "🔗 Права в личных переписках изменились."
         : "🔗 Вы подключили меня к своему аккаунту. Теперь ассистент может читать личные переписки, которые вы открыли мне в настройках Telegram, начиная с этого момента. Секретные чаты, группы и старые сообщения недоступны.",
       "",
-      "Что ассистент может делать в них:",
-      `${p.reply ? "✅" : "🚫"} отвечать от вашего имени — собеседники увидят это как ваши сообщения`,
-      `${p.read ? "✅" : "🚫"} отмечать сообщения прочитанными`,
-      `${p.delete ? "✅" : "🚫"} удалять отправленные им сообщения`,
+      ruMayThere(p),
       "",
       `Права меняются здесь: Настройки → Telegram для бизнеса → Чат-боты. Храню сообщения ${p.retention} дней; если убрать меня там, всё удалю.` +
         (p.signedIn
