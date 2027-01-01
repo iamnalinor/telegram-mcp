@@ -2118,30 +2118,6 @@ export class Store {
     return status?.status ?? "full";
   }
 
-  async editScheduledTask(
-    task: ScheduleDetails & { id: string },
-    messageId: number,
-  ): Promise<boolean> {
-    const now = nowSeconds();
-    const nonce = `schedule-edit:${messageId}`;
-    const [updated] = await this.db.batch([
-      this.db
-        .prepare(
-          `UPDATE scheduled_tasks SET title = ?2, brief = ?3, cron = ?4, timezone = ?5,
-           next_at = CASE WHEN next_at IS NULL THEN NULL ELSE ?6 END WHERE id = ?1
-           AND NOT EXISTS (SELECT 1 FROM upload_nonces WHERE nonce = ?7 AND expires_at > ?8)`,
-        )
-        .bind(task.id, task.title, task.brief, task.cron, task.timezone, task.next_at, nonce, now),
-      this.db
-        .prepare(
-          `INSERT INTO upload_nonces (nonce, expires_at) VALUES (?, ?)
-          ON CONFLICT (nonce) DO NOTHING`,
-        )
-        .bind(nonce, now + DAY),
-    ]);
-    return (updated.meta.changes ?? 0) > 0;
-  }
-
   async setScheduledTaskNext(id: string, next: number | null): Promise<void> {
     await this.db
       .prepare("UPDATE scheduled_tasks SET next_at = ? WHERE id = ?")

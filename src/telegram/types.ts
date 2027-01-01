@@ -288,7 +288,7 @@ export interface WidgetQuery {
   data: string;
 }
 
-interface InlineKeyboardButton {
+export interface InlineKeyboardButton {
   text: string;
   callback_data?: string;
   url?: string;

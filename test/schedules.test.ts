@@ -8,7 +8,6 @@ import { Harness } from "./harness";
 
 const OWNER = { id: 111, first_name: "Alice", language_code: "en", is_bot: false };
 const DM = { id: OWNER.id, type: "private" };
-const BOT = { id: 123456, is_bot: true, first_name: "Test" };
 const KEY = `sk-proj-${"a".repeat(48)}`;
 const ROUTINE = `trig_01F9YA8ci7HHDqR8LkjEAqLv sk-ant-oat01-${"A".repeat(40)}`;
 const TASK = {
@@ -48,20 +47,11 @@ async function press(data: string) {
   return h.telegram.called("editMessageText").at(-1)?.params;
 }
 
-async function answerEditor(
-  body: string,
-  prompt = String(h.telegram.called("sendMessage").at(-1)?.params.text),
-) {
-  const reply = await h.say(DM, OWNER, body, {
-    reply_to_message: {
-      from: BOT,
-      chat: DM,
-      message_id: 1000,
-      date: 1,
-      text: prompt.replace(/<[^>]+>/g, ""),
-    },
-  });
-  return { ...(reply._reply as { text: string; reply_markup: unknown }), message: reply };
+/** A task that runs, as an owner's session leaves it. */
+async function addTask(change: Partial<typeof TASK> = {}) {
+  const task = { ...TASK, ...change };
+  const next_at = nextScheduledTime(task.cron, task.timezone, nowSeconds());
+  expect(await store.addScheduledTask({ ...task, id: "task", next_at })).toBe("created");
 }
 
 const sweep = () =>
@@ -145,51 +135,40 @@ describe("assistant schedules", () => {
     );
   });
 
-  it("creates, pauses, edits, resumes and deletes from Telegram", async () => {
-    const main = await press("m:main");
-    const markup = main?.reply_markup as { inline_keyboard: { callback_data: string }[][] };
-    expect(markup.inline_keyboard.flat().map((button) => button.callback_data)).toContain("m:st");
-    await press("m:st:add");
-    const start = await answerEditor("/start");
-    expect(JSON.stringify(start.reply_markup)).toContain("m:as");
-    const invalid = await answerEditor("an invalid reply");
-    expect(invalid.text).toContain("Check the format");
-    expect(invalid.reply_markup).toEqual({ force_reply: true });
-    const creation = await answerEditor(
-      `${TASK.title}\n${TASK.cron}\n${TASK.timezone}\n${TASK.brief}`,
-      invalid.text,
-    );
-    expect(creation.text).toBe("Scheduled task saved.");
-    const [created] = await store.listScheduledTasks();
-    expect(created).toMatchObject(TASK);
-    await press(`m:st:pause:${created.id}`);
-    expect((await store.scheduledTask(created.id))?.next_at).toBeNull();
-    await press(`m:st:edit:${created.id}`);
-    const firstEdit = await answerEditor("New title\n30 12 * * *\nUTC\nA complete brief.");
-    expect(firstEdit.text).toBe("Scheduled task saved.");
-    expect(await store.scheduledTask(created.id)).toMatchObject({
-      title: "New title",
-      next_at: null,
-    });
-    await press(`m:st:resume:${created.id}`);
-    expect((await store.scheduledTask(created.id))?.next_at).toBeGreaterThan(nowSeconds());
-    await press(`m:st:edit:${created.id}`);
-    await answerEditor("Later title\n30 12 * * *\nUTC\nA complete brief.");
-    await h.update({ message: firstEdit.message });
-    expect((await store.scheduledTask(created.id))?.title).toBe("Later title");
-    await press(`m:st:del:${created.id}`);
-    expect(await store.scheduledTask(created.id)).not.toBeNull();
-    await press(`m:st:confirm:${created.id}`);
-    expect(await store.scheduledTask(created.id)).toBeNull();
-    await h.update({ message: creation.message });
-    expect(await store.scheduledTask(created.id)).toBeNull();
+  it("runs, pauses, resumes and deletes from Telegram, and leaves the writing to assistants", async () => {
+    const data = (screen: Record<string, unknown> | undefined) =>
+      (
+        screen?.reply_markup as { inline_keyboard: { callback_data: string }[][] }
+      ).inline_keyboard.map((row) => row.map((button) => button.callback_data));
+    expect(data(await press("m:main")).flat()).toContain("m:st");
+    await addTask();
+    const view = await press("m:st:view:task");
+    expect(data(view)).toEqual([
+      ["m:st:run:task"],
+      ["m:st:pause:task"],
+      ["m:st:del:task"],
+      ["m:st"],
+    ]);
+    // Buttons of older messages open the list and write nothing.
+    const sent = h.telegram.called("sendMessage").length;
+    for (const old of ["m:st:add", "m:st:edit:task"]) {
+      expect(data(await press(old))).toEqual([["m:st:view:task"], ["m:main"]]);
+    }
+    expect(h.telegram.called("sendMessage")).toHaveLength(sent);
+    await press("m:st:pause:task");
+    expect((await store.scheduledTask("task"))?.next_at).toBeNull();
+    await press("m:st:resume:task");
+    expect((await store.scheduledTask("task"))?.next_at).toBeGreaterThan(nowSeconds());
+    await press("m:st:del:task");
+    expect(await store.scheduledTask("task")).not.toBeNull();
+    await press("m:st:confirm:task");
+    expect(await store.scheduledTask("task")).toBeNull();
   });
 
   it("runs the latest still-due occurrence when the scheduler wakes after an outage", async () => {
     await h.say(DM, OWNER, ROUTINE);
     await press("m:ap:claude");
-    await press("m:st:add");
-    await answerEditor("Frequent task\n* * * * *\nUTC\nSend the current weather.");
+    await addTask({ cron: "* * * * *", timezone: "UTC" });
     const [task] = await store.listScheduledTasks();
     const minute = Math.floor(nowSeconds() / 60) * 60;
     await store.setScheduledTaskNext(task.id, minute - 600);
@@ -207,26 +186,10 @@ describe("assistant schedules", () => {
     });
   });
 
-  it("explains an expired editor without saving its reply", async () => {
-    await press("m:st:add");
-    const now = Date.now();
-    const clock = spyOn(Date, "now").mockReturnValue(now + 3_601_000);
-    try {
-      const result = await answerEditor(
-        `${TASK.title}\n${TASK.cron}\n${TASK.timezone}\n${TASK.brief}`,
-      );
-      expect(result.text).toContain("editor has expired");
-      expect(await store.listScheduledTasks()).toEqual([]);
-    } finally {
-      clock.mockRestore();
-    }
-  });
-
   it("records the successful Claude start even if its tracking write fails", async () => {
     await h.say(DM, OWNER, ROUTINE);
     await press("m:ap:claude");
-    await press("m:st:add");
-    await answerEditor(`${TASK.title}\n${TASK.cron}\n${TASK.timezone}\n${TASK.brief}`);
+    await addTask();
     const [task] = await store.listScheduledTasks();
     await store.setScheduledTaskNext(task.id, nowSeconds() - 1);
     h.db.raw.exec(`CREATE TRIGGER fail_tracking BEFORE INSERT ON agent_sessions
@@ -304,8 +267,7 @@ describe("assistant schedules", () => {
     await poll();
     await press("m:ap:codex");
     await press("m:cxs:all");
-    await press("m:st:add");
-    await answerEditor(`${TASK.title}\n${TASK.cron}\n${TASK.timezone}\n${TASK.brief}`);
+    await addTask();
     const [task] = await store.listScheduledTasks();
     await store.setScheduledTaskNext(task.id, nowSeconds() - 1);
     await sweep();

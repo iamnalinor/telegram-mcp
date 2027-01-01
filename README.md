@@ -191,8 +191,8 @@ Choose where the assistant can reply.
 
 ### Scheduled tasks
 
-Open **/start → ⏰ Schedule** to create, edit, pause, run or delete a task. You can also ask
-any connected assistant to schedule one. A task from Claude or a connected app waits paused until
+Ask any connected assistant to schedule a task; **/start → ⏰ Schedule** runs, pauses or deletes
+it. To change one, ask for the new version and delete the old. A task from Claude or a connected app waits paused until
 you press **Turn on** in the bot's message about it: only OpenAI and Codex sessions carry proof
 that the bot started them for you. Each run starts a fresh session with the provider selected when
 the schedule fires. Write a self-contained brief with any sources and where to send the result.

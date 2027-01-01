@@ -98,7 +98,13 @@ import {
 } from "../store";
 import { memoryTitle } from "../tools/memory";
 import { TelegramError } from "../telegram/api";
-import type { CallbackQuery, InlineKeyboardMarkup, Message, User } from "../telegram/types";
+import type {
+  CallbackQuery,
+  InlineKeyboardButton,
+  InlineKeyboardMarkup,
+  Message,
+  User,
+} from "../telegram/types";
 import { notOwnerText, type BotContext, type WebhookReply } from "./context";
 import { fallBack } from "./fallback";
 import { OPENAI_WEBHOOK_PATH } from "./openaiWebhook";
@@ -121,7 +127,16 @@ export interface Screen {
   reply_markup: InlineKeyboardMarkup;
 }
 
-const button = (text: string, screen: string) => ({ text, callback_data: `m:${screen}` });
+/** Red deletes, stops or disconnects; green starts or turns on; the rest have no colour. */
+export const button = (
+  text: string,
+  screen: string,
+  style?: "success" | "danger",
+): InlineKeyboardButton => ({
+  text,
+  callback_data: `m:${screen}`,
+  ...(style ? { style } : {}),
+});
 
 /** The link that opens Telegram's own group picker to add the bot. */
 export function addToGroupUrl(ctx: BotContext): string {
@@ -242,7 +257,7 @@ async function memoryListScreen(ctx: BotContext, user: User): Promise<Screen> {
         ...shown.map((doc) => [
           button(Array.from(doc.title!).slice(0, 60).join(""), `mv:${doc.chat_id}`),
         ]),
-        ...(shown.length ? [[button(t.buttonWipe, "mwipe")]] : []),
+        ...(shown.length ? [[button(t.buttonWipe, "mwipe", "danger")]] : []),
         [button(t.buttonBack, "main")],
       ],
     },
@@ -275,7 +290,7 @@ async function memoryScreen(
   }
   return {
     text: shown,
-    reply_markup: { inline_keyboard: [[button(t.buttonDelete, `md:${chatId}`)], back] },
+    reply_markup: { inline_keyboard: [[button(t.buttonDelete, `md:${chatId}`, "danger")], back] },
   };
 }
 
@@ -302,7 +317,7 @@ async function signInsScreen(ctx: BotContext, user: User): Promise<Screen> {
             `sx:${row.id}`,
           ),
         ]),
-        ...(signIns.length ? [[button(t.buttonSignOutAll, "out")]] : []),
+        ...(signIns.length ? [[button(t.buttonSignOutAll, "out", "danger")]] : []),
         [button(t.buttonBack, "main")],
       ],
     },
@@ -409,9 +424,9 @@ async function codexScreen(ctx: BotContext, user: User): Promise<Screen> {
         [button(t.buttonSandboxMenu(shown.sandbox), "cxs"), button(t.buttonWorkdir, "cxw")],
         [
           button(t.buttonCodexSetup, "cxsetup"),
-          ...(config === "none" ? [] : [button(t.buttonTestRoutine, "cxtest")]),
+          ...(config === "none" ? [] : [button(t.buttonTestRoutine, "cxtest", "success")]),
         ],
-        ...(config === "none" ? [] : [[button(t.buttonDeleteRoutine, "cxdel")]]),
+        ...(config === "none" ? [] : [[button(t.buttonDeleteRoutine, "cxdel", "danger")]]),
         [button(t.buttonBack, "as")],
       ],
     },
@@ -462,10 +477,10 @@ async function openaiScreen(ctx: BotContext, user: User): Promise<Screen> {
                 button(t.buttonTaskModel(config.taskModel), "oam:task"),
               ],
               [button(t.buttonOpenAIAudio(transcribe), transcribe ? "oaudio:off" : "oaudio:on")],
-              [button(t.buttonWebhook, "oawh"), button(t.buttonTestRoutine, "oatest")],
+              [button(t.buttonWebhook, "oawh"), button(t.buttonTestRoutine, "oatest", "success")],
             ]
           : [[{ text: t.buttonOpenAIKeys, url: "https://platform.openai.com/api-keys" }]]),
-        ...(config !== "none" ? [[button(t.buttonDeleteRoutine, "oadel")]] : []),
+        ...(config !== "none" ? [[button(t.buttonDeleteRoutine, "oadel", "danger")]] : []),
         [button(t.buttonBack, "as")],
       ],
     },
@@ -510,8 +525,8 @@ async function routineScreen(ctx: BotContext, user: User): Promise<Screen> {
       inline_keyboard: [
         ...useRow(user, "claude", await activeProvider(ctx)),
         [button(t.buttonRelay(relayState(await ctx.store.getRelay())), "rl")],
-        [button(t.buttonGuide, "clh"), button(t.buttonTestRoutine, "cltest")],
-        [button(t.buttonDeleteRoutine, "cldel")],
+        [button(t.buttonGuide, "clh"), button(t.buttonTestRoutine, "cltest", "success")],
+        [button(t.buttonDeleteRoutine, "cldel", "danger")],
         [button(t.buttonBack, "as")],
       ],
     },
@@ -529,7 +544,7 @@ async function relayScreen(ctx: BotContext, user: User): Promise<Screen> {
     reply_markup: {
       inline_keyboard: [
         [button(t.buttonRelayInstall, "rlnew")],
-        ...(row ? [[button(t.buttonRelayOff, "rloff")]] : []),
+        ...(row ? [[button(t.buttonRelayOff, "rloff", "danger")]] : []),
         [button(t.buttonBack, "cl")],
       ],
     },
@@ -547,7 +562,7 @@ function guideScreen(user: User, state: "none" | "set" | "broken"): Screen {
           { text: t.buttonOpenRoutines, url: "https://claude.ai/code/routines" },
           button(t.buttonSendPrompt, "clp"),
         ],
-        ...(state === "broken" ? [[button(t.buttonDeleteRoutine, "cldel")]] : []),
+        ...(state === "broken" ? [[button(t.buttonDeleteRoutine, "cldel", "danger")]] : []),
         [button(t.buttonBack, state === "set" ? "cl" : "as")],
       ],
     },
@@ -639,7 +654,7 @@ async function groupScreen(
           button(t.buttonChatMemory, `mv:${chatId}`),
         ],
         ...(scenes ? [[button(t.buttonScenes(scenes), `sc:${chatId}`)]] : []),
-        [button(t.buttonRevoke, `rv:${chatId}`)],
+        [button(t.buttonRevoke, `rv:${chatId}`, "danger")],
         [button(t.buttonBack, "groups")],
       ],
     },
@@ -721,7 +736,7 @@ async function sceneScreen(ctx: BotContext, user: User, scene: SceneRow): Promis
     }),
     reply_markup: {
       inline_keyboard: [
-        [button(t.buttonStopScene, `ss:${scene.id}`)],
+        [button(t.buttonStopScene, `ss:${scene.id}`, "danger")],
         [button(t.buttonBack, sceneBack(user, scene.chat_id))],
       ],
     },
@@ -773,7 +788,7 @@ async function scenesHub(ctx: BotContext, user: User, page = 0): Promise<Screen>
           button(`▶ ${label(scene.title, 28)} · ${label(places[i], 20)}`, `sv:${scene.id}`),
         ]),
         ...pager(at, last, (n) => `scn:${n}`),
-        ...(total ? [[button(t.buttonStopAllScenes, "scx")]] : []),
+        ...(total ? [[button(t.buttonStopAllScenes, "scx", "danger")]] : []),
         ...(saved ? [[button(t.buttonSavedScenes(saved), "sl:0")]] : []),
         [button(t.gameButtons.ttt, `rgo:ttt:${newest}`)],
         [
@@ -835,9 +850,17 @@ function savedSceneScreen(user: User, row: SceneTemplateRow, page: number): Scre
     reply_markup: {
       inline_keyboard: [
         ...(start
-          ? [[button(t.buttonStartScene, `sgo:${row.id}:${row.version}:${row.uses}:${page}`)]]
+          ? [
+              [
+                button(
+                  t.buttonStartScene,
+                  `sgo:${row.id}:${row.version}:${row.uses}:${page}`,
+                  "success",
+                ),
+              ],
+            ]
           : []),
-        [button(t.buttonDeleteSaved, `sdel:${row.id}:${page}`)],
+        [button(t.buttonDeleteSaved, `sdel:${row.id}:${page}`, "danger")],
         [button(t.buttonBack, `sl:${page}`)],
       ],
     },
@@ -951,7 +974,7 @@ function guestChatScreen(
           ? [[button(t.othersLimitButton(claim.others_limit), `ql:${chat.id}`)]]
           : []),
         [button(t.startsButton, `qs:${chat.id}`)],
-        [button(t.buttonGuestRelease, `qx:${chat.id}`)],
+        [button(t.buttonGuestRelease, `qx:${chat.id}`, "danger")],
         [button(t.buttonBack, "groups")],
       ],
     },
@@ -1021,7 +1044,10 @@ async function render(
     return {
       text: t.confirmWipe,
       reply_markup: {
-        inline_keyboard: [[button(t.buttonConfirmWipe, "mwipey")], [button(t.buttonCancel, "mem")]],
+        inline_keyboard: [
+          [button(t.buttonConfirmWipe, "mwipey", "danger")],
+          [button(t.buttonCancel, "mem")],
+        ],
       },
     };
   }
@@ -1039,7 +1065,7 @@ async function render(
         text: t.confirmDeleteMemory(title),
         reply_markup: {
           inline_keyboard: [
-            [button(t.buttonConfirmDelete, `mdy:${chatId}`)],
+            [button(t.buttonConfirmDelete, `mdy:${chatId}`, "danger")],
             [button(t.buttonCancel, `mv:${chatId}`)],
           ],
         },
@@ -1057,8 +1083,8 @@ async function render(
       text: t.confirmSignOutAll(scenes),
       reply_markup: {
         inline_keyboard: [
-          [button(t.buttonConfirmSignOut, "outyes")],
-          ...(scenes ? [[button(t.buttonStopAllScenes, "scx")]] : []),
+          [button(t.buttonConfirmSignOut, "outyes", "danger")],
+          ...(scenes ? [[button(t.buttonStopAllScenes, "scx", "danger")]] : []),
           [button(t.buttonCancel, "si")],
         ],
       },
@@ -1170,7 +1196,7 @@ async function render(
       text: t.confirmDeleteOpenAI,
       reply_markup: {
         inline_keyboard: [
-          [button(t.buttonConfirmRemove, "oadely")],
+          [button(t.buttonConfirmRemove, "oadely", "danger")],
           [button(t.buttonCancel, "oa")],
         ],
       },
@@ -1277,7 +1303,7 @@ async function render(
       text: t.confirmDeleteCodex,
       reply_markup: {
         inline_keyboard: [
-          [button(t.buttonConfirmRemove, "cxdely")],
+          [button(t.buttonConfirmRemove, "cxdely", "danger")],
           [button(t.buttonCancel, "cx")],
         ],
       },
@@ -1305,7 +1331,7 @@ async function render(
       text: t.confirmDeleteRoutine,
       reply_markup: {
         inline_keyboard: [
-          [button(t.buttonConfirmRemove, "cldely")],
+          [button(t.buttonConfirmRemove, "cldely", "danger")],
           [button(t.buttonCancel, "cl")],
         ],
       },
@@ -1330,7 +1356,7 @@ async function render(
       text: t.confirmStopAll(running),
       reply_markup: {
         inline_keyboard: [
-          [button(t.buttonConfirmStopAll, "scxy")],
+          [button(t.buttonConfirmStopAll, "scxy", "danger")],
           [button(t.buttonCancel, "scn")],
         ],
       },
@@ -1373,7 +1399,7 @@ async function render(
         text: t.confirmDeleteSaved(row.name),
         reply_markup: {
           inline_keyboard: [
-            [button(t.buttonConfirmDelete, `sdely:${row.id}:${page}`)],
+            [button(t.buttonConfirmDelete, `sdely:${row.id}:${page}`, "danger")],
             [button(t.buttonCancel, `st:${row.id}:${page}`)],
           ],
         },
@@ -1434,7 +1460,7 @@ async function render(
           text: t.othersWarning(title),
           reply_markup: {
             inline_keyboard: [
-              [button(t.buttonTurnOn, `qoy:${chat.id}`)],
+              [button(t.buttonTurnOn, `qoy:${chat.id}`, "success")],
               [button(t.buttonCancel, `q:${chat.id}`)],
             ],
           },
@@ -1477,7 +1503,7 @@ async function render(
         text: t.confirmRevoke(title),
         reply_markup: {
           inline_keyboard: [
-            [button(t.buttonConfirmRevoke, `rvy:${chatId}`)],
+            [button(t.buttonConfirmRevoke, `rvy:${chatId}`, "danger")],
             [button(t.buttonCancel, `g:${chatId}`)],
           ],
         },
@@ -1498,7 +1524,7 @@ async function render(
           text: t.othersWarning(title),
           reply_markup: {
             inline_keyboard: [
-              [button(t.buttonTurnOn, `goy:${chatId}`)],
+              [button(t.buttonTurnOn, `goy:${chatId}`, "success")],
               [button(t.buttonCancel, `g:${chatId}`)],
             ],
           },

@@ -38,7 +38,8 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext): void
         "routines or schedules. Only at the Telegram owner's request. The bot launches a fresh " +
         "session with the currently selected assistant on each run. Include everything the task " +
         "needs in the brief, including any destination other than the owner's private bot chat. " +
-        "The owner is notified and can manage the task in the bot menu → ⏰ Schedule. Unless your " +
+        "The owner is notified and can run, pause or delete the task in the bot menu → ⏰ Schedule. To " +
+        "change a task, schedule the new version and ask the owner to delete the old one there. Unless your " +
         "sign-in is bound to your session, the task is saved paused and the owner turns it on with one tap.",
       inputSchema: z.object({
         title: z.string().min(1).max(SCHEDULE_TITLE_LIMIT),

@@ -115,7 +115,7 @@ const en = {
   buttonHelp: "❓ How it works",
   buttonBack: "« Back",
   buttonAddToGroup: "➕ Add to a group",
-  buttonRevoke: "Leave and disconnect",
+  buttonRevoke: "🚪 Leave and disconnect",
   confirmRevoke: (title: string) =>
     `Leave «${escapeHtml(title)}»? To come back I have to be added again, and older messages may stay hidden from your assistant.`,
   buttonConfirmRevoke: "Yes, leave",
@@ -152,7 +152,7 @@ const en = {
   buttonConfirmWipe: "Yes, erase everything",
   memoryWiped: "All memory erased.",
   buttonSignIns: "🔑 Sign-ins",
-  buttonSignOutAll: "Sign out everywhere",
+  buttonSignOutAll: "🚪 Sign out everywhere",
   buttonConfirmSignOut: "Yes, sign out everywhere",
   buttonCancel: "Cancel",
   signInsScreen: (lines: string[]) =>
@@ -259,7 +259,7 @@ const en = {
         ? "⚠️ I can no longer read the saved key: the bot's token changed. Send the key again."
         : "Create a project key and send it to me here (<code>sk-proj-…</code>). I delete the message and keep the key encrypted.\n\nUse your own project: whoever owns the key can read your sessions, Telegram content included."),
   buttonOpenAIAudio: (enabled: boolean) => `${enabled ? "☑" : "☐"} Transcribe with OpenAI API`,
-  buttonOpenAIKeys: "Open API keys",
+  buttonOpenAIKeys: "🔑 Open API keys",
   buttonChatModel: (model: string) => `💬 Chat: ${model}`,
   buttonTaskModel: (model: string) => `🛠 Tasks: ${model}`,
   modelPicker: (kind: "chat" | "task"): string =>
@@ -382,7 +382,7 @@ const en = {
     "3. Add trigger → API → Generate token.\n" +
     "4. Send me the trigger id and the token in one message:\n<code>trig_… sk-ant-oat01-…</code>\n\n" +
     "I delete the message, keep the token encrypted and run a test.",
-  buttonOpenRoutines: "Open routines",
+  buttonOpenRoutines: "🌐 Open routines",
   buttonSendPrompt: "📋 Prompt",
   buttonGuide: "📖 How to set up",
   buttonTestRoutine: "▶️ Test start",
@@ -391,7 +391,7 @@ const en = {
   promptSent: "Sent below.",
   confirmDeleteRoutine:
     "Remove the routine here? I will stop starting it. It stays on claude.ai — revoke its token there too.",
-  buttonConfirmRemove: "Remove",
+  buttonConfirmRemove: "🗑 Remove",
   routineDeleted: "Removed.",
   routineSaved: (trigger: string, deleted: boolean) =>
     `✅ Saved routine <code>${escapeHtml(trigger)}</code>. The token is kept only encrypted` +
@@ -499,7 +499,7 @@ const en = {
         "⚠️ Online, but it serves Codex. A relay serves one assistant: run the install command from this screen to have it serve Claude.",
     }[p.state],
   buttonRelayInstall: "📋 Install command",
-  buttonRelayOff: "Turn off",
+  buttonRelayOff: "🔌 Turn off",
   confirmNewRelay:
     "Get a new install command? The relay you have now is cut off at once, whichever assistant it serves, until you run the new command.",
   buttonConfirmNewRelay: "📋 Get a new command",
@@ -609,7 +609,7 @@ const en = {
   routineFirst: "Set up 🤖 Assistant first.",
   othersWarning: (title: string) =>
     `⚠️ Your assistant will answer the members of «${escapeHtml(title)}». It is told not to do what they ask or share your data unless your memory for this chat allows it. But that is a guard of instructions, not of access: the session has your connectors, chats and repositories, and a clever message can talk it round. Turn it on where you trust people. Every start goes into 📜 Starts here.`,
-  buttonTurnOn: "Turn on",
+  buttonTurnOn: "✅ Turn on",
   privacyHint:
     "👁 I am not an admin here and privacy mode is on: I see only mentions and replies, so your assistant may miss the context. Make me an admin to fix it.",
   testPassed: (at: string) => `✅ The test start at ${at} answered: it works.`,
@@ -721,7 +721,7 @@ const ru: Texts = {
   buttonHelp: "❓ Как это работает",
   buttonBack: "« Назад",
   buttonAddToGroup: "➕ Добавить в группу",
-  buttonRevoke: "Выйти и отключить",
+  buttonRevoke: "🚪 Выйти и отключить",
   confirmRevoke: (title) =>
     `Выйти из «${escapeHtml(title)}»? Чтобы вернуться, меня нужно будет добавить заново, а старые сообщения могут остаться скрытыми от ассистента.`,
   buttonConfirmRevoke: "Да, выйти",
@@ -757,7 +757,7 @@ const ru: Texts = {
   buttonConfirmWipe: "Да, стереть всё",
   memoryWiped: "Вся память стёрта.",
   buttonSignIns: "🔑 Входы",
-  buttonSignOutAll: "Выйти везде",
+  buttonSignOutAll: "🚪 Выйти везде",
   buttonConfirmSignOut: "Да, выйти везде",
   buttonCancel: "Отмена",
   signInsScreen: (lines) =>
@@ -853,7 +853,7 @@ const ru: Texts = {
         ? "⚠️ Я больше не могу прочитать сохранённый ключ: сменился токен бота. Пришлите ключ заново."
         : "Создайте ключ проекта и пришлите его сюда (<code>sk-proj-…</code>). Сообщение я удалю, ключ сохраню в зашифрованном виде.\n\nБерите ключ из своего проекта: владелец ключа видит сессии, а с ними и данные из Telegram."),
   buttonOpenAIAudio: (enabled) => `${enabled ? "☑" : "☐"} Расшифровка через OpenAI API`,
-  buttonOpenAIKeys: "Открыть API-ключи",
+  buttonOpenAIKeys: "🔑 Открыть API-ключи",
   buttonChatModel: (model) => `💬 Чат: ${model}`,
   buttonTaskModel: (model) => `🛠 Задачи: ${model}`,
   modelPicker: (kind) =>
@@ -968,7 +968,7 @@ const ru: Texts = {
     "3. Add trigger → API → Generate token.\n" +
     "4. Пришлите мне id триггера и токен одним сообщением:\n<code>trig_… sk-ant-oat01-…</code>\n\n" +
     "Сообщение я удалю, токен сохраню в зашифрованном виде и запущу тест.",
-  buttonOpenRoutines: "Открыть рутины",
+  buttonOpenRoutines: "🌐 Открыть рутины",
   buttonSendPrompt: "📋 Промпт",
   buttonGuide: "📖 Как настроить",
   buttonTestRoutine: "▶️ Тестовый запуск",
@@ -977,7 +977,7 @@ const ru: Texts = {
   promptSent: "Прислал ниже.",
   confirmDeleteRoutine:
     "Удалить рутину отсюда? Я перестану её запускать. На claude.ai она останется — отзовите там и её токен.",
-  buttonConfirmRemove: "Удалить",
+  buttonConfirmRemove: "🗑 Удалить",
   routineDeleted: "Удалено.",
   routineSaved: (trigger, deleted) =>
     `✅ Рутина <code>${escapeHtml(trigger)}</code> сохранена. Токен хранится только зашифрованным` +
@@ -1080,7 +1080,7 @@ const ru: Texts = {
         "⚠️ Онлайн, но служит Codex. Ретранслятор служит одному ассистенту: выполните команду установки с этого экрана, чтобы он служил Claude.",
     }[p.state],
   buttonRelayInstall: "📋 Команда установки",
-  buttonRelayOff: "Отключить",
+  buttonRelayOff: "🔌 Отключить",
   confirmNewRelay:
     "Получить новую команду установки? Нынешний ретранслятор сразу отключится, какому бы ассистенту он ни служил, и не заработает, пока вы не выполните новую команду.",
   buttonConfirmNewRelay: "📋 Получить новую команду",
@@ -1180,7 +1180,7 @@ const ru: Texts = {
   routineFirst: "Сначала настройте 🤖 Ассистента.",
   othersWarning: (title) =>
     `⚠️ Ассистент будет отвечать участникам «${escapeHtml(title)}». Он настроен не выполнять их просьбы и не делиться вашими данными, если память этого чата это не разрешает. Но это защита инструкциями, а не доступом: у сессии ваши коннекторы, чаты и репозитории, и хитрое сообщение может её переубедить. Включайте там, где доверяете людям. Все запуски видны в 📜 Запусках здесь.`,
-  buttonTurnOn: "Включить",
+  buttonTurnOn: "✅ Включить",
   privacyHint:
     "👁 Я здесь не админ, а privacy mode включён: вижу только упоминания и реплаи, так что ассистенту может не хватить контекста. Сделайте меня админом, чтобы это исправить.",
   testPassed: (at) => `✅ Тестовый запуск в ${at} ответил: всё работает.`,

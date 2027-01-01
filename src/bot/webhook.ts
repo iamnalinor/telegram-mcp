@@ -52,7 +52,6 @@ import { handleMemoryUndo, handleMenu, takeLimitAnswer } from "./menu";
 import { handleGuestPress, onGuestMessage } from "./guest";
 import { handleScenePress, sceneReaction, scenePoll, sceneReply, sceneVote } from "./scenes";
 import { handleSecret } from "./routine";
-import { takeScheduleAnswer } from "./schedules";
 import { maybeStart } from "./triggers";
 import { parseCommand, realReply, toStored, topicName, topicOf } from "./extract";
 import { texts } from "./texts";
@@ -173,10 +172,6 @@ async function onMessage(
   if (message.chat_shared) return handleChatShared(message);
 
   const command = parseCommand(message, ctx.bot);
-  if (!command) {
-    const schedule = await takeScheduleAnswer(ctx, message);
-    if (schedule) return schedule;
-  }
 
   // A number typed for the menu (a limit) is the bot's to take, never a task for Claude.
   if (message.chat.type === "private" && message.from && message.reply_to_message) {
@@ -243,8 +238,14 @@ async function notifyStranger(
           // A channel is no group to connect.
           ...(chat.type === "channel"
             ? []
-            : [{ text: t.buttonAddConnect, callback_data: `add:c:${chat.id}` }]),
-          { text: t.buttonAddLeave, callback_data: `add:l:${chat.id}` },
+            : [
+                {
+                  text: t.buttonAddConnect,
+                  callback_data: `add:c:${chat.id}`,
+                  style: "success" as const,
+                },
+              ]),
+          { text: t.buttonAddLeave, callback_data: `add:l:${chat.id}`, style: "danger" as const },
         ],
       ],
     },
