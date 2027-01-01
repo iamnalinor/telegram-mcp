@@ -610,9 +610,19 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
           if ("refused" in outcome) throw new ToolError(outcome.refused);
           return text(
             `Scene ${row.id} runs the new definition and ` +
-              (outcome.done === "drawn"
-                ? "is redrawn."
-                : "will be redrawn shortly: Telegram asked the bot to wait.") +
+              {
+                drawn: "is redrawn.",
+                later:
+                  "is saved, but not drawn yet: Telegram asked the bot to wait. It is drawn after the " +
+                  "wait; until then a press on the old buttons only says they are out of date.",
+                unconfirmed:
+                  "is saved, but Telegram did not confirm the new screen: the bot draws it again.",
+              }[outcome.done] +
+              (row.session_id && row.session_id !== session
+                ? session
+                  ? " It wakes this session now, not the one it belonged to."
+                  : " It no longer belongs to the session it had: pass session to have it wake you."
+                : "") +
               (dropped.length ? ` Gone from its state: ${dropped.join(", ")}.` : "") +
               (row.poll
                 ? " Its open poll goes on: votes count only if the new rules take them."

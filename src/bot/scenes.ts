@@ -524,6 +524,11 @@ async function attempt(
     const { compiled, state, messages } = loaded(row);
 
     if (press) {
+      const stale = (): Answer => {
+        // The screen may be old because its drawing is still owed: draw it, or every press stays stale.
+        if (row.dirty) later(ctx, row.id);
+        return { text: t.sceneStale };
+      };
       // Only a button on the message as drawn now counts: an old keyboard, or
       // callback_data made up by a client, changes nothing.
       const index = row.inline_id
@@ -532,7 +537,7 @@ async function attempt(
           : -1
         : messages.findIndex((message) => message.id === press.messageId);
       if (index < 0 || (!row.inline_id && row.chat_id !== press.chatId)) {
-        return { text: t.sceneStale };
+        return stale();
       }
       let current: Rendered;
       try {
@@ -545,7 +550,7 @@ async function attempt(
       } catch {
         return { text: t.sceneFailed };
       }
-      if (!onScreen(current, press)) return { text: t.sceneStale };
+      if (!onScreen(current, press)) return stale();
     }
 
     const event: SceneEvent = { ...incoming, now: nowSeconds(), owner };
@@ -949,14 +954,13 @@ async function recordError(
 async function drawOwed(ctx: SceneContext, sceneId: number): Promise<boolean> {
   const row = await ctx.store.claimRedraw(sceneId, Date.now());
   if (!row) return false;
-  await redraw(ctx, row);
-  return true;
+  return (await redraw(ctx, row)) !== "later";
 }
 
 /**
  * An edit held back: one of those waiting draws, a little later. If Telegram
  * asked for quiet, it waits that out when it is short; a longer quiet is left
- * to the next event (or, for a finished scene, the daily run).
+ * to the next event or press, or the daily run.
  */
 function later(ctx: SceneContext, sceneId: number): void {
   const work = (async () => {
@@ -1034,8 +1038,8 @@ export async function signOutAll(ctx: SceneContext): Promise<void> {
   await ctx.store.bumpTokenVersion();
 }
 
-/** For the daily run: draw a finished scene whose last drawing is still owed. */
-export async function drawFinished(ctx: SceneContext, sceneId: number): Promise<void> {
+/** For the daily run: draw a scene whose last drawing is still owed. */
+export async function drawUndrawn(ctx: SceneContext, sceneId: number): Promise<void> {
   await drawOwed(ctx, sceneId);
 }
 
@@ -1084,7 +1088,11 @@ async function redraw(
         reply_markup: finished ? { inline_keyboard: [] } : keyboard(rendered.rows, row.id),
       });
     } catch (error) {
-      if (!(error instanceof TelegramError)) throw error;
+      if (!(error instanceof TelegramError)) {
+        // No answer: the edit may not have arrived, so it stays owed.
+        await ctx.store.markSceneDrawn(row.id, { dirty: 1 });
+        throw error;
+      }
       if (error.code === 429) {
         // Everything is committed; the scene stays quiet and the edit is owed.
         await ctx.store.markSceneDrawn(row.id, {
@@ -1136,7 +1144,7 @@ export async function redefineScene(
   definition: { compiled: Compiled; source: unknown; state: Record<string, Value> },
   fields: Record<string, Value>,
   session: string | null,
-): Promise<{ done: "drawn" | "later" } | { refused: string }> {
+): Promise<{ done: "drawn" | "later" | "unconfirmed" } | { refused: string }> {
   const { compiled } = definition;
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     const row = await ctx.store.getScene(sceneId);
@@ -1148,7 +1156,8 @@ export async function redefineScene(
     for (const [key, fresh] of Object.entries(definition.state)) {
       if (Object.hasOwn(fields, key) || !Object.hasOwn(state, key)) continue;
       const [was, becomes] = [kindOf(state[key]), kindOf(fresh)];
-      if (was !== becomes && was !== "null" && becomes !== "null") {
+      // A null where the new definition counts on a value would break its rules; a value may fill a null.
+      if (was !== becomes && becomes !== "null") {
         return {
           refused:
             `state.${key} holds a ${was} in the running scene and a ${becomes} in the new definition: ` +
@@ -1191,7 +1200,17 @@ export async function redefineScene(
       later(ctx, row.id);
       return { done: "later" };
     }
-    const outcome = await redraw(ctx, { ...changed, ...patch, version: row.version + 1 }, drawn);
+    let outcome: Redrawn;
+    try {
+      outcome = await redraw(ctx, { ...changed, ...patch, version: row.version + 1 }, drawn);
+    } catch (error) {
+      // Saved, and Telegram may have taken the screen: undoing it could be as wrong, so it is drawn again.
+      console.error(
+        JSON.stringify({ event: "scene_redraw_failed", scene: row.id, error: String(error) }),
+      );
+      later(ctx, row.id);
+      return { done: "unconfirmed" };
+    }
     if (outcome === "gone")
       return { refused: "The scene's message was deleted: the scene is over." };
     if (outcome === "drawn") {
@@ -1200,6 +1219,7 @@ export async function redefineScene(
         await ctx.store.markSceneDrawn(row.id, { dirty: 0 });
       } else later(ctx, row.id);
     }
+    if (outcome === "later") later(ctx, row.id);
     if (outcome !== "refused") return { done: outcome };
     const back = await ctx.store.commitScene(row.id, row.version + 1, {
       title: row.title,

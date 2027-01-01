@@ -650,6 +650,22 @@ describe("schema upgrade", () => {
     );
   });
 
+  it("gives a v32 database's scenes a place for their source", async () => {
+    const { SqliteD1 } = await import("./sqlite-d1");
+    const { ensureSchema } = await import("../src/schema");
+    const db = new SqliteD1();
+    await ensureSchema(new SqliteD1Proxy(db).asD1(), 1);
+    db.raw.exec(`ALTER TABLE scenes DROP COLUMN source;
+      INSERT INTO scenes (chat_id, title, brief, def, state, created, updated)
+      VALUES (-1, 'A', 'B', '{}', '{}', 1, 1);
+      UPDATE meta SET value = '32' WHERE key = 'schema_version';`);
+    await ensureSchema(new SqliteD1Proxy(db).asD1(), 1);
+    expect(version(db)).toBe("33");
+    expect(db.raw.query("SELECT title, source FROM scenes").all()).toEqual([
+      { title: "A", source: null },
+    ]);
+  });
+
   it("gives a v18 database the scene library", async () => {
     const { SqliteD1 } = await import("./sqlite-d1");
     const { ensureSchema } = await import("../src/schema");

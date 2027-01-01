@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { sceneTiming } from "../src/bot/scenes";
+import worker from "../src/index";
 import { instructions } from "../src/prompts";
 import { compile } from "../src/scenes/definition";
 import { PRESETS } from "../src/scenes/guide";
@@ -241,6 +242,130 @@ describe("reading and driving a scene", () => {
     expect(gone.text).toContain("the scene is over");
   });
 
+  describe("a new definition Telegram does not draw at once", () => {
+    const next = {
+      ...COUNTER,
+      view: { text: "new {n}", buttons: [[{ text: "+2", press: "two" }]] },
+      rules: [{ on: "press:two", do: ["n += 2"] }],
+    };
+    const row = (id: number) =>
+      h.db.raw.query("SELECT def, dirty, quiet_until FROM scenes WHERE id = ?").get(id) as {
+        def: string;
+        dirty: number;
+        quiet_until: number;
+      };
+    const screen = () => h.telegram.called("editMessageText").at(-1)?.params.text;
+    const failing = (error: Error, when: (text: string) => boolean = () => true) =>
+      h.telegram.handlers.set("editMessageText", (params) => {
+        if (when(String(params.text))) throw error;
+        return true;
+      });
+    const wait = (seconds: number) =>
+      new TgError(429, `Too Many Requests: retry after ${seconds}`, { retry_after: seconds });
+    const change = (id: number, definition: unknown = next) =>
+      h.tool(alice, "update_scene", { scene: id, definition });
+
+    it("waits out a short 429 and draws", async () => {
+      const id = idOf(await create(COUNTER));
+      let calls = 0;
+      failing(wait(1), () => ++calls === 1);
+      const result = await change(id);
+      expect(result.isError).toBeFalsy();
+      expect(result.text).toContain("not drawn yet");
+      await Bun.sleep(1300);
+      expect(calls).toBe(2);
+      expect(screen()).toBe("new 0");
+      expect(row(id).dirty).toBe(0);
+    });
+
+    it("after a long 429, a press on the old buttons or the daily run draws it", async () => {
+      for (const by of ["press", "daily"]) {
+        const id = idOf(await create(COUNTER));
+        failing(wait(3600));
+        await change(id);
+        await Bun.sleep(60);
+        expect(row(id).dirty).toBe(1);
+        h.db.raw.exec("UPDATE scenes SET quiet_until = 0");
+        failing(wait(1), () => false);
+        if (by === "press") await press(BOB, id, `s:${id}:add`);
+        else {
+          await worker.scheduled(
+            { cron: "17 3 * * *", scheduledTime: Date.now(), noRetry() {} },
+            h.env,
+          );
+        }
+        await Bun.sleep(60);
+        expect(screen()).toBe("new 0");
+        expect(row(id).dirty).toBe(0);
+      }
+    });
+
+    it("keeps the definition when the network fails, and draws it again", async () => {
+      const id = idOf(await create(COUNTER));
+      let calls = 0;
+      failing(new Error("network"), () => ++calls === 1);
+      const result = await change(id);
+      expect(result.isError).toBeFalsy();
+      expect(result.text).toContain("did not confirm");
+      await Bun.sleep(60);
+      expect(calls).toBe(2);
+      expect(row(id)).toMatchObject({ dirty: 0 });
+      expect(row(id).def).toContain("new ");
+    });
+
+    it("goes back whole when one of several live messages is refused", async () => {
+      const two = (main: string, extra: string) => ({
+        ...COUNTER,
+        view: undefined,
+        views: { main: { text: main }, extra: { text: extra } },
+        rules: [{ on: "act:more", do: ["post('extra')"] }],
+      });
+      const id = idOf(await create(two("main {n}", "extra {n}")));
+      const posted = await h.tool(alice, "update_scene", { scene: id, act: { name: "more" } });
+      expect(posted.isError).toBeFalsy();
+      const before = row(id).def;
+      failing(new TgError(400, "Bad Request: BUTTON_DATA_INVALID"), (t) => t === "new extra 0");
+      const result = await change(id, two("new main {n}", "new extra {n}"));
+      expect(result.text).toContain("as it was");
+      expect(row(id).def).toBe(before);
+      await Bun.sleep(60);
+      // The message that took the new screen got the old one again.
+      expect(screen()).toBe("main 0");
+      expect(row(id).dirty).toBe(0);
+    });
+
+    it("says the new definition stays when the scene was used before it could go back", async () => {
+      const id = idOf(await create(COUNTER));
+      failing(new TgError(400, "Bad Request: BUTTON_DATA_INVALID"), () => {
+        h.db.raw.exec(`UPDATE scenes SET version = version + 1 WHERE id = ${id}`);
+        return true;
+      });
+      const result = await change(id);
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("the new definition stays");
+      expect(row(id).def).toContain("new ");
+    });
+
+    it("redraws a guest call's scene by its inline message", async () => {
+      const id = idOf(await create(COUNTER));
+      h.db.raw.exec(`UPDATE scenes SET inline_id = 'inline-1' WHERE id = ${id}`);
+      const result = await change(id);
+      expect(result.text).toContain("is redrawn");
+      expect(h.telegram.called("editMessageText").at(-1)!.params).toMatchObject({
+        inline_message_id: "inline-1",
+        text: "new 0",
+      });
+    });
+
+    it("asks for a value where the running scene holds null and the new rules count on one", async () => {
+      const id = idOf(await create(COUNTER));
+      const named = { ...next, state: { n: 0, who: "nobody" } };
+      expect((await change(id, named)).text).toContain("state.who holds a null");
+      const given = { scene: id, definition: named, state: { who: "Ann" } };
+      expect((await h.tool(alice, "update_scene", given)).isError).toBeFalsy();
+    });
+  });
+
   it("gives a redefined scene to the session that wrote it", async () => {
     const id = idOf(await create(COUNTER, { session: "session_01AAAAAAAAAAAAAAAAAAAAAA" }));
     const session = () =>
@@ -250,11 +375,12 @@ describe("reading and driving a scene", () => {
         }
       ).session_id;
     expect(session()).toBe("session_01AAAAAAAAAAAAAAAAAAAAAA");
-    await h.tool(alice, "update_scene", {
+    const result = await h.tool(alice, "update_scene", {
       scene: id,
       definition: { ...COUNTER, brief: "Another note." },
       session: "session_01BBBBBBBBBBBBBBBBBBBBBB",
     });
+    expect(result.text).toContain("wakes this session now");
     expect(session()).toBe("session_01BBBBBBBBBBBBBBBBBBBBBB");
   });
 

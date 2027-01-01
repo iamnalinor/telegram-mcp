@@ -3649,10 +3649,10 @@ export class Store {
     return results.map((row) => row.id);
   }
 
-  /** Finished scenes whose last drawing is still owed (Telegram asked for quiet then). */
+  /** Scenes whose last drawing is still owed (Telegram asked for quiet then), finished ones first. */
   async undrawnScenes(limit: number): Promise<number[]> {
     const { results } = await this.db
-      .prepare("SELECT id FROM scenes WHERE status = 'finished' AND dirty = 1 LIMIT ?")
+      .prepare("SELECT id FROM scenes WHERE dirty = 1 ORDER BY status = 'active' LIMIT ?")
       .bind(limit)
       .all<{ id: number }>();
     return results.map((row) => row.id);
