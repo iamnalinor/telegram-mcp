@@ -346,6 +346,24 @@ describe("reading and driving a scene", () => {
       expect(row(id).def).toContain("new ");
     });
 
+    it("draws the newest screen again when an older edit lands after it", async () => {
+      const id = idOf(await create(COUNTER));
+      let calls = 0;
+      h.telegram.handlers.set("editMessageText", () => {
+        // While this edit was on its way, a newer state was committed and drawn.
+        if (++calls === 1) {
+          h.db.raw.exec(
+            `UPDATE scenes SET version = version + 1, dirty = 0, state = '{"n":5,"who":null}' WHERE id = ${id}`,
+          );
+        }
+        return true;
+      });
+      await change(id);
+      await Bun.sleep(60);
+      expect(screen()).toBe("new 5");
+      expect(row(id).dirty).toBe(0);
+    });
+
     it("redraws a guest call's scene by its inline message", async () => {
       const id = idOf(await create(COUNTER));
       h.db.raw.exec(`UPDATE scenes SET inline_id = 'inline-1' WHERE id = ${id}`);

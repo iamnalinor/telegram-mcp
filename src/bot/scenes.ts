@@ -1214,10 +1214,14 @@ export async function redefineScene(
     if (outcome === "gone")
       return { refused: "The scene's message was deleted: the scene is over." };
     if (outcome === "drawn") {
-      // Used meanwhile: this may have drawn over a newer screen, so the edit stays owed.
+      // Used meanwhile: this may have drawn over a newer screen, so an edit is owed again,
+      // even if the newer one counted as drawn.
       if ((await ctx.store.getScene(row.id))?.version === row.version + 1) {
         await ctx.store.markSceneDrawn(row.id, { dirty: 0 });
-      } else later(ctx, row.id);
+      } else {
+        await ctx.store.markSceneDrawn(row.id, { dirty: 1 });
+        later(ctx, row.id);
+      }
     }
     if (outcome === "later") later(ctx, row.id);
     if (outcome !== "refused") return { done: outcome };
@@ -1234,6 +1238,7 @@ export async function redefineScene(
       // Messages that took the new screen get the old one again.
       dirty: 1,
     });
+    if (!back) await ctx.store.markSceneDrawn(row.id, { dirty: 1 });
     later(ctx, row.id);
     if (!back) {
       return {
