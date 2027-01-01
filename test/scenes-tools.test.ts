@@ -32,6 +32,7 @@ let h: Harness;
 let alice: string;
 beforeEach(async () => {
   sceneTiming.redrawDelayMs = 20;
+  sceneTiming.holdMs = 15_000;
   h = new Harness();
   await h.say(dm(ALICE), ALICE, "/start");
   alice = (await h.connect(ALICE)).access_token;
@@ -334,26 +335,9 @@ describe("reading and driving a scene", () => {
       expect(row(id).dirty).toBe(0);
     });
 
-    it("counts a press made while the new screen was on its way", async () => {
-      const id = idOf(await create(COUNTER));
-      let calls = 0;
-      h.telegram.handlers.set("editMessageText", () => {
-        if (++calls === 1) {
-          h.db.raw.exec(
-            `UPDATE scenes SET version = version + 1, state = '{"n":5,"who":null}' WHERE id = ${id}`,
-          );
-        }
-        return true;
-      });
-      expect((await change(id)).text).toContain("is redrawn");
-      await Bun.sleep(60);
-      expect(screen()).toBe("new 5");
-      expect(row(id)).toMatchObject({ dirty: 0, quiet_until: 0 });
-    });
-
-    it("two changes at once: the second waits, and a refused first one leaves the old scene", async () => {
-      const id = idOf(await create(COUNTER));
-      const before = row(id).def;
+    /** Hold the first edit back until `answer` is resolved. */
+    const holdEdit = () => {
+      sceneTiming.holdMs = 1000;
       const edit = h.telegram.handle.bind(h.telegram);
       const arrived = Promise.withResolvers<undefined>();
       const answer = Promise.withResolvers<undefined>();
@@ -364,13 +348,73 @@ describe("reading and driving a scene", () => {
         }
         return edit(request);
       };
+      return { arrived: arrived.promise, answer: () => answer.resolve(undefined) };
+    };
+    const stateOf = (id: number) =>
+      JSON.parse(
+        (h.db.raw.query("SELECT state FROM scenes WHERE id = ?").get(id) as { state: string })
+          .state,
+      ) as Record<string, unknown>;
+
+    it("counts a press made while the new screen was on its way", async () => {
+      const id = idOf(await create(COUNTER));
+      const held = holdEdit();
+      const changing = change(id);
+      await held.arrived;
+      // Its answer comes once its drawing, which waits for the hold, is done with.
+      const pressed = press(BOB, id, `s:${id}:add`);
+      while (stateOf(id).n !== 1) await Bun.sleep(5);
+      held.answer();
+      expect((await changing).text).toContain("is redrawn");
+      expect(screen()).toBe("new 1");
+      expect(stateOf(id)).toMatchObject({ n: 1 });
+      await pressed;
+      expect(screen()).toBe("new 1");
+      expect(row(id)).toMatchObject({ dirty: 0, quiet_until: 0 });
+    });
+
+    it("keeps the old definition when Telegram refuses the screen after such a press", async () => {
+      const id = idOf(await create(COUNTER));
+      const before = row(id).def;
+      failing(new TgError(400, "Bad Request: message text is empty"), (t) => t === "new 1");
+      const held = holdEdit();
+      const changing = change(id);
+      await held.arrived;
+      // Its answer comes once its drawing, which waits for the hold, is done with.
+      const pressed = press(BOB, id, `s:${id}:add`);
+      while (stateOf(id).n !== 1) await Bun.sleep(5);
+      held.answer();
+      expect((await changing).text).toContain("as it was");
+      await pressed;
+      expect(row(id)).toMatchObject({ def: before, dirty: 0, quiet_until: 0 });
+      expect(screen()).toBe("n = 1");
+      expect(stateOf(id)).toMatchObject({ n: 1 });
+    });
+
+    it("sends a screen that differs only in its formatting", async () => {
+      const shown = (text: string) => ({
+        ...COUNTER,
+        state: { n: "**Go**" },
+        view: { text },
+        rules: [],
+      });
+      const id = idOf(await create(shown("{n}")));
+      const edits = h.telegram.called("editMessageText").length;
+      expect((await change(id, shown("**Go**"))).isError).toBeFalsy();
+      expect(h.telegram.called("editMessageText")).toHaveLength(edits + 1);
+    });
+
+    it("two changes at once: the second waits, and a refused first one leaves the old scene", async () => {
+      const id = idOf(await create(COUNTER));
+      const before = row(id).def;
+      const held = holdEdit();
       failing(new TgError(400, "Bad Request: BUTTON_DATA_INVALID"), (t) => t.startsWith("new"));
       const first = change(id);
-      await arrived.promise;
+      await held.arrived;
       const second = await change(id, { ...next, title: "Second" });
       expect(second.text).toContain("Try again in");
       expect(row(id).def).toBe(before);
-      answer.resolve(undefined);
+      held.answer();
       expect((await first).text).toContain("as it was");
       await Bun.sleep(60);
       expect(row(id)).toMatchObject({ def: before, dirty: 0, quiet_until: 0 });
