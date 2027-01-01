@@ -492,6 +492,8 @@ export interface SceneRow {
   brief: string | null;
   /** JSON of the compiled definition. */
   def: string;
+  /** JSON of the definition as written, to change it from; null on scenes from before it was kept. */
+  source: string | null;
   /** JSON of the state. */
   state: string;
   version: number;
@@ -566,8 +568,10 @@ export interface ScenePatch {
   title?: string;
   brief?: string | null;
   def?: string;
-  template_id?: number | null;
-  template_version?: number | null;
+  source?: string | null;
+  session_id?: string | null;
+  others_session_id?: string | null;
+  agent?: string | null;
   state?: string;
   view?: string;
   status?: "active" | "finished";
@@ -750,6 +754,7 @@ type NewScene = {
   title: string;
   brief: string | null;
   def: string;
+  source: string;
   state: string;
   template_id?: number | null;
   template_version?: number | null;
@@ -3433,8 +3438,8 @@ export class Store {
     const created = await this.db
       .prepare(
         `INSERT INTO scenes (chat_id, thread_id, owner_name, session_id, agent, title, brief,
-           def, state, template_id, template_version, inline_id, messages, created, updated)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+           def, source, state, template_id, template_version, inline_id, messages, created, updated)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          ${claim ? GUARD : ""} RETURNING id`,
       )
       .bind(
@@ -3446,6 +3451,7 @@ export class Store {
         row.title,
         row.brief,
         row.def,
+        row.source,
         row.state,
         row.template_id ?? null,
         row.template_version ?? null,

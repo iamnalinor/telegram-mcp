@@ -16,6 +16,7 @@ import {
   loaded,
   MessageTaken,
   mergeState,
+  redefineScene,
   startGuestScene,
   startScene,
 } from "../bot/scenes";
@@ -90,6 +91,22 @@ async function ownScene(ctx: ToolContext, id: number): Promise<SceneRow> {
   const row = await ctx.store.getScene(id);
   if (!row) throw new ToolError(NO_SUCH);
   return row;
+}
+
+/** A scene's definition as written; one from before it was kept has its saved scene's, if any. */
+async function sourceOf(ctx: ToolContext, row: SceneRow): Promise<string> {
+  let source = row.source;
+  if (source === null && row.template_id !== null) {
+    const template = await ctx.store.getTemplateById(row.template_id);
+    const version = row.template_version ?? template?.version;
+    source =
+      template && version !== undefined && version !== template.version
+        ? await ctx.store.templateVersion(template.id, version)
+        : (template?.definition ?? null);
+  }
+  return source === null
+    ? "(not kept: the scene is older than that. Write it anew from its state and screen.)"
+    : JSON.stringify(JSON.parse(source), null, 2);
 }
 
 /** The chat a scene runs in, as memory knows it: the private chat, a group, or a guest call's chat. */
@@ -420,6 +437,7 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
               session,
               agent,
               compiled: scene,
+              source,
               state,
               template: saved.template,
             });
@@ -445,6 +463,7 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
           session,
           agent,
           compiled: scene,
+          source,
           state,
           template: saved.template,
           replyTo: args.reply_to,
@@ -473,6 +492,10 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
       inputSchema: z.object({
         scene: sceneArg,
         events_after: z.number().int().min(0).optional().describe("Only events after this number."),
+        definition: z
+          .boolean()
+          .optional()
+          .describe("Show its definition too, to change it with update_scene."),
       }),
       annotations: { readOnlyHint: true },
     },
@@ -493,14 +516,17 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
           ? `Started from saved scene ${JSON.stringify(template.name)}, version ` +
             `${row.template_version ?? template.version}.\n`
           : "";
+        const source = args.definition ? await sourceOf(ctx, row) : "";
         const body =
           `${saved}Title: ${row.title}\nYour note when you set it up: ${row.brief ?? "(none)"}\n` +
-          `State: ${stateText}\nEvents:\n${lines || "(none)"}`;
+          `State: ${stateText}\nEvents:\n${lines || "(none)"}` +
+          (source && `\nDefinition (the state above is the current one):\n${source}`);
         const fence = new Fence(ctx.user, [
           saved,
           row.title,
           row.brief ?? "",
           stateText,
+          source,
           ...contents,
         ]);
         return text(
@@ -520,9 +546,10 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
         "As the scene's owner: merge fields into its state, replace its definition (title, text, buttons, " +
         "rules) while it runs, fire one of its act:<name> rules (with arg), or finish it. Exactly one of " +
         "state, definition, act, finish; state may go with definition. The message is redrawn in place. To " +
-        "change a running scene, pass the whole new definition: start from the saved scene get_scene names " +
-        "(get_saved_scene, at that version). Fields the scene has already keep their values, new ones start as " +
-        "defined, missing ones go. The new definition is saved by itself; the old saved scene stays. On a scene set up by a session, " +
+        "change a running scene, read its definition (get_scene with definition) and pass it whole, changed. " +
+        "State fields the scene has already keep their values, new ones start as defined, missing ones go. " +
+        "The scene is then yours: its wakes go to your `session`. Saved scenes stay as they were (save_scene " +
+        "changes those). On a scene set up by a session, " +
         "an act whose rule calls wake() runs only from that session (pass it as `session`) and wakes it. On a " +
         "scene with no session (one the user started from the menu, say), any act runs and its wake() only " +
         "logs.",
@@ -561,23 +588,30 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
         }
         if (args.definition) {
           const definition = compiled(args.definition);
-          if (row.status !== "active") throw new ToolError("The scene is over.");
-          // Saved like a new scene's, so that get_scene names what the next change starts from.
-          const saved = await autoSave(ctx, args.definition, definition.compiled, null);
-          const fields = (args.state ?? {}) as Record<string, Value>;
-          const outcome = await mergeState(ctx, row.id, fields, {
-            ...definition,
-            template: saved.template,
-          });
-          if (outcome !== null) throw new ToolError(outcome);
+          const session = callerSession(ctx, args.session);
+          const outcome = await redefineScene(
+            ctx,
+            row.id,
+            { ...definition, source: args.definition },
+            (args.state ?? {}) as Record<string, Value>,
+            session,
+          );
+          if ("refused" in outcome) throw new ToolError(outcome.refused);
           const report = await accessReport(
             ctx,
             { kind: row.chat_id === ctx.owner.id ? "dm" : "group", chat_id: row.chat_id },
             definition.compiled,
-            row.session_id,
+            session,
           );
           return text(
-            `Scene ${row.id} runs the new definition and is redrawn.\n${saved.note}\n${report}`,
+            `Scene ${row.id} runs the new definition and ` +
+              (outcome.done === "drawn"
+                ? "is redrawn."
+                : "will be redrawn shortly: Telegram asked the bot to wait.") +
+              (row.poll
+                ? " Its open poll goes on: votes count only if the new rules take them."
+                : "") +
+              `\n${report}`,
           );
         }
         if (args.state) {

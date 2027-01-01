@@ -5,7 +5,7 @@ import { instructions } from "../src/prompts";
 import { compile } from "../src/scenes/definition";
 import { PRESETS } from "../src/scenes/guide";
 import { render } from "../src/scenes/render";
-import { Harness } from "./harness";
+import { Harness, TgError } from "./harness";
 import { TRIAGE } from "./scenes-fixtures";
 
 const ALICE = { id: 111, first_name: "Alice", username: "alice", language_code: "en" };
@@ -187,8 +187,10 @@ describe("reading and driving a scene", () => {
     expect(row().title).toBe("Better counter");
     expect(JSON.parse(row().state)).toEqual({ n: 6, step: 5 });
     expect(h.telegram.called("sendMessage")).toHaveLength(sent);
-    // What the next change starts from is the definition it runs now.
-    expect((await h.tool(alice, "get_scene", { scene: id })).text).toContain("better-counter");
+    // What the next change starts from is the definition it runs now; the library is left alone.
+    const shown = await h.tool(alice, "get_scene", { scene: id, definition: true });
+    expect(shown.text).toContain('"n += step"');
+    expect((await h.tool(alice, "list_saved_scenes")).text).not.toContain("better-counter");
 
     // A mistake changes nothing.
     const broken = { ...next, title: "Broken", rules: [{ on: "press:more", do: ["n +="] }] };
@@ -199,6 +201,58 @@ describe("reading and driving a scene", () => {
     expect(both.text).toContain("exactly one");
     expect(row().title).toBe("Better counter");
     expect(JSON.parse(row().state)).toEqual({ n: 6, step: 5 });
+  });
+
+  it("keeps the scene as it was when a new definition does not fit or Telegram refuses it", async () => {
+    const id = idOf(await create(COUNTER));
+    await press(BOB, id, `s:${id}:add`);
+    const row = () => h.db.raw.query("SELECT def, source, state FROM scenes WHERE id = ?").get(id);
+    const before = row();
+    const other = {
+      ...COUNTER,
+      state: { n: [], who: null },
+      view: { text: "{len(n)}" },
+      rules: [],
+    };
+    const kind = await h.tool(alice, "update_scene", { scene: id, definition: other });
+    expect(kind.text).toContain("state.n holds a number");
+    expect(row()).toEqual(before);
+
+    const next = { ...COUNTER, view: { ...COUNTER.view, text: "new {n}" } };
+    h.telegram.handlers.set("editMessageText", (params) => {
+      if (String(params.text).startsWith("new")) {
+        throw new TgError(400, "Bad Request: BUTTON_DATA_INVALID");
+      }
+      return true;
+    });
+    const refused = await h.tool(alice, "update_scene", { scene: id, definition: next });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain("as it was");
+    expect(row()).toEqual(before);
+
+    h.telegram.handlers.set("editMessageText", () => {
+      throw new TgError(400, "Bad Request: message to edit not found");
+    });
+    const gone = await h.tool(alice, "update_scene", { scene: id, definition: next });
+    expect(gone.isError).toBe(true);
+    expect(gone.text).toContain("the scene is over");
+  });
+
+  it("gives a redefined scene to the session that wrote it", async () => {
+    const id = idOf(await create(COUNTER, { session: "session_01AAAAAAAAAAAAAAAAAAAAAA" }));
+    const session = () =>
+      (
+        h.db.raw.query("SELECT session_id FROM scenes WHERE id = ?").get(id) as {
+          session_id: string | null;
+        }
+      ).session_id;
+    expect(session()).toBe("session_01AAAAAAAAAAAAAAAAAAAAAA");
+    await h.tool(alice, "update_scene", {
+      scene: id,
+      definition: { ...COUNTER, brief: "Another note." },
+      session: "session_01BBBBBBBBBBBBBBBBBBBBBB",
+    });
+    expect(session()).toBe("session_01BBBBBBBBBBBBBBBBBBBBBB");
   });
 
   it("act fires the owner's rule", async () => {

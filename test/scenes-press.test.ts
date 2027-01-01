@@ -40,6 +40,7 @@ async function scene(definition: unknown): Promise<{ id: number; message: number
       session: null,
       agent: null,
       compiled,
+      source: definition,
       state,
     },
   );

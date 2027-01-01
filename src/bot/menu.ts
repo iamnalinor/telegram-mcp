@@ -852,6 +852,7 @@ async function startSaved(
       session: null,
       agent: null,
       compiled: start.compiled,
+      source: JSON.parse(row.definition) as unknown,
       state: start.state,
       template: { id: row.id, version: row.version },
     });
@@ -895,7 +896,8 @@ async function startGame(
 ): Promise<{ note: string; again: boolean }> {
   const t = texts(user.language_code);
   const lang = user.language_code?.toLowerCase().startsWith("ru") ? "ru" : "en";
-  const { compiled, state } = compile(GAMES[key](lang));
+  const source = GAMES[key](lang);
+  const { compiled, state } = compile(source);
   try {
     await startScene(ctx, {
       chatId: user.id,
@@ -904,6 +906,7 @@ async function startGame(
       session: null,
       agent: null,
       compiled,
+      source,
       state,
       claim: { newest: shown, limit: ACTIVE_PER_CHAT },
     });

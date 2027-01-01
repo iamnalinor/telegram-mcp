@@ -51,7 +51,7 @@ For setup and examples, see the [Telegram MCP user guide](../README.md).
 | `answer_guest`        | Answer it, by editing the bot's one message there: text, buttons, media                  |
 | `scene_guide`         | The scene language in brief, and ready scenes to adapt (see Scenes)                      |
 | `create_scene`        | A message the bot runs by itself: state, screens, rules; or a dry run                    |
-| `get_scene`           | A scene's state, its creator's note and its latest events                                |
+| `get_scene`           | A scene's state, its creator's note, its latest events and, on request, its definition   |
 | `update_scene`        | Change a running scene's state or definition, fire one of its `act:` rules, or finish it |
 | `wait_for_scene`      | Wait for the next event a scene logs or wakes the assistant with                         |
 | `list_saved_scenes`   | Your saved scenes: every scene created is saved, to reuse or adapt                       |
