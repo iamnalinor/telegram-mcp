@@ -174,6 +174,9 @@ describe("reading and driving a scene", () => {
     const sent = h.telegram.called("sendMessage").length;
     const result = await h.tool(alice, "update_scene", { scene: id, definition: next });
     expect(result.text).toContain("runs the new definition");
+    expect(result.text).toContain("Gone from its state: who.");
+    const owed = h.db.raw.query("SELECT dirty FROM scenes WHERE id = ?").get(id);
+    expect(owed).toEqual({ dirty: 0 });
     await Bun.sleep(60);
     const edit = h.telegram.called("editMessageText").at(-1)!.params;
     expect(edit.text).toBe("total 1");

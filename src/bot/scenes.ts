@@ -1184,7 +1184,8 @@ export async function redefineScene(
     // Drawn at once, not at the edits' pace: only then can a refusal be undone.
     const now = Date.now();
     const quiet = now < row.quiet_until;
-    const patch: ScenePatch = { ...fieldsOfRow, ...(quiet ? { dirty: 1 } : { edited_at: now }) };
+    // Owed until it is seen drawn: an isolate that dies in between leaves the edit to the sweep.
+    const patch: ScenePatch = { ...fieldsOfRow, dirty: 1, ...(quiet ? {} : { edited_at: now }) };
     if (!(await ctx.store.commitScene(row.id, row.version, patch))) continue;
     if (quiet) {
       later(ctx, row.id);
@@ -1193,6 +1194,12 @@ export async function redefineScene(
     const outcome = await redraw(ctx, { ...changed, ...patch, version: row.version + 1 }, drawn);
     if (outcome === "gone")
       return { refused: "The scene's message was deleted: the scene is over." };
+    if (outcome === "drawn") {
+      // Used meanwhile: this may have drawn over a newer screen, so the edit stays owed.
+      if ((await ctx.store.getScene(row.id))?.version === row.version + 1) {
+        await ctx.store.markSceneDrawn(row.id, { dirty: 0 });
+      } else later(ctx, row.id);
+    }
     if (outcome !== "refused") return { done: outcome };
     const back = await ctx.store.commitScene(row.id, row.version + 1, {
       title: row.title,
@@ -1204,7 +1211,10 @@ export async function redefineScene(
       session_id: row.session_id,
       others_session_id: row.others_session_id,
       agent: row.agent,
+      // Messages that took the new screen get the old one again.
+      dirty: 1,
     });
+    later(ctx, row.id);
     if (!back) {
       return {
         refused:
@@ -1212,8 +1222,6 @@ export async function redefineScene(
           "stays: pass a corrected one (get_scene shows why).",
       };
     }
-    // Messages that took the new screen get the old one again.
-    await redraw(ctx, { ...row, version: row.version + 2 });
     return {
       refused: "Telegram refused the new screen (get_scene shows why): the scene is as it was.",
     };

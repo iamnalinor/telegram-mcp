@@ -589,25 +589,31 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
         if (args.definition) {
           const definition = compiled(args.definition);
           const session = callerSession(ctx, args.session);
-          const outcome = await redefineScene(
-            ctx,
-            row.id,
-            { ...definition, source: args.definition },
-            (args.state ?? {}) as Record<string, Value>,
-            session,
-          );
-          if ("refused" in outcome) throw new ToolError(outcome.refused);
+          // Before the change: a failure here must not hide that it was made.
           const report = await accessReport(
             ctx,
             { kind: row.chat_id === ctx.owner.id ? "dm" : "group", chat_id: row.chat_id },
             definition.compiled,
             session,
           );
+          const fields = (args.state ?? {}) as Record<string, Value>;
+          const dropped = Object.keys(loaded(row).state).filter(
+            (key) => !Object.hasOwn(definition.state, key),
+          );
+          const outcome = await redefineScene(
+            ctx,
+            row.id,
+            { ...definition, source: args.definition },
+            fields,
+            session,
+          );
+          if ("refused" in outcome) throw new ToolError(outcome.refused);
           return text(
             `Scene ${row.id} runs the new definition and ` +
               (outcome.done === "drawn"
                 ? "is redrawn."
                 : "will be redrawn shortly: Telegram asked the bot to wait.") +
+              (dropped.length ? ` Gone from its state: ${dropped.join(", ")}.` : "") +
               (row.poll
                 ? " Its open poll goes on: votes count only if the new rules take them."
                 : "") +
