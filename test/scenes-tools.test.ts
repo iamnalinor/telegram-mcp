@@ -334,46 +334,72 @@ describe("reading and driving a scene", () => {
       expect(row(id).dirty).toBe(0);
     });
 
-    it("goes back even when the scene was used before it could", async () => {
-      const id = idOf(await create(COUNTER));
-      const before = row(id).def;
-      failing(new TgError(400, "Bad Request: BUTTON_DATA_INVALID"), () => {
-        h.db.raw.exec(`UPDATE scenes SET version = version + 1 WHERE id = ${id}`);
-        return true;
-      });
-      const result = await change(id);
-      expect(result.text).toContain("as it was");
-      expect(row(id).def).toBe(before);
-    });
-
-    it("a start for the old definition does not take the new one over", async () => {
-      const id = idOf(await create(COUNTER));
-      const old = row(id);
-      await change(id);
-      const store = new Store(h.env.DB);
-      await store.setSceneSession({ id, def: old.def }, "session_old", false);
-      const at = async () => (await store.getScene(id))?.session_id;
-      expect(await at()).toBeNull();
-      await store.setSceneSession({ id, def: row(id).def }, "session_new", false);
-      expect(await at()).toBe("session_new");
-    });
-
-    it("draws the newest screen again when an older edit lands after it", async () => {
+    it("counts a press made while the new screen was on its way", async () => {
       const id = idOf(await create(COUNTER));
       let calls = 0;
       h.telegram.handlers.set("editMessageText", () => {
-        // While this edit was on its way, a newer state was committed and drawn.
         if (++calls === 1) {
           h.db.raw.exec(
-            `UPDATE scenes SET version = version + 1, dirty = 0, state = '{"n":5,"who":null}' WHERE id = ${id}`,
+            `UPDATE scenes SET version = version + 1, state = '{"n":5,"who":null}' WHERE id = ${id}`,
           );
         }
         return true;
       });
-      await change(id);
+      expect((await change(id)).text).toContain("is redrawn");
       await Bun.sleep(60);
       expect(screen()).toBe("new 5");
+      expect(row(id)).toMatchObject({ dirty: 0, quiet_until: 0 });
+    });
+
+    it("two changes at once: the second waits, and a refused first one leaves the old scene", async () => {
+      const id = idOf(await create(COUNTER));
+      const before = row(id).def;
+      const edit = h.telegram.handle.bind(h.telegram);
+      const arrived = Promise.withResolvers<undefined>();
+      const answer = Promise.withResolvers<undefined>();
+      h.telegram.handle = async (request) => {
+        if (request.url.endsWith("/editMessageText")) {
+          arrived.resolve(undefined);
+          await answer.promise;
+        }
+        return edit(request);
+      };
+      failing(new TgError(400, "Bad Request: BUTTON_DATA_INVALID"), (t) => t.startsWith("new"));
+      const first = change(id);
+      await arrived.promise;
+      const second = await change(id, { ...next, title: "Second" });
+      expect(second.text).toContain("Try again in");
+      expect(row(id).def).toBe(before);
+      answer.resolve(undefined);
+      expect((await first).text).toContain("as it was");
+      await Bun.sleep(60);
+      expect(row(id)).toMatchObject({ def: before, dirty: 0, quiet_until: 0 });
+    });
+
+    it("draws again when old buttons are pressed long after the last edit", async () => {
+      const id = idOf(await create(COUNTER));
+      h.db.raw.exec(`UPDATE scenes SET edited_at = 0 WHERE id = ${id}`);
+      const edits = h.telegram.called("editMessageText").length;
+      await press(BOB, id, `s:${id}:gone`);
+      await Bun.sleep(60);
+      expect(h.telegram.called("editMessageText")).toHaveLength(edits + 1);
+      expect(screen()).toBe("n = 0");
       expect(row(id).dirty).toBe(0);
+    });
+
+    it("a start made before the change does not take the scene over", async () => {
+      const id = idOf(await create(COUNTER));
+      const store = new Store(h.env.DB);
+      const old = (await store.getScene(id))!;
+      // The same definition, from another session.
+      const session = "session_01BBBBBBBBBBBBBBBBBBBBBB";
+      const same = { scene: id, definition: COUNTER, session };
+      expect((await h.tool(alice, "update_scene", same)).isError).toBeFalsy();
+      await store.setSceneSession(old, "session_old", false);
+      const fresh = (await store.getScene(id))!;
+      expect(fresh.session_id).toBe(session);
+      await store.setSceneSession(fresh, "session_new", false);
+      expect((await store.getScene(id))?.session_id).toBe("session_new");
     });
 
     it("redraws a guest call's scene by its inline message", async () => {

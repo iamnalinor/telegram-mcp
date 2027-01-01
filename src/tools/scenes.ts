@@ -600,13 +600,12 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
           const dropped = Object.keys(loaded(row).state).filter(
             (key) => !Object.hasOwn(definition.state, key),
           );
-          const outcome = await redefineScene(
-            ctx,
-            row.id,
-            { ...definition, source: args.definition },
+          const outcome = await redefineScene(ctx, row.id, {
+            ...definition,
+            source: args.definition,
             fields,
             session,
-          );
+          });
           if ("refused" in outcome) throw new ToolError(outcome.refused);
           return text(
             `Scene ${row.id} runs the new definition and ` +
