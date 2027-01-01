@@ -3,8 +3,8 @@ import { CronExpressionParser } from "cron-parser";
 import { activeProvider } from "./agents/route";
 import type { StartResult } from "./agents/types";
 import type { Base } from "./context";
-import { nowSeconds } from "./crypto";
-import type { ScheduledTask, ScheduleDetails } from "./store";
+import { bytesToHex, nowSeconds, sha256 } from "./crypto";
+import type { ScheduledTask, ScheduleDetails, ScheduleText } from "./store";
 
 export const ASSISTANT_SCHEDULE_CRON = "* * * * *";
 const MAX_LATENESS_SECONDS = 120;
@@ -35,7 +35,7 @@ function recurrence(cron: string, timezone: string, afterMs: number) {
   }
 }
 
-export function scheduleDetails(input: Omit<ScheduleDetails, "next_at">): ScheduleDetails {
+export function scheduleDetails(input: ScheduleText): ScheduleDetails {
   const title = input.title.trim();
   const brief = input.brief.trim();
   const cron = input.cron.trim().replace(/\s+/g, " ");
@@ -56,6 +56,11 @@ export function scheduleDetails(input: Omit<ScheduleDetails, "next_at">): Schedu
     timezone,
     next_at: nextScheduledTime(cron, timezone, nowSeconds()),
   };
+}
+
+/** Names one suggested change in its buttons, so a press agrees only to what its message showed. */
+export async function proposalKey(proposed: string): Promise<string> {
+  return bytesToHex(await sha256(proposed)).slice(0, 24);
 }
 
 export async function runScheduledTask(

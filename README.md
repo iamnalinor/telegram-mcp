@@ -192,9 +192,10 @@ Choose where the assistant can reply.
 ### Scheduled tasks
 
 Ask any connected assistant to schedule a task; **/start → ⏰ Schedule** runs, pauses or deletes
-it. To change one, ask for the new version and delete the old. A task from Claude or a connected app waits paused until
-you press **Turn on** in the bot's message about it: only OpenAI and Codex sessions carry proof
-that the bot started them for you. Each run starts a fresh session with the provider selected when
+it. To change one, ask the assistant too ("move the digest to 10"). A task from Claude or a
+connected app waits paused until you press **Turn on** in the bot's message about it, and a change
+waits for **Change** while the task runs as before: only OpenAI and Codex sessions carry proof that
+the bot started them for you. Each run starts a fresh session with the provider selected when
 the schedule fires. Write a self-contained brief with any sources and where to send the result.
 The owner's private chat is the default destination.
 

@@ -1,6 +1,6 @@
 import { nowSeconds } from "../crypto";
-import { nextScheduledTime, runScheduledTask } from "../schedules";
-import type { ScheduledTask } from "../store";
+import { nextScheduledTime, proposalKey, runScheduledTask, scheduleDetails } from "../schedules";
+import type { ScheduledTask, ScheduleText } from "../store";
 import type { User } from "../telegram/types";
 import type { BotContext } from "./context";
 import { button, type Screen } from "./menu";
@@ -28,6 +28,16 @@ const en = {
   saved: "Scheduled task saved.",
   proposed: "An assistant suggests a scheduled task. It will not run until you turn it on.",
   missing: "This scheduled task is gone.",
+  changed: "Scheduled task changed.",
+  suggests: "An assistant suggests changing a scheduled task. Nothing changes until you agree.",
+  was: "Before",
+  briefChanged: "The task's text is new.",
+  apply: "✅ Change",
+  refuse: "✖️ Keep as it is",
+  pending: "✏️ Suggested change",
+  applied: "Changed.",
+  refused: "Kept as it was.",
+  stale: "This suggestion is out of date.",
 };
 
 const ru: typeof en = {
@@ -52,6 +62,16 @@ const ru: typeof en = {
   saved: "Задача по расписанию сохранена.",
   proposed: "Ассистент предлагает задачу по расписанию. Она не запустится, пока вы её не включите.",
   missing: "Эта задача уже удалена.",
+  changed: "Задача по расписанию изменена.",
+  suggests: "Ассистент предлагает изменить задачу. Без вашего согласия ничего не изменится.",
+  was: "Было",
+  briefChanged: "Текст задачи новый.",
+  apply: "✅ Изменить",
+  refuse: "✖️ Оставить как есть",
+  pending: "✏️ Предложенное изменение",
+  applied: "Изменено.",
+  refused: "Оставлено как было.",
+  stale: "Это предложение устарело.",
 };
 
 const copy = (language?: string | null) => (language?.startsWith("ru") ? ru : en);
@@ -85,9 +105,62 @@ export async function notifyScheduledTask(
   });
 }
 
+const when = (task: Pick<ScheduleText, "cron" | "timezone">) =>
+  `<code>${escapeHtml(task.cron)}</code> · ${escapeHtml(task.timezone)}`;
+
 /** A task's brief and its recurrence, as HTML. */
-function whatAndWhen(task: Pick<ScheduledTask, "brief" | "cron" | "timezone">): string {
-  return `${escapeHtml(task.brief)}\n\n<code>${escapeHtml(task.cron)}</code> · ${escapeHtml(task.timezone)}`;
+function whatAndWhen(task: Pick<ScheduleText, "brief" | "cron" | "timezone">): string {
+  return `${escapeHtml(task.brief)}\n\n${when(task)}`;
+}
+
+/** A changed task in full, and what of it is new. */
+function changeText(head: string, from: ScheduleText, to: ScheduleText, t: typeof en): string {
+  const moved = from.cron !== to.cron || from.timezone !== to.timezone;
+  const before = [
+    ...(from.title === to.title ? [] : [`<b>${escapeHtml(from.title)}</b>`]),
+    ...(moved ? [when(from)] : []),
+  ];
+  return [
+    head,
+    `<b>${escapeHtml(to.title)}</b>`,
+    whatAndWhen(to),
+    before.length ? `${t.was}: ${before.join(" · ")}` : "",
+    from.brief === to.brief ? "" : t.briefChanged,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** The change suggested for a task, with the buttons that settle it. */
+async function proposalScreen(task: ScheduledTask, proposed: string, t: typeof en) {
+  const key = await proposalKey(proposed);
+  return {
+    text: changeText(t.suggests, task, JSON.parse(proposed) as ScheduleText, t),
+    reply_markup: {
+      inline_keyboard: [
+        [button(t.apply, `st:apply:${task.id}:${key}`, "success")],
+        [button(t.refuse, `st:refuse:${task.id}:${key}`)],
+      ],
+    },
+  };
+}
+
+/** Tell the owner of a change made to `from`, or, when it is only suggested, ask about it. */
+export async function notifyScheduleChange(
+  ctx: Pick<BotContext, "api">,
+  owner: { id: number; language: string | null },
+  from: ScheduledTask,
+  change: { made: ScheduleText } | { proposed: string },
+): Promise<void> {
+  const t = copy(owner.language);
+  const screen =
+    "made" in change
+      ? {
+          text: changeText(t.changed, from, change.made, t),
+          reply_markup: { inline_keyboard: [[button(t.title, `st:view:${from.id}`)]] },
+        }
+      : await proposalScreen(from, change.proposed, t);
+  await ctx.api.call("sendMessage", { chat_id: owner.id, parse_mode: "HTML", ...screen });
 }
 
 function showTime(at: number, timezone: string, language?: string): string {
@@ -108,7 +181,10 @@ async function scheduleList(ctx: BotContext, user: User): Promise<Screen> {
     reply_markup: {
       inline_keyboard: [
         ...tasks.map((task) => [
-          button(`${task.next_at === null ? "⏸ " : ""}${task.title}`, `st:view:${task.id}`),
+          button(
+            `${task.proposed === null ? "" : "✏️ "}${task.next_at === null ? "⏸ " : ""}${task.title}`,
+            `st:view:${task.id}`,
+          ),
         ]),
         [button(texts(user.language_code).buttonBack, "main")],
       ],
@@ -126,10 +202,13 @@ export async function scheduleScreen(
   if (name === "st" || name === "st:add" || name.startsWith("st:edit:"))
     return scheduleList(ctx, user);
   const t = copy(user.language_code);
-  const match = /^st:(view|pause|resume|run|del|confirm):([\w-]{1,24})$/.exec(name);
+  const match =
+    /^st:(view|pause|resume|run|del|confirm|change|apply|refuse):([\w-]{1,24})(?::([0-9a-f]{24}))?$/.exec(
+      name,
+    );
   if (!match) return null;
-  const [, action, id] = match;
-  const task = await ctx.store.scheduledTask(id);
+  const [, action, id, key] = match;
+  let task = await ctx.store.scheduledTask(id);
   if (!task) return { ...(await scheduleList(ctx, user)), note: t.missing };
   if (action === "confirm") {
     await ctx.store.deleteScheduledTask(id);
@@ -156,6 +235,30 @@ export async function scheduleScreen(
     await ctx.store.setScheduledTaskNext(id, task.next_at);
   }
   let note: string | undefined;
+  if (action === "change") {
+    if (task.proposed !== null) {
+      const screen = await proposalScreen(task, task.proposed, t);
+      screen.reply_markup.inline_keyboard.push([
+        button(texts(language).buttonBack, `st:view:${id}`),
+      ]);
+      return screen;
+    }
+    note = t.stale;
+  }
+  if (action === "apply" || action === "refuse") {
+    const proposed = task.proposed;
+    const shown = proposed !== null && (await proposalKey(proposed)) === key;
+    let settled = false;
+    if (shown && action === "apply") {
+      const details = scheduleDetails(JSON.parse(proposed) as ScheduleText);
+      settled = (await ctx.store.changeScheduledTask(task, details)) !== null;
+    } else if (shown) {
+      settled = await ctx.store.proposeScheduledTask(task, null);
+    }
+    note = !settled ? t.stale : action === "apply" ? t.applied : t.refused;
+    task = await ctx.store.scheduledTask(id);
+    if (!task) return { ...(await scheduleList(ctx, user)), note: t.missing };
+  }
   if (action === "run" && (await ctx.store.useNonce(`schedule:${pressId}`, nowSeconds() + 86400))) {
     const started = await runScheduledTask(ctx, user.id, task, `manual:${pressId}`);
     note = started.ok ? t.started : `${t.failed} (${started.reason})`;
@@ -183,6 +286,7 @@ export async function scheduleScreen(
       .join("\n\n"),
     reply_markup: {
       inline_keyboard: [
+        ...(task.proposed === null ? [] : [[button(t.pending, `st:change:${id}`)]]),
         [button(t.run, `st:run:${id}`, "success")],
         [
           task.next_at === null

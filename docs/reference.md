@@ -12,53 +12,55 @@ For setup and examples, see the [Telegram MCP user guide](../README.md).
 
 ## MCP tools
 
-| Tool                  | What it does                                                                             |
-| --------------------- | ---------------------------------------------------------------------------------------- |
-| `send_message`        | Text to your private chat (default) or a group; Markdown, buttons, replies               |
-|                       | — or a rich message (tables, headings, details), or for one member only                  |
-| `ask_user`            | A question with answer buttons, then waits for the press or a typed reply                |
-| `wait_for_reply`      | Keep waiting for an answer to a message the bot sent                                     |
-| `create_upload_url`   | One-time upload link: the file is sent when curl finishes                                |
-| `send_file`           | A small file passed inline (text or base64)                                              |
-| `send_album`          | 2–10 photos/videos/documents as one album                                                |
-| `send_location`       | A map pin or venue                                                                       |
-| `send_poll`           | A native poll or quiz                                                                    |
-| `send_draft`          | A live preview of an answer being written (private chat)                                 |
-| `send_widget`         | An interactive HTML widget inside a message (private chat)                               |
-| `set_widget_state`    | Change what a widget shows                                                               |
-| `send_chat_action`    | "typing…" before a slow send                                                             |
-| `edit_message`        | Change the bot's message text or buttons, e.g. one progress message                      |
-| `delete_message`      | Delete the bot's message (or yours, in the private chat)                                 |
-| `pin_message`         | Pin or unpin                                                                             |
-| `react`               | An emoji reaction instead of a reply                                                     |
-| `forward_message`     | Copy a message (with its file) into another chat you can access                          |
-| `send_as_user`        | In a personal chat, as you: text, or a file (inline or upload link)                      |
-| `edit_as_user`        | Edit a message sent as you                                                               |
-| `delete_as_user`      | Delete a message sent as you                                                             |
-| `mark_read`           | Mark a personal chat's latest message read (needs that permission)                       |
-| `list_chats`          | Your chat, groups, personal chats (with permissions), topics, t.me links                 |
-| `search_messages`     | Keywords, sender, time, files, topic, or only messages that tag the bot                  |
-| `get_recent_messages` | Latest messages in a chat, or the window around one message                              |
-| `get_message`         | One message in full, with its reply chain, button presses and reactions                  |
-| `get_file`            | Download link for an attachment, and the content when small                              |
-| `memory`              | Read and edit the [notes your assistants keep](../README.md#memory)                      |
-|                       | — each write needs `if_version`; see [Owner and memory](#owner-and-memory)               |
-| `list_sessions`       | Assistant sessions the bot knows of, and whether the relay is up                         |
-| `message_session`     | Ask another session something, or hand it a request (needs the relay)                    |
-| `wait_for_session`    | Keep waiting for that session's answer                                                   |
-| `answer_session`      | Answer a session that asked you                                                          |
-| `schedule_task`       | Create a recurring task the bot runs; most wait until you turn them on                   |
-| `get_guest_call`      | Read a call from a chat the bot is not in                                                |
-| `answer_guest`        | Answer it, by editing the bot's one message there: text, buttons, media                  |
-| `scene_guide`         | The scene language in brief, and ready scenes to adapt (see Scenes)                      |
-| `create_scene`        | A message the bot runs by itself: state, screens, rules; or a dry run                    |
-| `get_scene`           | A scene's state, its creator's note, its latest events and, on request, its definition   |
-| `update_scene`        | Change a running scene's state or definition, fire one of its `act:` rules, or finish it |
-| `wait_for_scene`      | Wait for the next event a scene logs or wakes the assistant with                         |
-| `list_saved_scenes`   | Your saved scenes: every scene created is saved, to reuse or adapt                       |
-| `get_saved_scene`     | A saved scene's definition, or one of its earlier versions                               |
-| `save_scene`          | Save a definition under a name, change a saved one (versioned), rename it                |
-| `delete_saved_scene`  | Delete a saved scene and its earlier versions                                            |
+| Tool                    | What it does                                                                             |
+| ----------------------- | ---------------------------------------------------------------------------------------- |
+| `send_message`          | Text to your private chat (default) or a group; Markdown, buttons, replies               |
+|                         | — or a rich message (tables, headings, details), or for one member only                  |
+| `ask_user`              | A question with answer buttons, then waits for the press or a typed reply                |
+| `wait_for_reply`        | Keep waiting for an answer to a message the bot sent                                     |
+| `create_upload_url`     | One-time upload link: the file is sent when curl finishes                                |
+| `send_file`             | A small file passed inline (text or base64)                                              |
+| `send_album`            | 2–10 photos/videos/documents as one album                                                |
+| `send_location`         | A map pin or venue                                                                       |
+| `send_poll`             | A native poll or quiz                                                                    |
+| `send_draft`            | A live preview of an answer being written (private chat)                                 |
+| `send_widget`           | An interactive HTML widget inside a message (private chat)                               |
+| `set_widget_state`      | Change what a widget shows                                                               |
+| `send_chat_action`      | "typing…" before a slow send                                                             |
+| `edit_message`          | Change the bot's message text or buttons, e.g. one progress message                      |
+| `delete_message`        | Delete the bot's message (or yours, in the private chat)                                 |
+| `pin_message`           | Pin or unpin                                                                             |
+| `react`                 | An emoji reaction instead of a reply                                                     |
+| `forward_message`       | Copy a message (with its file) into another chat you can access                          |
+| `send_as_user`          | In a personal chat, as you: text, or a file (inline or upload link)                      |
+| `edit_as_user`          | Edit a message sent as you                                                               |
+| `delete_as_user`        | Delete a message sent as you                                                             |
+| `mark_read`             | Mark a personal chat's latest message read (needs that permission)                       |
+| `list_chats`            | Your chat, groups, personal chats (with permissions), topics, t.me links                 |
+| `search_messages`       | Keywords, sender, time, files, topic, or only messages that tag the bot                  |
+| `get_recent_messages`   | Latest messages in a chat, or the window around one message                              |
+| `get_message`           | One message in full, with its reply chain, button presses and reactions                  |
+| `get_file`              | Download link for an attachment, and the content when small                              |
+| `memory`                | Read and edit the [notes your assistants keep](../README.md#memory)                      |
+|                         | — each write needs `if_version`; see [Owner and memory](#owner-and-memory)               |
+| `list_sessions`         | Assistant sessions the bot knows of, and whether the relay is up                         |
+| `message_session`       | Ask another session something, or hand it a request (needs the relay)                    |
+| `wait_for_session`      | Keep waiting for that session's answer                                                   |
+| `answer_session`        | Answer a session that asked you                                                          |
+| `schedule_task`         | Create a recurring task the bot runs; most wait until you turn them on                   |
+| `list_scheduled_tasks`  | The recurring tasks, or one in full                                                      |
+| `update_scheduled_task` | Change a task's time, title or brief; most changes wait until you agree                  |
+| `get_guest_call`        | Read a call from a chat the bot is not in                                                |
+| `answer_guest`          | Answer it, by editing the bot's one message there: text, buttons, media                  |
+| `scene_guide`           | The scene language in brief, and ready scenes to adapt (see Scenes)                      |
+| `create_scene`          | A message the bot runs by itself: state, screens, rules; or a dry run                    |
+| `get_scene`             | A scene's state, its creator's note, its latest events and, on request, its definition   |
+| `update_scene`          | Change a running scene's state or definition, fire one of its `act:` rules, or finish it |
+| `wait_for_scene`        | Wait for the next event a scene logs or wakes the assistant with                         |
+| `list_saved_scenes`     | Your saved scenes: every scene created is saved, to reuse or adapt                       |
+| `get_saved_scene`       | A saved scene's definition, or one of its earlier versions                               |
+| `save_scene`            | Save a definition under a name, change a saved one (versioned), rename it                |
+| `delete_saved_scene`    | Delete a saved scene and its earlier versions                                            |
 
 Every send returns a `t.me` link the assistant can hand you. Buttons are recorded when pressed;
 reactions on the bot's messages are recorded too (in groups, that needs the bot to be an admin).

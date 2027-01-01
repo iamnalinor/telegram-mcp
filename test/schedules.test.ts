@@ -165,6 +165,73 @@ describe("assistant schedules", () => {
     expect(await store.scheduledTask("task")).toBeNull();
   });
 
+  it("keeps a task as it is until the owner agrees to the change Claude suggests", async () => {
+    const { access_token: claude } = await h.connect(OWNER);
+    await addTask();
+    const before = (await store.scheduledTask("task"))!;
+    const buttons = (params: Record<string, unknown>) =>
+      (params.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard
+        .flat()
+        .map((b) => b.callback_data);
+    const notice = () => h.telegram.called("sendMessage").at(-1)!.params;
+    const suggest = (change: Record<string, string>) =>
+      h.tool(claude, "update_scheduled_task", { id: "task", ...change });
+
+    const listed = await h.tool(claude, "list_scheduled_tasks", {});
+    expect(listed.text).toContain('"id":"task"');
+    expect(listed.text).toMatch(/<tg-\w+>/);
+
+    expect((await suggest({ cron: "0 10 * * *" })).text).toContain("asked the owner");
+    expect(await store.scheduledTask("task")).toMatchObject({ ...TASK, next_at: before.next_at });
+    expect(notice().text).toContain("0 10 * * *");
+    expect(notice().text).toContain("Before: <code>0 9 * * *</code>");
+    const [apply] = buttons(notice());
+    expect(apply.length).toBeLessThanOrEqual(64);
+    const sent = h.telegram.called("sendMessage").length;
+    expect((await suggest({ cron: "0 10 * * *" })).text).toContain("Already suggested");
+    expect(h.telegram.called("sendMessage")).toHaveLength(sent);
+
+    // A newer suggestion is not what the first message showed.
+    await suggest({ cron: "0 11 * * *", brief: "Something else." });
+    const [second, refuse] = buttons(notice());
+    await press(apply);
+    expect(await store.scheduledTask("task")).toMatchObject(TASK);
+    expect(buttons((await press("m:st:view:task"))!)).toContain("m:st:change:task");
+    expect(buttons((await press("m:st:change:task"))!)).toEqual([second, refuse, "m:st:view:task"]);
+    await press(refuse);
+    await press(second);
+    expect(await store.scheduledTask("task")).toMatchObject({ ...TASK, proposed: null });
+
+    await suggest({ cron: "0 10 * * *" });
+    await press(buttons(notice())[0]);
+    const after = (await store.scheduledTask("task"))!;
+    expect(after).toMatchObject({ ...TASK, cron: "0 10 * * *", proposed: null });
+    expect(after.next_at).toBe(nextScheduledTime("0 10 * * *", TASK.timezone, nowSeconds()));
+
+    expect((await suggest({ cron: "nonsense" })).isError).toBe(true);
+    expect((await suggest({ title: TASK.title })).text).toContain("Nothing to change");
+    expect(
+      (await h.tool(claude, "update_scheduled_task", { id: "nope", title: "x" })).text,
+    ).toContain("no such scheduled task");
+  });
+
+  it("keeps a due run when only the text changes, and a paused task paused", async () => {
+    await addTask();
+    const due = nowSeconds() - 1;
+    await store.setScheduledTaskNext("task", due);
+    const details = { ...TASK, brief: "New.", next_at: due + 1000 };
+    const made = await store.changeScheduledTask((await store.scheduledTask("task"))!, details);
+    expect(made).toMatchObject({ brief: "New.", next_at: due });
+    await store.setScheduledTaskNext("task", null);
+    const paused = (await store.scheduledTask("task"))!;
+    expect(
+      await store.changeScheduledTask(paused, { ...details, cron: "0 1 * * *" }),
+    ).toMatchObject({ cron: "0 1 * * *", next_at: null });
+    // What was read is out of date by now.
+    expect(await store.changeScheduledTask(paused, details)).toBeNull();
+    expect(await store.proposeScheduledTask(paused, "{}")).toBe(false);
+  });
+
   it("runs the latest still-due occurrence when the scheduler wakes after an outage", async () => {
     await h.say(DM, OWNER, ROUTINE);
     await press("m:ap:claude");
@@ -216,6 +283,10 @@ describe("assistant schedules", () => {
     expect(saved).toContain(TASK.brief);
     expect((await h.tool(token, "schedule_task", TASK)).text).toContain("Already there");
     expect(await store.listScheduledTasks()).toHaveLength(1);
+    const [{ id }] = await store.listScheduledTasks();
+    const change = { id, title: "News digest" };
+    expect((await h.tool(token, "update_scheduled_task", change)).text).toContain("Changed.");
+    expect(h.telegram.called("sendMessage").at(-1)?.params.text).toContain("News digest");
     const [task] = await store.listScheduledTasks();
     const now = nowSeconds();
     await store.setScheduledTaskNext(task.id, now - 1);
@@ -232,6 +303,9 @@ describe("assistant schedules", () => {
     const scheduledToken = scheduled.agent.tools[0].transport.authorization.replace("Bearer ", "");
     expect((await h.tool(scheduledToken, "schedule_task", TASK)).text).toContain(
       "cannot create another schedule",
+    );
+    expect((await h.tool(scheduledToken, "update_scheduled_task", change)).text).toContain(
+      "cannot change scheduled tasks",
     );
 
     await press("m:ap:claude");

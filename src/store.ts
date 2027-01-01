@@ -189,9 +189,14 @@ export interface ScheduledTask {
   next_at: number | null;
   last_at: number | null;
   last_result: string | null;
+  /** A change an assistant suggests and the owner has not agreed to: a ScheduleText as JSON. */
+  proposed: string | null;
 }
 
-export type ScheduleDetails = Pick<ScheduledTask, "title" | "brief" | "cron" | "timezone"> & {
+/** What a task does and when: the part an assistant writes. */
+export type ScheduleText = Pick<ScheduledTask, "title" | "brief" | "cron" | "timezone">;
+
+export type ScheduleDetails = ScheduleText & {
   next_at: number;
 };
 
@@ -2123,6 +2128,38 @@ export class Store {
       .prepare("UPDATE scheduled_tasks SET next_at = ? WHERE id = ?")
       .bind(next, id)
       .run();
+  }
+
+  /**
+   * Rewrite a task if it still reads as `from`, and drop the change suggested for it. A paused one
+   * stays paused; the next run moves only with the recurrence, so a run now due is not skipped.
+   */
+  changeScheduledTask(from: ScheduledTask, to: ScheduleDetails): Promise<ScheduledTask | null> {
+    return this.db
+      .prepare(
+        `UPDATE scheduled_tasks SET title = ?1, brief = ?2, cron = ?3, timezone = ?4, proposed = NULL,
+           next_at = CASE WHEN next_at IS NULL OR (cron = ?3 AND timezone = ?4) THEN next_at ELSE ?5 END
+         WHERE id = ?6 AND title = ?7 AND brief = ?8 AND cron = ?9 AND timezone = ?10
+           AND proposed IS ?11 RETURNING *`,
+      )
+      .bind(
+        ...[to.title, to.brief, to.cron, to.timezone, to.next_at],
+        ...[from.id, from.title, from.brief, from.cron, from.timezone, from.proposed],
+      )
+      .first<ScheduledTask>();
+  }
+
+  /** Keep a suggested change, or drop it (null), if the task still reads as `from`. */
+  async proposeScheduledTask(from: ScheduledTask, proposed: string | null): Promise<boolean> {
+    const result = await this.db
+      .prepare(
+        `UPDATE scheduled_tasks SET proposed = ?1
+         WHERE id = ?2 AND title = ?3 AND brief = ?4 AND cron = ?5 AND timezone = ?6
+           AND proposed IS ?7`,
+      )
+      .bind(proposed, from.id, from.title, from.brief, from.cron, from.timezone, from.proposed)
+      .run();
+    return (result.meta.changes ?? 0) > 0;
   }
 
   async deleteScheduledTask(id: string): Promise<void> {
