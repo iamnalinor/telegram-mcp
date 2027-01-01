@@ -94,10 +94,8 @@ export async function notifyScheduledTask(
   const asks = task.next_at === null;
   await ctx.api.call("sendMessage", {
     chat_id: owner.id,
-    // What the owner agrees to, in full: nothing runs before they have seen it.
-    text: asks
-      ? `${t.proposed}\n\n<b>${escapeHtml(task.title)}</b>\n\n${whatAndWhen(task)}`
-      : `${t.saved}\n<b>${escapeHtml(task.title)}</b>`,
+    // In full: what the owner agrees to, or what already runs in their name.
+    text: `${asks ? t.proposed : t.saved}\n\n<b>${escapeHtml(task.title)}</b>\n\n${whatAndWhen(task)}`,
     parse_mode: "HTML",
     reply_markup: {
       inline_keyboard: asks

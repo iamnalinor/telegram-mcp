@@ -248,7 +248,9 @@ describe("assistant schedules", () => {
     const called = await h.tool(token, "schedule_task", TASK);
     expect(called.isError).toBe(false);
     expect(called.text).toContain("is scheduled. Next run");
-    expect(h.telegram.called("sendMessage").at(-1)?.params.text).toContain("Scheduled task saved.");
+    const saved = h.telegram.called("sendMessage").at(-1)?.params.text;
+    expect(saved).toContain("Scheduled task saved.");
+    expect(saved).toContain(TASK.brief);
     expect((await h.tool(token, "schedule_task", TASK)).text).toContain("Already there");
     expect(await store.listScheduledTasks()).toHaveLength(1);
     const [task] = await store.listScheduledTasks();

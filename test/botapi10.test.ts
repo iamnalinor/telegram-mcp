@@ -757,6 +757,8 @@ describe("what the second review found", () => {
     });
     expect(text).toContain("\nPersonal chats\n");
     expect(text).toContain("Anything you send there goes out as the user");
+    // Claude Code cuts long server instructions: what it must know stays near the top.
+    expect(text.slice(0, 2000)).toContain("schedule_task");
   });
 });
 
