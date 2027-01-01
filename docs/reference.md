@@ -47,6 +47,7 @@ For setup and examples, see the [Telegram MCP user guide](../README.md).
 | `message_session`     | Ask another session something, or hand it a request (needs the relay)      |
 | `wait_for_session`    | Keep waiting for that session's answer                                     |
 | `answer_session`      | Answer a session that asked you                                            |
+| `schedule_task`       | Create a recurring task the bot runs; most wait until you turn them on     |
 | `get_guest_call`      | Read a call from a chat the bot is not in                                  |
 | `answer_guest`        | Answer it, by editing the bot's one message there: text, buttons, media    |
 | `scene_guide`         | The scene language in brief, and ready scenes to adapt (see Scenes)        |

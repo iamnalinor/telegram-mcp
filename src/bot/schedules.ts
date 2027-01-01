@@ -1,5 +1,6 @@
 import { nowSeconds, sign, verify } from "../crypto";
 import { nextScheduledTime, runScheduledTask, scheduleDetails } from "../schedules";
+import type { ScheduledTask } from "../store";
 import type { Message, User } from "../telegram/types";
 import type { BotContext, WebhookReply } from "./context";
 import type { Screen } from "./menu";
@@ -87,15 +88,28 @@ export function scheduleMenuButton(language?: string | null) {
 export async function notifyScheduledTask(
   ctx: Pick<BotContext, "api">,
   owner: { id: number; language: string | null },
-  task: { id: string; title: string; next_at: number | null },
+  task: Pick<ScheduledTask, "id" | "title" | "brief" | "cron" | "timezone" | "next_at">,
 ): Promise<void> {
   const t = copy(owner.language);
+  const asks = task.next_at === null;
   await ctx.api.call("sendMessage", {
     chat_id: owner.id,
-    text: `${task.next_at === null ? t.proposed : t.saved}\n<b>${escapeHtml(task.title)}</b>`,
+    // What the owner agrees to, in full: nothing runs before they have seen it.
+    text: asks
+      ? `${t.proposed}\n\n<b>${escapeHtml(task.title)}</b>\n\n${whatAndWhen(task)}`
+      : `${t.saved}\n<b>${escapeHtml(task.title)}</b>`,
     parse_mode: "HTML",
-    reply_markup: { inline_keyboard: [[button(t.title, `st:view:${task.id}`)]] },
+    reply_markup: {
+      inline_keyboard: asks
+        ? [[button(t.resume, `st:resume:${task.id}`), button(t.remove, `st:del:${task.id}`)]]
+        : [[button(t.title, `st:view:${task.id}`)]],
+    },
   });
+}
+
+/** A task's brief and its recurrence, as HTML. */
+function whatAndWhen(task: Pick<ScheduledTask, "brief" | "cron" | "timezone">): string {
+  return `${escapeHtml(task.brief)}\n\n<code>${escapeHtml(task.cron)}</code> · ${escapeHtml(task.timezone)}`;
 }
 
 function showTime(at: number, timezone: string, language?: string): string {
@@ -190,7 +204,7 @@ export async function scheduleScreen(
   return {
     text: [
       `<b>${escapeHtml(task.title)}</b>`,
-      `${escapeHtml(task.brief)}\n\n<code>${escapeHtml(task.cron)}</code> · ${escapeHtml(task.timezone)}`,
+      whatAndWhen(task),
       task.next_at === null
         ? t.paused
         : `${t.next} · ${showTime(task.next_at, task.timezone, language)}`,
