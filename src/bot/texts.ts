@@ -91,7 +91,7 @@ const en = {
     `<b>Chats</b>${p.pages > 1 ? ` · page ${p.page + 1} of ${p.pages}` : ""}\n\n` +
     "Your assistant reads the groups you connect, and answers where you turn that on.\n\n" +
     (p.any
-      ? "🤖 answers you · ⚠️ answers everyone · 🕊 I am not in the chat and come when mentioned"
+      ? "🤖 answers you\n⚠️ answers everyone\n👻 I am not in the chat and come when mentioned"
       : `No groups yet. Add me to one with the button below. Already there? Send <code>/connect@${p.bot}</code> in it.`),
   buttonPersonal: (on: boolean) => `🔗 Personal chats: ${on ? "connected" : "not connected"}`,
   personalScreen: (p: PersonalRights | null) =>
@@ -472,7 +472,7 @@ const en = {
   inChat: (title: string) => `«${escapeHtml(title)}»:`,
   guestFailed: "⚠️ Could not start your assistant.",
   guestChatScreen: (p: { title: string; others: boolean; limit: number }) =>
-    `🕊 <b>${escapeHtml(p.title)}</b>\n\nI am not a member here: I see only the message that calls me and the one it replies to, and answer in one message.\n\n` +
+    `👻 <b>${escapeHtml(p.title)}</b>\n\nI am not a member here: I see only the message that calls me and the one it replies to, and answer in one message.\n\n` +
     (p.others
       ? `⚠️ Others there may call me too, up to ${p.limit} times an hour. I help them only with what anyone could do on their own.`
       : "Only your calls count there."),
@@ -697,7 +697,7 @@ const ru: Texts = {
     `<b>Чаты</b>${p.pages > 1 ? ` · страница ${p.page + 1} из ${p.pages}` : ""}\n\n` +
     "Ассистент читает подключённые группы, а отвечает только там, где вы это включили.\n\n" +
     (p.any
-      ? "🤖 отвечает вам · ⚠️ отвечает всем · 🕊 меня в чате нет, прихожу, когда упомянут"
+      ? "🤖 отвечает вам\n⚠️ отвечает всем\n👻 меня в чате нет, прихожу, когда упомянут"
       : `Групп пока нет. Добавьте меня в группу кнопкой ниже. Я уже там? Отправьте в ней <code>/connect@${p.bot}</code>.`),
   buttonPersonal: (on) => `🔗 Личные переписки: ${on ? "подключены" : "не подключены"}`,
   personalScreen: (p) =>
@@ -1053,7 +1053,7 @@ const ru: Texts = {
   inChat: (title) => `«${escapeHtml(title)}»:`,
   guestFailed: "⚠️ Не получилось запустить ассистента.",
   guestChatScreen: (p) =>
-    `🕊 <b>${escapeHtml(p.title)}</b>\n\nМеня нет в этом чате. Я вижу только сообщение, в котором меня упомянули, и то, на которое оно отвечает, а отвечаю одним сообщением.\n\n` +
+    `👻 <b>${escapeHtml(p.title)}</b>\n\nМеня нет в этом чате. Я вижу только сообщение, в котором меня упомянули, и то, на которое оно отвечает, а отвечаю одним сообщением.\n\n` +
     (p.others
       ? `⚠️ Меня могут звать и другие, до ${p.limit} раз в час. Им я помогаю только с тем, что любой мог бы сделать сам.`
       : "Отвечаю только вам."),

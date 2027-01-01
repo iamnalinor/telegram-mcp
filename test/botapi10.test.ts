@@ -291,7 +291,7 @@ describe("guest mode", () => {
     expect(h.fires).toHaveLength(1);
 
     await press("m:gq");
-    expect(JSON.stringify(screen().reply_markup)).toContain("🕊 Friends");
+    expect(JSON.stringify(screen().reply_markup)).toContain("👻 Friends");
     await press("m:qo:1");
     expect(String(screen().text)).toContain("a guard of instructions, not of access");
     await press("m:qoy:1");

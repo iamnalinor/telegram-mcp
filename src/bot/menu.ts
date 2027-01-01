@@ -162,7 +162,7 @@ export async function groupsScreen(ctx: BotContext, user: User, page = 0): Promi
   const grants = await ctx.store.listGrants();
   const claude = await ctx.store.claudeChatsOf();
   const personal = (await ctx.store.getBusinessConnection())?.enabled === 1;
-  // 🤖 Claude answers there for this user; ⚠️ for the other members too; 🕊 the bot is no member.
+  // 🤖 Claude answers there for this user; ⚠️ for the other members too; 👻 the bot is no member.
   const mark = (chatId: number) =>
     claude.has(chatId) ? (claude.get(chatId) ? "🤖⚠️ " : "🤖 ") : "";
   const chats = [
@@ -173,7 +173,7 @@ export async function groupsScreen(ctx: BotContext, user: User, page = 0): Promi
       ),
     ),
     ...(await ctx.store.guestChatsOf()).map((chat) =>
-      button(`🕊${chat.others ? "⚠️" : ""} ${label(chat.title ?? `#${chat.id}`)}`, `q:${chat.id}`),
+      button(`👻${chat.others ? "⚠️" : ""} ${label(chat.title ?? `#${chat.id}`)}`, `q:${chat.id}`),
     ),
   ];
   const last = Math.max(0, Math.ceil(chats.length / CHATS_PAGE) - 1);
