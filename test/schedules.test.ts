@@ -88,17 +88,39 @@ describe("assistant schedules", () => {
     expect(() => nextScheduledTime("0 0 9 * * *", "UTC", 0)).toThrow();
   });
 
-  it("suggests asking the assistant only where it can add to this list", async () => {
-    for (const [provider, asks] of [
-      ["claude", false],
-      ["openai", true],
-      ["codex", true],
-    ] as const) {
-      await store.setActiveProvider(provider);
-      const text = String((await press("m:st"))?.text);
-      expect(text).toContain("the assistant chosen at that moment");
-      expect(text.includes("ask your assistant")).toBe(asks);
-    }
+  it("takes Claude's tasks: at once from the owner's session, paused from one it does not know", async () => {
+    await h.say(DM, OWNER, ROUTINE);
+    await press("m:ap:claude");
+    const { access_token: claude } = await h.connect(OWNER);
+    await h.say(DM, OWNER, "every day at 9 send me the news");
+    const { session_id: session } = h.db.raw
+      .query("SELECT session_id FROM fires WHERE status = 'started'")
+      .get() as { session_id: string };
+    const own = await h.tool(claude, "schedule_task", { ...TASK, session });
+    expect(own.text).toContain("scheduled. Next run");
+    const [task] = await store.listScheduledTasks();
+
+    // A run of it may not schedule more. (The harness gives every start one id: forget the chat's.)
+    h.db.raw.exec("DELETE FROM agent_sessions");
+    await store.setScheduledTaskNext(task.id, nowSeconds() - 1);
+    await sweep();
+    expect((await store.scheduledTask(task.id))?.last_result).toBe(session);
+    expect((await h.tool(claude, "schedule_task", { ...TASK, session })).text).toContain(
+      "cannot create another schedule",
+    );
+    h.db.raw.exec("DELETE FROM agent_sessions");
+
+    const unknown = await h.tool(claude, "schedule_task", { ...TASK, title: "From the app" });
+    expect(unknown.text).toContain("paused");
+    expect(h.telegram.called("sendMessage").at(-1)?.params.text).toContain("until you turn it on");
+    const waiting = (await store.listScheduledTasks()).find((t) => t.title === "From the app")!;
+    expect(waiting.next_at).toBeNull();
+    await press(`m:st:resume:${waiting.id}`);
+    expect((await store.scheduledTask(waiting.id))?.next_at).toBeGreaterThan(nowSeconds());
+
+    h.db.raw.query("UPDATE fires SET by_other = 1 WHERE session_id = ?").run(session);
+    const other = await h.tool(claude, "schedule_task", { ...TASK, title: "Theirs", session });
+    expect(other.text).toContain("Only a session acting for the Telegram owner");
   });
 
   it("creates, pauses, edits, resumes and deletes from Telegram", async () => {

@@ -20,7 +20,7 @@ const en = {
   confirm: "Delete this scheduled task?",
   run: "Run now",
   pause: "Pause",
-  resume: "Resume",
+  resume: "Turn on",
   paused: "Paused",
   next: "Next run",
   last: "Last run",
@@ -30,6 +30,7 @@ const en = {
   ran: "started",
   starting: "start unconfirmed",
   saved: "Scheduled task saved.",
+  proposed: "An assistant suggests a scheduled task. It will not run until you turn it on.",
   full: "There are already 30 scheduled tasks.",
   invalid:
     "Check the format. Reply again with a title, a five-field cron expression, an IANA time zone and the task brief.",
@@ -54,7 +55,7 @@ const ru: typeof en = {
   confirm: "Удалить эту задачу по расписанию?",
   run: "Запустить сейчас",
   pause: "Приостановить",
-  resume: "Возобновить",
+  resume: "Включить",
   paused: "На паузе",
   next: "Следующий запуск",
   last: "Последний запуск",
@@ -64,6 +65,7 @@ const ru: typeof en = {
   ran: "запущен",
   starting: "запуск не подтверждён",
   saved: "Задача по расписанию сохранена.",
+  proposed: "Ассистент предлагает задачу по расписанию. Она не запустится, пока вы её не включите.",
   full: "Уже создано 30 задач по расписанию.",
   invalid:
     "Проверьте формат. Ответьте ещё раз, указав название, cron из пяти полей, часовой пояс IANA и описание задачи.",
@@ -85,12 +87,12 @@ export function scheduleMenuButton(language?: string | null) {
 export async function notifyScheduledTask(
   ctx: Pick<BotContext, "api">,
   owner: { id: number; language: string | null },
-  task: { id: string; title: string },
+  task: { id: string; title: string; next_at: number | null },
 ): Promise<void> {
   const t = copy(owner.language);
   await ctx.api.call("sendMessage", {
     chat_id: owner.id,
-    text: `${t.saved}\n<b>${escapeHtml(task.title)}</b>`,
+    text: `${task.next_at === null ? t.proposed : t.saved}\n<b>${escapeHtml(task.title)}</b>`,
     parse_mode: "HTML",
     reply_markup: { inline_keyboard: [[button(t.title, `st:view:${task.id}`)]] },
   });
@@ -107,11 +109,8 @@ function showTime(at: number, timezone: string, language?: string): string {
 async function scheduleList(ctx: BotContext, user: User): Promise<Screen> {
   const t = copy(user.language_code);
   const tasks = await ctx.store.listScheduledTasks();
-  // Claude schedules on claude.ai, where this list does not reach: only the others can add to it.
-  const provider = (await ctx.store.getOwner())?.active_provider;
-  const canAsk = provider === "codex" || provider === "openai";
   return {
-    text: [`<b>${t.title}</b>`, tasks.length ? "" : t.none, canAsk ? t.ask : "", t.intro]
+    text: [`<b>${t.title}</b>`, tasks.length ? "" : t.none, t.ask, t.intro]
       .filter(Boolean)
       .join("\n\n"),
     reply_markup: {

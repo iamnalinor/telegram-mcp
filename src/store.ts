@@ -2079,8 +2079,9 @@ export class Store {
     return this.db.prepare("SELECT * FROM scheduled_tasks WHERE id = ?").bind(id).first();
   }
 
+  /** `next_at` null: saved paused. */
   async addScheduledTask(
-    task: ScheduleDetails & { id: string },
+    task: Omit<ScheduleDetails, "next_at"> & { id: string; next_at: number | null },
   ): Promise<"created" | "exists" | "deleted" | "full"> {
     const nonce = `schedule-deleted:${task.id}`;
     const now = nowSeconds();
@@ -2287,14 +2288,14 @@ export class Store {
     return !!row && row.cleanup_claim_at === null && row.retired_at === null;
   }
 
-  async trackClaudeSession(id: string): Promise<void> {
+  async trackClaudeSession(id: string, kind: "chat" | "scheduled" = "chat"): Promise<void> {
     await this.db
       .prepare(
         `INSERT INTO agent_sessions (id, provider, kind, created_at, last_activity_at)
-         VALUES (?1, 'claude', 'chat', ?2, ?2)
+         VALUES (?1, 'claude', ?3, ?2, ?2)
          ON CONFLICT (id) DO UPDATE SET last_activity_at = excluded.last_activity_at`,
       )
-      .bind(id, nowSeconds())
+      .bind(id, nowSeconds(), kind)
       .run();
   }
 

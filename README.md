@@ -191,14 +191,14 @@ Choose where the assistant can reply.
 ### Scheduled tasks
 
 Open **/start → ⏰ Schedule** to create, edit, pause, run or delete a task. You can also ask
-Codex or OpenAI to schedule one. Each run starts a fresh session with the provider selected when
+any connected assistant to schedule one. If the bot did not start that session itself (a chat in
+the Claude app, say), the task waits paused until you turn it on. Each run starts a fresh session with the provider selected when
 the schedule fires. Write a self-contained brief with any sources and where to send the result.
 The owner's private chat is the default destination.
 
 Schedules use five-field cron and an IANA time zone, for example `0 9 * * *` in
 `Europe/Moscow` for 9 a.m. every day in Moscow. After downtime, the worker launches only the
-latest due run if it is less than two minutes late. Claude-only tasks can also use native
-Claude routines.
+latest due run if it is less than two minutes late.
 
 ### Set up the relay
 

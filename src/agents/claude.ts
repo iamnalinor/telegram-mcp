@@ -64,7 +64,7 @@ export const claude: Provider = {
       const session = sessionId(result.sessionId);
       if (session) {
         await ctx.store
-          .trackClaudeSession(session)
+          .trackClaudeSession(session, request.kind === "scheduled" ? "scheduled" : "chat")
           .catch((error: unknown) =>
             console.error(
               JSON.stringify({ event: "claude_tracking_failed", session, error: String(error) }),
