@@ -2130,6 +2130,18 @@ export class Store {
       .run();
   }
 
+  /** Turn a paused task on, if `next` still follows from its recurrence. */
+  async resumeScheduledTask(task: ScheduledTask, next: number): Promise<boolean> {
+    const result = await this.db
+      .prepare(
+        `UPDATE scheduled_tasks SET next_at = ?
+         WHERE id = ? AND next_at IS NULL AND cron = ? AND timezone = ?`,
+      )
+      .bind(next, task.id, task.cron, task.timezone)
+      .run();
+    return (result.meta.changes ?? 0) > 0;
+  }
+
   /**
    * Rewrite a task if it still reads as `from`, and drop the change suggested for it. A paused one
    * stays paused; the next run moves only with the recurrence, so a run now due is not skipped.

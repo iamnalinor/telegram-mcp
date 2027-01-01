@@ -331,9 +331,10 @@ export async function originOf(
       : ((await ctx.store.getAgentSession(from))?.origin ?? null);
   const start = inherited ? null : await ctx.store.sessionStart(from);
   if (inherited === "other" || start?.by_other) return "other";
-  if (inherited === "unknown" || (!inherited && !start)) return "unknown";
-  // Others' replies went into it: whatever it says now may be on their behalf.
-  return (await ctx.store.sessionHeardOthers(from)) ? "other" : "user";
+  // Others' replies went into it: whatever it says now may be on their behalf. This outlives the
+  // record of its start, so it is asked before that record is missed.
+  if (await ctx.store.sessionHeardOthers(from)) return "other";
+  return inherited === "unknown" || (!inherited && !start) ? "unknown" : "user";
 }
 
 /** Seconds past which a delivery to OpenAI still not confirmed is not going to be. */

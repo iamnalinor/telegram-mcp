@@ -38,6 +38,7 @@ const en = {
   applied: "Changed.",
   refused: "Kept as it was.",
   stale: "This suggestion is out of date.",
+  moved: "The task has just changed. Check it and turn it on again.",
 };
 
 const ru: typeof en = {
@@ -72,6 +73,7 @@ const ru: typeof en = {
   applied: "Изменено.",
   refused: "Оставлено как было.",
   stale: "Это предложение устарело.",
+  moved: "Задача только что изменилась. Проверьте её и включите ещё раз.",
 };
 
 const copy = (language?: string | null) => (language?.startsWith("ru") ? ru : en);
@@ -230,11 +232,15 @@ export async function scheduleScreen(
     await ctx.store.setScheduledTaskNext(id, null);
     task.next_at = null;
   }
-  if (action === "resume" && task.next_at === null) {
-    task.next_at = nextScheduledTime(task.cron, task.timezone, nowSeconds());
-    await ctx.store.setScheduledTaskNext(id, task.next_at);
-  }
   let note: string | undefined;
+  if (action === "resume" && task.next_at === null) {
+    const next = nextScheduledTime(task.cron, task.timezone, nowSeconds());
+    const resumed = await ctx.store.resumeScheduledTask(task, next);
+    // Changed since it was read: the owner sees what it is now before turning it on.
+    task = await ctx.store.scheduledTask(id);
+    if (!task) return { ...(await scheduleList(ctx, user)), note: t.missing };
+    if (!resumed && task.next_at === null) note = t.moved;
+  }
   if (action === "change") {
     if (task.proposed !== null) {
       const screen = await proposalScreen(task, task.proposed, t);

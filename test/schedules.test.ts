@@ -215,6 +215,49 @@ describe("assistant schedules", () => {
     ).toContain("no such scheduled task");
   });
 
+  it("does not turn on a task that changed while the press was handled", async () => {
+    await addTask();
+    await store.setScheduledTaskNext("task", null);
+    const read = (await store.scheduledTask("task"))!;
+    const spy = spyOn(Store.prototype, "scheduledTask").mockImplementationOnce(async () => {
+      await store.changeScheduledTask(read, { ...TASK, cron: "0 10 * * *", next_at: 1 });
+      return read;
+    });
+    let screen: Record<string, unknown> | undefined;
+    try {
+      screen = await press("m:st:resume:task");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(screen?.text).toContain("0 10 * * *");
+    expect(await store.scheduledTask("task")).toMatchObject({ cron: "0 10 * * *", next_at: null });
+    await press("m:st:resume:task");
+    expect((await store.scheduledTask("task"))?.next_at).toBe(
+      nextScheduledTime("0 10 * * *", TASK.timezone, nowSeconds()),
+    );
+  });
+
+  it("refuses a session others wrote into, even once the record of its start is gone", async () => {
+    const { access_token: claude } = await h.connect(OWNER);
+    await addTask();
+    const session = "session_01HeardOthers00000001";
+    h.db.raw
+      .query(
+        "INSERT INTO agent_sessions (id, provider, kind, created_at, heard_others) VALUES (?, 'claude', 'chat', 1, 1)",
+      )
+      .run(session);
+    for (const [tool, args] of [
+      ["list_scheduled_tasks", {}],
+      ["update_scheduled_task", { id: "task", title: "x" }],
+      ["schedule_task", TASK],
+    ] as const) {
+      const refused = await h.tool(claude, tool, { ...args, session });
+      expect(refused.isError).toBe(true);
+      expect(refused.text).toContain("Only a session acting for the Telegram owner");
+    }
+    expect((await store.scheduledTask("task"))?.proposed).toBeNull();
+  });
+
   it("keeps a due run when only the text changes, and a paused task paused", async () => {
     await addTask();
     const due = nowSeconds() - 1;
