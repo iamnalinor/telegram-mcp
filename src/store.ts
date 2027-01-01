@@ -3490,6 +3490,15 @@ export class Store {
     return (result.meta.changes ?? 0) > 0;
   }
 
+  /** The scene is drawn as version `version` has it: nothing is owed. False when it changed since. */
+  async settleScene(id: number, version: number): Promise<boolean> {
+    const result = await this.db
+      .prepare("UPDATE scenes SET dirty = 0 WHERE id = ? AND version = ?")
+      .bind(id, version)
+      .run();
+    return (result.meta.changes ?? 0) > 0;
+  }
+
   /** How the scene was drawn: no version change, nothing an event depends on. */
   async markSceneDrawn(
     id: number,
@@ -3725,12 +3734,19 @@ export class Store {
 
   /**
    * The session a scene's wakes go to, once a start made one: the owner's
-   * own, or (`others`) the one third parties' wakes go to.
+   * own, or (`others`) the one third parties' wakes go to. Not once the scene
+   * was redefined: it is then its new author's.
    */
-  async setSceneSession(id: number, sessionId: string, others: boolean): Promise<void> {
+  async setSceneSession(
+    scene: Pick<SceneRow, "id" | "def">,
+    sessionId: string,
+    others: boolean,
+  ): Promise<void> {
     await this.db
-      .prepare(`UPDATE scenes SET ${others ? "others_session_id" : "session_id"} = ? WHERE id = ?`)
-      .bind(sessionId, id)
+      .prepare(
+        `UPDATE scenes SET ${others ? "others_session_id" : "session_id"} = ? WHERE id = ? AND def = ?`,
+      )
+      .bind(sessionId, scene.id, scene.def)
       .run();
   }
 

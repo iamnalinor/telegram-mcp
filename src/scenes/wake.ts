@@ -226,7 +226,7 @@ async function wake(
   }
   if (routed.via === "started") {
     // A session's own act keeps its session; the others' wakes never take the owner's.
-    if (by !== "session") await ctx.store.setSceneSession(scene.id, routed.session, by === "other");
+    if (by !== "session") await ctx.store.setSceneSession(scene, routed.session, by === "other");
     await ctx.store.endFire(scene.chat_id, fireId, {
       status: "started",
       sessionId: routed.session,
