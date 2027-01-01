@@ -517,8 +517,12 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Change a scene",
       description:
-        "As the scene's owner: merge fields into its state, fire one of its act:<name> rules (with arg), or " +
-        "finish it. Exactly one of state, act, finish. The message is redrawn. On a scene set up by a session, " +
+        "As the scene's owner: merge fields into its state, replace its definition (title, text, buttons, " +
+        "rules) while it runs, fire one of its act:<name> rules (with arg), or finish it. Exactly one of " +
+        "state, definition, act, finish; state may go with definition. The message is redrawn in place. To " +
+        "change a running scene, pass the whole new definition: start from the saved scene get_scene names " +
+        "(get_saved_scene, at that version). Fields the scene has already keep their values, new ones start as " +
+        "defined, missing ones go. The new definition is saved by itself; the old saved scene stays. On a scene set up by a session, " +
         "an act whose rule calls wake() runs only from that session (pass it as `session`) and wakes it. On a " +
         "scene with no session (one the user started from the menu, say), any act runs and its wake() only " +
         "logs.",
@@ -528,6 +532,10 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
           .record(z.string(), z.unknown())
           .optional()
           .describe("Fields to replace in the state."),
+        definition: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe("The whole new definition, as for create_scene."),
         act: z
           .object({ name: z.string().regex(/^[a-z0-9_]{1,16}$/), arg: z.unknown().optional() })
           .optional()
@@ -542,10 +550,35 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
       try {
         const row = await ownScene(ctx, args.scene);
         await requireMemory(ctx, await sceneChat(ctx, row.chat_id), args.memory_hash);
-        const given = [args.state, args.act, args.finish].filter((v) => v !== undefined).length;
-        if (given !== 1) throw new ToolError("Pass exactly one of state, act or finish.");
+        const given = [args.definition ?? args.state, args.act, args.finish].filter(
+          (v) => v !== undefined,
+        ).length;
+        if (given !== 1) {
+          throw new ToolError("Pass exactly one of state, definition, act or finish.");
+        }
         if (args.finish) {
           return text((await endScene(ctx, row.id)) ? "Finished." : "The scene was over already.");
+        }
+        if (args.definition) {
+          const definition = compiled(args.definition);
+          if (row.status !== "active") throw new ToolError("The scene is over.");
+          // Saved like a new scene's, so that get_scene names what the next change starts from.
+          const saved = await autoSave(ctx, args.definition, definition.compiled, null);
+          const fields = (args.state ?? {}) as Record<string, Value>;
+          const outcome = await mergeState(ctx, row.id, fields, {
+            ...definition,
+            template: saved.template,
+          });
+          if (outcome !== null) throw new ToolError(outcome);
+          const report = await accessReport(
+            ctx,
+            { kind: row.chat_id === ctx.owner.id ? "dm" : "group", chat_id: row.chat_id },
+            definition.compiled,
+            row.session_id,
+          );
+          return text(
+            `Scene ${row.id} runs the new definition and is redrawn.\n${saved.note}\n${report}`,
+          );
         }
         if (args.state) {
           const outcome = await mergeState(ctx, row.id, args.state as Record<string, Value>);

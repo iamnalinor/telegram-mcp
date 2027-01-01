@@ -161,6 +161,46 @@ describe("reading and driving a scene", () => {
     );
   });
 
+  it("changes a running scene's definition in place and keeps its state", async () => {
+    const id = idOf(await create(COUNTER));
+    await press(BOB, id, `s:${id}:add`);
+    const next = {
+      ...COUNTER,
+      title: "Better counter",
+      state: { n: 0, step: 5 },
+      view: { text: "total {n}", buttons: [[{ text: "+5", press: "more" }]] },
+      rules: [{ on: "press:more", do: ["n += step"] }],
+    };
+    const sent = h.telegram.called("sendMessage").length;
+    const result = await h.tool(alice, "update_scene", { scene: id, definition: next });
+    expect(result.text).toContain("runs the new definition");
+    await Bun.sleep(60);
+    const edit = h.telegram.called("editMessageText").at(-1)!.params;
+    expect(edit.text).toBe("total 1");
+    expect(JSON.stringify(edit.reply_markup)).toContain(`s:${id}:more`);
+    await press(BOB, id, `s:${id}:more`);
+    const row = () =>
+      h.db.raw.query("SELECT title, state FROM scenes WHERE id = ?").get(id) as {
+        title: string;
+        state: string;
+      };
+    expect(row().title).toBe("Better counter");
+    expect(JSON.parse(row().state)).toEqual({ n: 6, step: 5 });
+    expect(h.telegram.called("sendMessage")).toHaveLength(sent);
+    // What the next change starts from is the definition it runs now.
+    expect((await h.tool(alice, "get_scene", { scene: id })).text).toContain("better-counter");
+
+    // A mistake changes nothing.
+    const broken = { ...next, title: "Broken", rules: [{ on: "press:more", do: ["n +="] }] };
+    expect((await h.tool(alice, "update_scene", { scene: id, definition: broken })).isError).toBe(
+      true,
+    );
+    const both = await h.tool(alice, "update_scene", { scene: id, definition: next, finish: true });
+    expect(both.text).toContain("exactly one");
+    expect(row().title).toBe("Better counter");
+    expect(JSON.parse(row().state)).toEqual({ n: 6, step: 5 });
+  });
+
   it("act fires the owner's rule", async () => {
     const id = idOf(await create(COUNTER));
     const result = await h.tool(alice, "update_scene", {

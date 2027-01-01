@@ -563,6 +563,11 @@ export interface SceneEventRow {
 }
 
 export interface ScenePatch {
+  title?: string;
+  brief?: string | null;
+  def?: string;
+  template_id?: number | null;
+  template_version?: number | null;
   state?: string;
   view?: string;
   status?: "active" | "finished";

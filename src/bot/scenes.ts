@@ -1106,22 +1106,48 @@ async function redraw(
  * The owner's session changes the state itself (update_scene): the fields
  * given replace those of the state. Null when it is done; otherwise why
  * the change was refused. It keeps to the edits' pace like any event.
+ * `definition` replaces the scene's text, buttons and rules in place: same
+ * message, same id.
  */
 export async function mergeState(
   ctx: SceneContext,
   sceneId: number,
   fields: Record<string, Value>,
+  definition?: {
+    compiled: Compiled;
+    state: Record<string, Value>;
+    /** The saved scene that holds it, at which version. */
+    template: { id: number; version: number } | null;
+  },
 ): Promise<string | null> {
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     const row = await ctx.store.getScene(sceneId);
     if (!row || row.status !== "active") return "The scene is over.";
     const { state } = loaded(row);
-    const unknown = Object.keys(fields).find((key) => !Object.hasOwn(state, key));
+    // A new definition says which fields there are; those the scene has already keep their values.
+    const kept = definition
+      ? Object.fromEntries(
+          Object.entries(definition.state).map(([key, value]) => [
+            key,
+            Object.hasOwn(state, key) ? state[key] : value,
+          ]),
+        )
+      : state;
+    const unknown = Object.keys(fields).find((key) => !Object.hasOwn(kept, key));
     if (unknown) return `"${unknown}" is not a field of the scene's state.`;
-    const next = { ...state, ...fields };
+    const next = { ...kept, ...fields };
     const size = new TextEncoder().encode(JSON.stringify(next)).byteLength;
     if (size > 8192) return `The state would be ${size} bytes; it holds 8192.`;
-    const changed: SceneRow = { ...row, state: JSON.stringify(next) };
+    const redefined = definition && {
+      title: definition.compiled.title,
+      brief: definition.compiled.brief,
+      def: JSON.stringify(definition.compiled),
+      template_id: definition.template?.id ?? null,
+      template_version: definition.template?.version ?? null,
+      // A screen the new definition lacks gives way to the main one.
+      view: Object.hasOwn(definition.compiled.views, row.view) ? row.view : "main",
+    };
+    const changed: SceneRow = { ...row, ...redefined, state: JSON.stringify(next) };
     let drawn: Map<string, Rendered>;
     try {
       drawn = screens(changed, await ownerOf(ctx, row));
@@ -1134,6 +1160,7 @@ export async function mergeState(
     const now = Date.now();
     const drawNow = now - row.edited_at >= EDIT_GAP_MS && now >= row.quiet_until;
     const patch: ScenePatch = {
+      ...redefined,
       state: changed.state,
       ...(drawNow ? { edited_at: now } : { dirty: 1 }),
     };
