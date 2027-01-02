@@ -39,6 +39,7 @@ import {
 } from "../scenes/render";
 import {
   BOT_ACCOUNT,
+  GUEST_MESSAGES,
   isGuestKey,
   type GuestCall,
   type SceneMessage,
@@ -316,6 +317,18 @@ export class MessageTaken extends Error {
   }
 }
 
+/** Something else is replacing a guest call's message right now. */
+export class MessageBusy extends Error {
+  constructor() {
+    super(
+      "Something else is being put on the bot's message for that call right now: try again shortly.",
+    );
+  }
+}
+
+/** How long a replacement may take before another may begin: longer than Telegram's answer does. */
+const REPLACE_MS = 60_000;
+
 /**
  * Run a scene on the bot's one message for a guest call (a chat the bot is
  * not in): it is drawn over what that message showed, and stays the scene's
@@ -355,14 +368,21 @@ export async function startGuestScene(
     template_version: p.template?.version ?? null,
     inline_id: p.inlineId,
     // Its one message is known now: a press that comes the moment it is drawn finds it.
-    messages: JSON.stringify([{ id: 0, view: "main" }]),
+    messages: GUEST_MESSAGES,
   });
+  let takeBack: () => Promise<void>;
+  try {
+    takeBack = await letMessageGo(ctx, p.had.scene_id);
+  } catch (error) {
+    await ctx.store.deleteScene(id);
+    throw error;
+  }
   const taken = await ctx.store.takeGuestMessage(p.call, id);
   if (taken !== null) {
     await ctx.store.deleteScene(id);
+    await takeBack();
     throw new MessageTaken(taken);
   }
-  const takeBack = await letMessageGo(ctx, p.had.scene_id);
   try {
     const row = (await ctx.store.getScene(id))!;
     const owner = await ownerOf(ctx, row);
@@ -392,17 +412,22 @@ export async function startGuestScene(
 /**
  * Something else is about to replace the message of a guest call whole: the ended scene that had
  * it draws there no more. An edit sent just before gets its time to land first. What is returned
- * gives the message back, if the replacement fails.
+ * gives the message back, if the replacement fails; until it is settled, no other may begin
+ * (`MessageBusy`), or the scene could draw over one that Telegram took.
  */
 export async function letMessageGo(
   ctx: SceneContext,
   sceneId: number | null,
 ): Promise<() => Promise<void>> {
-  const before = sceneId === null ? null : await ctx.store.getScene(sceneId);
-  const ended = before && (await ctx.store.letMessageGo(before.id));
-  if (!ended) return () => Promise.resolve();
+  const scene = sceneId === null ? null : await ctx.store.getScene(sceneId);
+  // One that still runs keeps its message: whoever asks finds that out when taking it.
+  if (!scene || scene.status === "active") return () => Promise.resolve();
+  const now = Date.now();
+  const until = now + REPLACE_MS;
+  const ended = await ctx.store.letMessageGo(scene.id, now, until);
+  if (!ended) throw new MessageBusy();
   if (Date.now() - ended.edited_at < EDIT_GAP_MS) await sleep(settleMs());
-  return () => ctx.store.takeMessageBack(ended.id, before.messages);
+  return () => ctx.store.takeMessageBack(ended.id, until);
 }
 
 function cut(text: string, length: number): string {
@@ -1137,6 +1162,17 @@ async function redraw(
   return outcome;
 }
 
+const EDIT_GONE = /message to edit not found|message can't be edited/i;
+const NOT_MODIFIED = /message is not modified/i;
+
+/** Telegram's verdict on the screen itself: not a wait, an outage, or a message gone or up to date. */
+const screenRefused = (error: unknown): error is TelegramError =>
+  error instanceof TelegramError &&
+  !error.unconfirmed &&
+  error.code !== 429 &&
+  !EDIT_GONE.test(error.description) &&
+  !NOT_MODIFIED.test(error.description);
+
 /**
  * Bring every live message of the scene up to its state, editing only those
  * whose text or buttons changed since they were last drawn. A finished scene
@@ -1159,25 +1195,45 @@ async function draw(
     try {
       current = screens(row, owner);
     } catch {
-      return "refused";
+      // An ended scene loses its buttons all the same.
+      if (!finished) return "refused";
+      current = new Map<string, Rendered>();
     }
   }
   let refused = false;
   for (const [index, message] of messages.entries()) {
     const rendered = current.get(viewOf(row, messages, index));
-    if (!rendered) continue;
-    const buttons = finished ? null : storedButtons(rendered.rows, row.id);
+    if (!rendered && !finished) continue;
+    const buttons = finished || !rendered ? null : storedButtons(rendered.rows, row.id);
     // A guest call's message is not among the bot's: it is edited, and Telegram says if nothing changed.
     const stored = row.inline_id ? null : await ctx.store.getMessage(chat, message.id);
-    if (!always && stored?.text === rendered.plain && stored.buttons === buttons) continue;
+    if (!always && stored && stored.text === rendered?.plain && stored.buttons === buttons)
+      continue;
+    const target = row.inline_id
+      ? { inline_message_id: row.inline_id }
+      : { chat_id: row.chat_id, message_id: message.id };
+    let text = rendered?.plain;
     try {
-      await ctx.api.call("editMessageText", {
-        ...(row.inline_id
-          ? { inline_message_id: row.inline_id }
-          : { chat_id: row.chat_id, message_id: message.id }),
-        ...body(rendered),
-        reply_markup: finished ? { inline_keyboard: [] } : keyboard(rendered.rows, row.id),
-      });
+      try {
+        if (rendered) {
+          await ctx.api.call("editMessageText", {
+            ...target,
+            ...body(rendered),
+            reply_markup: finished ? { inline_keyboard: [] } : keyboard(rendered.rows, row.id),
+          });
+        }
+      } catch (error) {
+        if (!finished || !screenRefused(error)) throw error;
+        await recordError(ctx, row, null, "edit", error.description);
+        text = undefined;
+      }
+      // An ended scene whose last screen cannot be shown loses its buttons alone.
+      if (text === undefined) {
+        await ctx.api.call("editMessageReplyMarkup", {
+          ...target,
+          reply_markup: { inline_keyboard: [] },
+        });
+      }
     } catch (error) {
       if (!(error instanceof TelegramError) || error.unconfirmed) {
         // No answer, or not the Bot API's: the edit stays owed, and what the message shows now is unknown, so that the
@@ -1194,7 +1250,7 @@ async function draw(
         });
         return refused ? "refused" : "later";
       }
-      if (/message to edit not found|message can't be edited/i.test(error.description)) {
+      if (EDIT_GONE.test(error.description)) {
         if (index === 0) {
           // The main message is gone: the scene is over, and its other messages lose their buttons.
           await ctx.store.finishScene(row.id);
@@ -1206,14 +1262,14 @@ async function draw(
         await ctx.store.unlinkScene("message", `${row.chat_id}:${message.id}`);
         continue;
       }
-      if (!/message is not modified/i.test(error.description)) {
+      if (!NOT_MODIFIED.test(error.description)) {
         await recordError(ctx, row, null, "edit", error.description);
         refused = true;
         continue;
       }
     }
     if (!row.inline_id) {
-      await ctx.store.updateOutgoing(chat, message.id, { text: rendered.plain, buttons });
+      await ctx.store.updateOutgoing(chat, message.id, { text, buttons });
     }
   }
   if (gone) return "gone";

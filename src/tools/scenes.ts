@@ -14,6 +14,7 @@ import {
   applyEvent,
   endScene,
   loaded,
+  MessageBusy,
   MessageTaken,
   mergeState,
   redefineScene,
@@ -448,6 +449,7 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
                   "change that one with update_scene, or finish it first.",
               );
             }
+            if (error instanceof MessageBusy) throw new ToolError(error.message);
             throw error;
           }
           if (saved.template) await ctx.store.useTemplate(saved.template.id);

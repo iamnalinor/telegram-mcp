@@ -8,7 +8,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 import { GUEST_PRESSES, guestRevision } from "../bot/guest";
-import { letMessageGo } from "../bot/scenes";
+import { letMessageGo, MessageBusy } from "../bot/scenes";
 import { Fence, formatPresses, formatTime, person } from "../format";
 import { markdownToHtml, TELEGRAM_CAPTION_LIMIT, TELEGRAM_TEXT_LIMIT } from "../markdown";
 import type { GuestMedia, GuestReply, StoredButton } from "../store";
@@ -316,7 +316,9 @@ export function registerGuestTools(server: McpServer, ctx: ToolContext): void {
           );
         }
         // The answer replaces the whole message: an ended scene draws there no more (unless the answer fails).
-        const takeBack = await letMessageGo(ctx, ended);
+        const takeBack = await letMessageGo(ctx, ended).catch((error: unknown) => {
+          throw error instanceof MessageBusy ? new ToolError(error.message) : error;
+        });
         const buttons = guestStoredButtons(args.buttons);
         const markup = { reply_markup: guestKeyboard(args.buttons, buttons) };
         await withPlainFallback((plain) => {
@@ -358,10 +360,15 @@ export function registerGuestTools(server: McpServer, ctx: ToolContext): void {
           await takeBack();
           throw error;
         });
-        await ctx.store.setGuestAnswer(call.id, args.text, {
+        const shown = {
           buttons,
           media: media ? JSON.stringify({ type: media.type, url: media.url }) : null,
-        });
+        };
+        if (!(await ctx.store.setGuestAnswer(call.id, args.text, shown, ended))) {
+          throw new ToolError(
+            "A scene took the bot's message for that call while the answer was on its way: the message is the scene's now.",
+          );
+        }
         return text(
           "The bot's message for that call now shows your answer" +
             (args.buttons?.length ? "; presses on its buttons show in get_guest_call." : "."),

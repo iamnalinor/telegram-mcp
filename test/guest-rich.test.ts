@@ -689,59 +689,100 @@ describe("a scene on a guest call's message", () => {
     });
   }
 
-  /** Which of two answers starts, and which hears from Telegram, in turn. */
-  const orders = {
-    "starts first and fails last": ["refused", "taken", "taken", "refused"],
-    "starts and fails first": ["refused", "taken", "refused", "taken"],
-    "starts last and fails first": ["taken", "refused", "refused", "taken"],
+  /** Edits with this text reach Telegram, which answers them only after `answer()`. */
+  function holdEdits(text: string) {
+    const handle = h.telegram.handle.bind(h.telegram);
+    const [arrived, gate] = [
+      Promise.withResolvers<undefined>(),
+      Promise.withResolvers<undefined>(),
+    ];
+    h.telegram.handle = async (request) => {
+      const held = (await request.clone().text()).includes(`"${text}"`);
+      const response = await handle(request);
+      if (held) {
+        arrived.resolve(undefined);
+        await gate.promise;
+      }
+      return response;
+    };
+    return { arrived: arrived.promise, answer: () => gate.resolve(undefined) };
+  }
+  const daily = async () =>
+    worker.scheduled({ cron: "17 3 * * *", scheduledTime: Date.now(), noRetry() {} }, h.env);
+  const answerWith = (text: string) => h.tool(alice, "answer_guest", { call: 1, text });
+  /** What the message shows: the last edit Telegram took. */
+  let shown: Record<string, unknown> | undefined;
+  const take = (refuse: (text: unknown) => TgError | null = () => null) => {
+    for (const method of ["editMessageText", "editMessageReplyMarkup"]) {
+      h.telegram.handlers.set(method, (params) => {
+        const error = refuse(params.text);
+        if (error) throw error;
+        shown = { ...shown, ...params };
+        return true;
+      });
+    }
   };
-  for (const [name, [first, second, ...heard]] of Object.entries(orders)) {
-    it(`stays replaced by an answer when another one ${name}`, async () => {
+
+  for (const first of ["taken", "refused"]) {
+    it(`is replaced by one at a time, whether the first is ${first} or not`, async () => {
+      take((text) => (text === "refused" ? new TgError(403, "Forbidden") : null));
       await call(ALICE, `${BOT} a counter`);
       await h.tool(alice, "create_scene", { guest_call: 1, definition: counter });
       await h.tool(alice, "update_scene", { scene: 1, finish: true });
       await Promise.allSettled(h.waits);
-      const handle = h.telegram.handle.bind(h.telegram);
-      const gate = () => ({
-        arrived: Promise.withResolvers<undefined>(),
-        answer: Promise.withResolvers<undefined>(),
-      });
-      const gates: Record<string, ReturnType<typeof gate>> = { taken: gate(), refused: gate() };
-      h.telegram.handlers.set("editMessageText", (params) => {
-        if (params.text === "refused") throw new TgError(403, "Forbidden");
-        return true;
-      });
-      h.telegram.handle = async (request) => {
-        const body = await request.clone().text();
-        const response = await handle(request);
-        const held = Object.keys(gates).find((text) => body.includes(`"${text}"`));
-        if (held) {
-          gates[held].arrived.resolve(undefined);
-          await gates[held].answer.promise;
-        }
-        return response;
-      };
-      const answers: Record<string, ReturnType<Harness["tool"]>> = {};
-      for (const text of [first, second]) {
-        answers[text] = h.tool(alice, "answer_guest", { call: 1, text });
-        await gates[text].arrived.promise;
+      const held = holdEdits(first);
+      const answering = answerWith(first);
+      await held.arrived;
+      const scene = h.tool(alice, "create_scene", { guest_call: 1, definition: counter });
+      for (const other of [await answerWith("other"), await scene]) {
+        expect(other.isError).toBe(true);
+        expect(other.text).toContain("try again shortly");
       }
-      for (const text of heard) {
-        gates[text].answer.resolve(undefined);
-        expect((await answers[text]).isError).toBe(text === "refused");
-      }
-      await worker.scheduled(
-        { cron: "17 3 * * *", scheduledTime: Date.now(), noRetry() {} },
-        h.env,
-      );
-      const shown = h.telegram.called("editMessageText").map((c) => c.params.text);
-      expect(shown.filter((text) => text !== "refused").at(-1)).toBe("taken");
-      expect(h.db.raw.query("SELECT messages, dirty FROM scenes").get()).toEqual({
-        messages: "[]",
-        dirty: 0,
-      });
+      await daily();
+      held.answer();
+      expect((await answering).isError).toBe(first === "refused");
+      await daily();
+      expect(shown?.text).toBe(first === "refused" ? "n = 0" : "taken");
+      expect((await answerWith("next")).isError).toBe(false);
+      await daily();
+      expect(shown?.text).toBe("next");
+      expect(count("SELECT COUNT(*) AS n FROM scenes")).toBe(1);
     });
   }
+
+  it("is free again when whoever was replacing it never came back", async () => {
+    await call(ALICE, `${BOT} a counter`);
+    await h.tool(alice, "create_scene", { guest_call: 1, definition: counter });
+    await h.tool(alice, "update_scene", { scene: 1, finish: true });
+    await Promise.allSettled(h.waits);
+    const replacing = (until: number) =>
+      h.db.raw.exec(`UPDATE scenes SET messages = '[]', quiet_until = ${until}`);
+    replacing(Date.now() + 30_000);
+    expect((await answerWith("x")).isError).toBe(true);
+    replacing(Date.now() - 1);
+    expect((await answerWith("x")).isError).toBe(false);
+  });
+
+  it("keeps what it owes when an answer from before it is confirmed late", async () => {
+    take();
+    await call(ALICE, `${BOT} a counter`);
+    const held = holdEdits("early");
+    const answering = answerWith("early");
+    await held.arrived;
+    await h.tool(alice, "create_scene", { guest_call: 1, definition: counter });
+    h.db.raw.exec("UPDATE scenes SET edited_at = 0");
+    take(() => new TgError(429, "Too Many Requests", { retry_after: 60 }));
+    await h.tool(alice, "update_scene", { scene: 1, finish: true });
+    held.answer();
+    const late = await answering;
+    expect(late.isError).toBe(true);
+    expect(late.text).toContain("A scene took the bot's message");
+    expect(count("SELECT scene_id AS n FROM guest_calls")).toBe(1);
+    take();
+    h.db.raw.exec("UPDATE scenes SET quiet_until = 0, edited_at = 0");
+    await daily();
+    expect(shown).toMatchObject({ text: "n = 0", reply_markup: { inline_keyboard: [] } });
+  });
 
   it("is drawn again when what was to replace it fails", async () => {
     await call(ALICE, `${BOT} a counter`);

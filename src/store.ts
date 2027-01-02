@@ -569,6 +569,9 @@ export interface SceneEventRow {
   woke: number;
 }
 
+/** A scene on a guest call's message has that one live message, which has no id. */
+export const GUEST_MESSAGES = JSON.stringify([{ id: 0, view: "main" }] satisfies SceneMessage[]);
+
 export interface ScenePatch {
   title?: string;
   brief?: string | null;
@@ -3137,29 +3140,24 @@ export class Store {
   }
 
   /**
-   * What answer_guest put on the call's message: its text, buttons and media.
-   * It replaces whatever a scene that ran there left, even if another answer that failed
-   * meanwhile gave the message back to that scene.
+   * What answer_guest put on the call's message: its text, buttons and media. It replaces what the
+   * ended scene `over` left there. False when another scene took the message while Telegram was
+   * taking the answer: what it shows is that scene's.
    */
   async setGuestAnswer(
     id: number,
     answer: string,
-    shown: { buttons?: string | null; media?: string | null } = {},
-  ): Promise<void> {
-    await this.db.batch([
-      this.db
-        .prepare(
-          `UPDATE scenes SET messages = '[]', dirty = 0, version = version + 1
-           WHERE id = (SELECT scene_id FROM guest_calls WHERE id = ?) AND status != 'active'`,
-        )
-        .bind(id),
-      this.db
-        .prepare(
-          `UPDATE guest_calls SET answer = ?, buttons = ?,
-             media = COALESCE(?, media), scene_id = NULL WHERE id = ?`,
-        )
-        .bind(redactSecrets(answer), shown.buttons ?? null, shown.media ?? null, id),
-    ]);
+    shown: { buttons?: string | null; media?: string | null },
+    over: number | null,
+  ): Promise<boolean> {
+    const result = await this.db
+      .prepare(
+        `UPDATE guest_calls SET answer = ?, buttons = ?, media = COALESCE(?, media), scene_id = NULL
+         WHERE id = ? AND (scene_id IS NULL OR scene_id = ?)`,
+      )
+      .bind(redactSecrets(answer), shown.buttons ?? null, shown.media ?? null, id, over)
+      .run();
+    return (result.meta.changes ?? 0) > 0;
   }
 
   /** The call whose message this is: a press on an inline message names nothing else. */
@@ -3534,7 +3532,10 @@ export class Store {
       .run();
   }
 
-  /** How the scene was drawn: no version change, nothing an event depends on. */
+  /**
+   * How the scene was drawn: no version change, nothing an event depends on. Nothing of it concerns
+   * a scene that let its message go meanwhile.
+   */
   async markSceneDrawn(
     id: number,
     drawn: { dirty?: number; edited_at?: number; quiet_until?: number },
@@ -3543,7 +3544,8 @@ export class Store {
     if (!entries.length) return;
     await this.db
       .prepare(
-        `UPDATE scenes SET ${entries.map(([column]) => `${column} = ?`).join(", ")} WHERE id = ?`,
+        `UPDATE scenes SET ${entries.map(([column]) => `${column} = ?`).join(", ")}
+         WHERE id = ? AND messages != '[]'`,
       )
       .bind(...entries.map(([, value]) => value), id)
       .run();
@@ -3649,32 +3651,32 @@ export class Store {
 
   /**
    * An ended scene lets its guest call's message go, for something else replaces it whole: with no
-   * message left, no drawing, owed now or later, reaches it. The row as it is then; null when the
-   * scene still runs or let go before.
+   * message left, no drawing, owed now or later, reaches it. One replacement at a time, until
+   * `until` at most (an isolate may die): null while another is under way, or the scene still runs.
    */
-  letMessageGo(id: number): Promise<SceneRow | null> {
+  letMessageGo(id: number, now: number, until: number): Promise<SceneRow | null> {
     return this.db
       .prepare(
-        `UPDATE scenes SET messages = '[]', dirty = 0, version = version + 1
-         WHERE id = ? AND status != 'active' AND inline_id IS NOT NULL AND messages != '[]'
+        `UPDATE scenes SET messages = '[]', dirty = 0, quiet_until = ?3, version = version + 1
+         WHERE id = ?1 AND status != 'active' AND (messages != '[]' OR quiet_until <= ?2)
          RETURNING *`,
       )
-      .bind(id)
+      .bind(id, now, until)
       .first<SceneRow>();
   }
 
   /**
-   * What was to replace the message failed: it is the scene's again, and owed its last drawing —
-   * unless another answer or scene has taken it since.
+   * The replacement begun with `until` failed: the message is the scene's again, and owed its last
+   * drawing — unless something else has taken it since.
    */
-  async takeMessageBack(id: number, messages: string): Promise<void> {
+  async takeMessageBack(id: number, until: number): Promise<void> {
     await this.db
       .prepare(
-        `UPDATE scenes SET messages = ?, dirty = 1, version = version + 1
-         WHERE id = ? AND messages = '[]' AND EXISTS (SELECT 1 FROM guest_calls g
+        `UPDATE scenes SET messages = ?, dirty = 1, quiet_until = 0, version = version + 1
+         WHERE id = ? AND messages = '[]' AND quiet_until = ? AND EXISTS (SELECT 1 FROM guest_calls g
            WHERE g.inline_message_id = scenes.inline_id AND g.scene_id = scenes.id)`,
       )
-      .bind(messages, id)
+      .bind(GUEST_MESSAGES, id, until)
       .run();
   }
 
@@ -3770,7 +3772,7 @@ export class Store {
     await this.db
       .prepare(
         `UPDATE scenes SET dirty = 1, edited_at = max(?, edited_at + 1), version = version + 1
-         WHERE id = ?`,
+         WHERE id = ? AND messages != '[]'`,
       )
       .bind(now, id)
       .run();

@@ -630,12 +630,14 @@ describe("reading and driving a scene", () => {
       };
       const [main, extra] = (JSON.parse(messages) as { id: number }[]).map((m) => m.id);
       let waits = 1;
+      let shown: Record<string, unknown> | undefined;
       h.telegram.handlers.set("editMessageText", (params) => {
         if (params.message_id === main) {
           throw new TgError(400, "Bad Request: message to edit not found");
         }
         // The other one is not taken at once: it stays owed.
         if (waits-- > 0) throw new TgError(429, "Too Many Requests", { retry_after: 0.01 });
+        shown = params;
         return true;
       });
       if (by === "press") await press(BOB, id, `s:${id}:add`);
@@ -644,7 +646,7 @@ describe("reading and driving a scene", () => {
         await h.tool(alice, "update_scene", { scene: id, ...change });
       }
       await Promise.allSettled(h.waits);
-      expect(h.telegram.called("editMessageText").at(-1)!.params).toMatchObject({
+      expect(shown).toMatchObject({
         message_id: extra,
         text: by === "press" ? "old extra 1" : "old extra 0",
         reply_markup: { inline_keyboard: [] },
@@ -653,6 +655,35 @@ describe("reading and driving a scene", () => {
         status: "finished",
         dirty: 0,
       });
+    });
+  }
+
+  const refusals: Record<string, () => void> = {
+    "Telegram refuses": () =>
+      h.telegram.handlers.set("editMessageText", () => {
+        throw new TgError(400, "Bad Request: can't parse entities");
+      }),
+    "cannot be rendered": () =>
+      h.db.raw.exec(`UPDATE scenes SET def = json_set(def, '$.views', json('{}'))`),
+  };
+  for (const [name, refuse] of Object.entries(refusals)) {
+    it(`takes the buttons off an ended scene whose last screen ${name}`, async () => {
+      const id = idOf(await create(COUNTER));
+      h.db.raw.exec("UPDATE scenes SET edited_at = 0");
+      refuse();
+      let calls = 0;
+      let keyboard: unknown;
+      h.telegram.handlers.set("editMessageReplyMarkup", (params) => {
+        // Not at once: it stays owed until Telegram takes it.
+        if (++calls === 1) throw new TgError(502, "Bad Gateway");
+        keyboard = params.reply_markup;
+        return true;
+      });
+      await h.tool(alice, "update_scene", { scene: id, finish: true });
+      await Promise.allSettled(h.waits);
+      expect(keyboard).toEqual({ inline_keyboard: [] });
+      expect(calls).toBe(2);
+      expect(h.db.raw.query("SELECT dirty FROM scenes").get()).toEqual({ dirty: 0 });
     });
   }
 
