@@ -7,7 +7,14 @@ import { Fence } from "../format";
 import { enqueue, relayState } from "../relay";
 import type { RelayRow } from "../store";
 import { fire, firePayload, guestPayload, loadRoutine, scenePayload } from "../routine";
-import { sessionId, sessionLink, type Provider, type StartRequest } from "./types";
+import {
+  CALLED_OFF,
+  calledOff,
+  sessionId,
+  sessionLink,
+  type Provider,
+  type StartRequest,
+} from "./types";
 
 /** What a start tells the session; OpenAI's sessions get the same, with their id added. */
 export function payloadOf(request: StartRequest, holder: number): string {
@@ -59,6 +66,7 @@ export const claude: Provider = {
   async start(ctx, holder, request) {
     const routine = await loadRoutine(ctx.store, ctx.config.secretKey, holder);
     if (typeof routine === "string") return { ok: false, reason: routine, detail: routine };
+    if (await calledOff(request)) return CALLED_OFF;
     const result = await fire(routine.triggerId, routine.token, payloadOf(request, holder));
     if (result.ok && result.sessionId) {
       const session = sessionId(result.sessionId);

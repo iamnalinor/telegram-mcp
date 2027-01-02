@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { nowSeconds } from "../src/crypto";
 import worker from "../src/index";
 import { ASSISTANT_SCHEDULE_CRON, nextScheduledTime } from "../src/schedules";
-import { Store } from "../src/store";
+import { Store, type ScheduledTask } from "../src/store";
 import { Harness } from "./harness";
 
 const OWNER = { id: 111, first_name: "Alice", language_code: "en", is_bot: false };
@@ -45,6 +45,19 @@ async function press(data: string) {
   const response = await h.update(menuUpdate(data));
   expect(response.status).toBe(200);
   return h.telegram.called("editMessageText").at(-1)?.params;
+}
+
+const callbacks = (params?: Record<string, unknown>) =>
+  (params?.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard
+    .flat()
+    .map((button) => button.callback_data);
+
+/** The "Turn on" button on the task's screen as it is now. */
+async function resumeButton(id = "task") {
+  const found = callbacks(await press(`m:st:view:${id}`)).find((d) => d.startsWith("m:st:resume:"));
+  expect(found).toMatch(/^m:st:resume:[\w-]+:[0-9a-f]{24}$/);
+  expect(found!.length).toBeLessThanOrEqual(64);
+  return found!;
 }
 
 /** A task that runs, as an owner's session leaves it. */
@@ -105,7 +118,7 @@ describe("assistant schedules", () => {
     expect(again.text).toContain("Already there");
     expect(again.text).toContain("is paused");
     expect(await store.listScheduledTasks()).toHaveLength(1);
-    await press(`m:st:resume:${task.id}`);
+    await press(callbacks(notice)[0]);
     expect((await store.scheduledTask(task.id))?.next_at).toBeGreaterThan(nowSeconds());
     expect((await h.tool(claude, "schedule_task", TASK)).text).toContain("is scheduled. Next run");
 
@@ -157,7 +170,7 @@ describe("assistant schedules", () => {
     expect(h.telegram.called("sendMessage")).toHaveLength(sent);
     await press("m:st:pause:task");
     expect((await store.scheduledTask("task"))?.next_at).toBeNull();
-    await press("m:st:resume:task");
+    await press(await resumeButton());
     expect((await store.scheduledTask("task"))?.next_at).toBeGreaterThan(nowSeconds());
     await press("m:st:del:task");
     expect(await store.scheduledTask("task")).not.toBeNull();
@@ -179,7 +192,7 @@ describe("assistant schedules", () => {
 
     const listed = await h.tool(claude, "list_scheduled_tasks", {});
     expect(listed.text).toContain('"id":"task"');
-    expect(listed.text).toMatch(/<tg-\w+>/);
+    expect(listed.text).toMatch(/<tg-[\w-]+>/);
 
     expect((await suggest({ cron: "0 10 * * *" })).text).toContain("asked the owner");
     expect(await store.scheduledTask("task")).toMatchObject({ ...TASK, next_at: before.next_at });
@@ -243,6 +256,97 @@ describe("assistant schedules", () => {
     expect(h.fires).toHaveLength(started + 1);
   });
 
+  /** The provider chosen, and how many starts it has been sent. */
+  const providers: Record<string, () => Promise<() => number>> = {
+    claude: async () => {
+      await h.say(DM, OWNER, ROUTINE);
+      await press("m:ap:claude");
+      return () => h.fires.length;
+    },
+    openai: async () => {
+      await h.say(DM, OWNER, KEY);
+      await press("m:ap:openai");
+      return () => openAIStarts().length;
+    },
+    codex: async () => {
+      await press("m:cxnew");
+      const install = String(h.telegram.called("sendMessage").at(-1)?.params.text);
+      await h.fetch("/relay/jobs?runners=codex,codex-sandbox", {
+        headers: { authorization: `Bearer ${/RELAY_TOKEN=(relay_[\w-]+)/.exec(install)![1]}` },
+      });
+      await press("m:ap:codex");
+      await press("m:cxs:all");
+      return () =>
+        (h.db.raw.query("SELECT COUNT(*) AS n FROM relay_jobs").get() as { n: number }).n;
+    },
+  };
+  /** Sweep with the task due, and `meanwhile` once the run is being prepared. */
+  async function sweepWhile(meanwhile: (read: ScheduledTask) => Promise<unknown>) {
+    await store.setScheduledTaskNext("task", nowSeconds() - 1);
+    const read = store.scheduledTask.bind(store);
+    const spy = spyOn(Store.prototype, "scheduledTask").mockImplementationOnce(async (id) => {
+      const task = await read(id);
+      await meanwhile(task!);
+      return task;
+    });
+    try {
+      await sweep();
+    } finally {
+      spy.mockRestore();
+    }
+  }
+  for (const [name, choose] of Object.entries(providers)) {
+    it(`does not start a run paused while ${name} was preparing it`, async () => {
+      const starts = await choose();
+      await addTask();
+      const [before, sessions] = [starts(), h.db.raw.query("SELECT id FROM agent_sessions").all()];
+      await sweepWhile(() => store.setScheduledTaskNext("task", null));
+      expect(starts()).toBe(before);
+      expect(h.db.raw.query("SELECT id FROM agent_sessions").all()).toEqual(sessions);
+      expect(await store.scheduledTask("task")).toMatchObject({
+        next_at: null,
+        last_result: "missed",
+      });
+      await sweepWhile(() => Promise.resolve());
+      expect(starts()).toBe(before + 1);
+    });
+  }
+
+  it("starts a run with the text agreed to while it was prepared, and none at times given up", async () => {
+    const starts = await providers.claude();
+    await addTask();
+    const before = starts();
+    const change = (to: Partial<typeof TASK>) => (read: ScheduledTask) =>
+      store.changeScheduledTask(read, {
+        ...TASK,
+        ...to,
+        next_at: nextScheduledTime(to.cron ?? TASK.cron, TASK.timezone, nowSeconds()),
+      });
+    await sweepWhile(change({ brief: "New text." }));
+    expect(starts()).toBe(before + 1);
+    expect(h.fires.at(-1)!.body.text).toContain("New text.");
+    await sweepWhile(change({ cron: "0 10 * * *" }));
+    expect(starts()).toBe(before + 1);
+    expect((await store.scheduledTask("task"))?.last_result).toBe("missed");
+  });
+
+  it("turns on only the text its button was shown with", async () => {
+    await addTask();
+    await store.setScheduledTaskNext("task", null);
+    const shown = await resumeButton();
+    const read = (await store.scheduledTask("task"))!;
+    await store.changeScheduledTask(read, { ...TASK, brief: "Something else.", next_at: 1 });
+    // A button from before they named the text turns nothing on either.
+    for (const old of [shown, "m:st:resume:task"]) {
+      const screen = await press(old);
+      expect(screen?.text).toContain("Something else.");
+      expect((await store.scheduledTask("task"))?.next_at).toBeNull();
+      expect(callbacks(screen)).toContain(await resumeButton());
+    }
+    await press(await resumeButton());
+    expect((await store.scheduledTask("task"))?.next_at).toBeGreaterThan(nowSeconds());
+  });
+
   const changes = { cron: "0 10 * * *", brief: "Do something else entirely." };
   for (const key of ["cron", "brief"] as const) {
     it(`does not turn on a task whose ${key} changed while the press was handled`, async () => {
@@ -250,19 +354,20 @@ describe("assistant schedules", () => {
       await addTask();
       await store.setScheduledTaskNext("task", null);
       const read = (await store.scheduledTask("task"))!;
+      const shown = await resumeButton();
       const spy = spyOn(Store.prototype, "scheduledTask").mockImplementationOnce(async () => {
         await store.changeScheduledTask(read, { ...change, next_at: 1 });
         return read;
       });
       let screen: Record<string, unknown> | undefined;
       try {
-        screen = await press("m:st:resume:task");
+        screen = await press(shown);
       } finally {
         spy.mockRestore();
       }
       expect(screen?.text).toContain(changes[key]);
       expect(await store.scheduledTask("task")).toMatchObject({ ...change, next_at: null });
-      await press("m:st:resume:task");
+      await press(await resumeButton());
       expect((await store.scheduledTask("task"))?.next_at).toBe(
         nextScheduledTime(change.cron, TASK.timezone, nowSeconds()),
       );

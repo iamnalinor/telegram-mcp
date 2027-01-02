@@ -211,6 +211,8 @@ async function sendView(
   const owner = await ownerOf(ctx, row);
   const { compiled, state } = loaded(row);
   const rendered = render(compiled, view, state, { owner, now: nowSeconds(), sceneId: row.id });
+  // The rule that posts it may have ended the scene.
+  const rows = row.status === "active" ? rendered.rows : [];
   const message = await ctx.api.call<Message>(
     rendered.format === "rich" ? "sendRichMessage" : "sendMessage",
     {
@@ -221,14 +223,14 @@ async function sendView(
         ? { reply_parameters: { message_id: options.replyTo, allow_sending_without_reply: true } }
         : {}),
       ...(options.silent ? { disable_notification: true } : {}),
-      ...(rendered.rows.length ? { reply_markup: keyboard(rendered.rows, row.id) } : {}),
+      ...(rows.length ? { reply_markup: keyboard(rows, row.id) } : {}),
     },
   );
   const stored = toStored(message, ctx.bot);
   stored.outgoing = true;
   stored.mentions_bot = false;
   stored.text = rendered.plain;
-  stored.buttons = storedButtons(rendered.rows, row.id);
+  stored.buttons = storedButtons(rows, row.id);
   stored.sent_by = ctx.owner?.id ?? null;
   stored.session_id = row.session_id;
   stored.agent = row.session_id ? row.agent : null;
@@ -360,6 +362,7 @@ export async function startGuestScene(
     await ctx.store.deleteScene(id);
     throw new MessageTaken(taken);
   }
+  const takeBack = await letMessageGo(ctx, p.had.scene_id);
   try {
     const row = (await ctx.store.getScene(id))!;
     const owner = await ownerOf(ctx, row);
@@ -379,10 +382,27 @@ export async function startGuestScene(
     // Nothing was drawn: the message keeps what it showed, buttons included.
     await ctx.store.returnGuestMessage(p.call, id, p.had);
     await ctx.store.deleteScene(id);
+    await takeBack();
     throw error;
   }
   await ctx.store.markSceneDrawn(id, { edited_at: Date.now() });
   return id;
+}
+
+/**
+ * Something else is about to replace the message of a guest call whole: the ended scene that had
+ * it draws there no more. An edit sent just before gets its time to land first. What is returned
+ * gives the message back, if the replacement fails.
+ */
+export async function letMessageGo(
+  ctx: SceneContext,
+  sceneId: number | null,
+): Promise<() => Promise<void>> {
+  const before = sceneId === null ? null : await ctx.store.getScene(sceneId);
+  const ended = before && (await ctx.store.letMessageGo(before.id));
+  if (!ended) return () => Promise.resolve();
+  if (Date.now() - ended.edited_at < EDIT_GAP_MS) await sleep(settleMs());
+  return () => ctx.store.takeMessageBack(ended.id, before.messages);
 }
 
 function cut(text: string, length: number): string {
@@ -653,7 +673,8 @@ async function attempt(
       const drawNow = now - row.edited_at >= EDIT_GAP_MS && now >= row.quiet_until;
       patch.state = next.state;
       if (press) patch.last_query = press.query.id;
-      if (drawNow) patch.edited_at = now;
+      // A hold that ran out is over: whoever had it must not count on it.
+      if (drawNow) Object.assign(patch, { edited_at: now, quiet_until: 0 });
       else patch.dirty = 1;
       if (!(await ctx.store.commitScene(row.id, row.version, patch))) continue;
       current = { ...next, ...patch, version: row.version + 1 };
@@ -975,13 +996,20 @@ async function recordError(
 /** How long an edit may be on its way: another sent sooner could reach Telegram before it. */
 const settleMs = () => Math.min(EDIT_GAP_MS, sceneTiming.redrawDelayMs);
 
-/** Draw what is owed, if nobody else is drawing it and Telegram allows it now. */
+/** Draw what is owed, if nobody else is drawing it and Telegram allows it now. A failure leaves it owed. */
 async function drawOwed(ctx: SceneContext, sceneId: number): Promise<boolean> {
-  const now = Date.now();
-  const row = await ctx.store.claimRedraw(sceneId, now, now - settleMs());
-  if (!row) return false;
-  // Whatever the messages are known to show: an edit may have landed out of its turn.
-  return (await redraw(ctx, row, undefined, true)) !== "later";
+  try {
+    const now = Date.now();
+    const row = await ctx.store.claimRedraw(sceneId, now, now - settleMs());
+    if (!row) return false;
+    // Whatever the messages are known to show: an edit may have landed out of its turn.
+    return (await redraw(ctx, row, undefined, true)) !== "later";
+  } catch (error) {
+    console.error(
+      JSON.stringify({ event: "scene_redraw_failed", scene: sceneId, error: String(error) }),
+    );
+    return false;
+  }
 }
 
 /**
@@ -1011,14 +1039,7 @@ function later(ctx: SceneContext, sceneId: number): void {
 
 /** An ended scene's owed drawing: now, or a little later when an edit may still be on its way. */
 async function drawLast(ctx: SceneContext, sceneId: number): Promise<void> {
-  // The scene has ended whatever becomes of its drawing.
-  const drawn = await drawOwed(ctx, sceneId).catch((error: unknown) => {
-    console.error(
-      JSON.stringify({ event: "scene_redraw_failed", scene: sceneId, error: String(error) }),
-    );
-    return false;
-  });
-  if (!drawn) later(ctx, sceneId);
+  if (!(await drawOwed(ctx, sceneId))) later(ctx, sceneId);
 }
 
 /** How many ended scenes one revoke or stop-all redraws; the daily run takes the rest. */
@@ -1158,8 +1179,8 @@ async function draw(
         reply_markup: finished ? { inline_keyboard: [] } : keyboard(rendered.rows, row.id),
       });
     } catch (error) {
-      if (!(error instanceof TelegramError)) {
-        // No answer: the edit stays owed, and what the message shows now is unknown, so that the
+      if (!(error instanceof TelegramError) || error.unconfirmed) {
+        // No answer, or not the Bot API's: the edit stays owed, and what the message shows now is unknown, so that the
         // next drawing does not take it for drawn.
         if (!row.inline_id) await ctx.store.updateOutgoing(chat, message.id, UNKNOWN);
         await ctx.store.markSceneDrawn(row.id, { dirty: 1 });
@@ -1325,7 +1346,7 @@ export async function redefineScene(
         break;
       }
       // The hold ran out, and something else may have drawn since.
-      if (current.quiet_until !== hold) break;
+      if (current.quiet_until !== hold || Date.now() >= hold) break;
       if (current.version === at.version && current.messages === at.messages) {
         const settled: ScenePatch = {
           ...next.patch,
@@ -1397,7 +1418,7 @@ export async function mergeState(
     const drawNow = now - row.edited_at >= EDIT_GAP_MS && now >= row.quiet_until;
     const patch: ScenePatch = {
       state: changed.state,
-      ...(drawNow ? { edited_at: now } : { dirty: 1 }),
+      ...(drawNow ? { edited_at: now, quiet_until: 0 } : { dirty: 1 }),
     };
     if (!(await ctx.store.commitScene(row.id, row.version, patch))) continue;
     if (!drawNow) {

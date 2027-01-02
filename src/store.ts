@@ -3625,11 +3625,12 @@ export class Store {
    * the row, with the edit's time already set, so a commit after it waits its
    * second; one that read the row before must read it again. Null when nothing
    * is owed, Telegram asked for quiet, or an edit was sent after `editedBefore`.
+   * A hold for a new definition that ran out is over with it.
    */
   async claimRedraw(id: number, now: number, editedBefore: number): Promise<SceneRow | null> {
     return this.db
       .prepare(
-        `UPDATE scenes SET dirty = 0, edited_at = ?2, version = version + 1
+        `UPDATE scenes SET dirty = 0, edited_at = ?2, quiet_until = 0, version = version + 1
          WHERE id = ?1 AND dirty = 1 AND quiet_until <= ?2
            AND edited_at <= ?3
          RETURNING *`,
@@ -3639,15 +3640,30 @@ export class Store {
   }
 
   /**
-   * Forget the drawing an ended scene still owes: something else replaced its
-   * message whole. False when nothing was owed (or the scene still runs).
+   * An ended scene lets its guest call's message go, for something else replaces it whole: with no
+   * message left, no drawing, owed now or later, reaches it. The row as it is then; null when the
+   * scene still runs or let go before.
    */
-  async dropOwedRedraw(id: number): Promise<boolean> {
-    const result = await this.db
-      .prepare("UPDATE scenes SET dirty = 0 WHERE id = ? AND status != 'active' AND dirty = 1")
+  letMessageGo(id: number): Promise<SceneRow | null> {
+    return this.db
+      .prepare(
+        `UPDATE scenes SET messages = '[]', dirty = 0, version = version + 1
+         WHERE id = ? AND status != 'active' AND inline_id IS NOT NULL AND messages != '[]'
+         RETURNING *`,
+      )
       .bind(id)
+      .first<SceneRow>();
+  }
+
+  /** What was to replace the message failed: it is the scene's again, and owed its last drawing. */
+  async takeMessageBack(id: number, messages: string): Promise<void> {
+    await this.db
+      .prepare(
+        `UPDATE scenes SET messages = ?, dirty = 1, version = version + 1
+         WHERE id = ? AND messages = '[]'`,
+      )
+      .bind(messages, id)
       .run();
-    return (result.meta.changes ?? 0) > 0;
   }
 
   /** A scene in use, though its state did not change: the daily cleanup must not end it. */

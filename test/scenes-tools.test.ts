@@ -376,6 +376,28 @@ describe("reading and driving a scene", () => {
       expect(row(id)).toMatchObject({ dirty: 0, quiet_until: 0 });
     });
 
+    it("does not take a new definition whose hold ran out while another drawing went out", async () => {
+      const id = idOf(await create(COUNTER));
+      const before = row(id).def;
+      const held = holdEdit();
+      sceneTiming.holdMs = 40;
+      const changing = change(id);
+      await held.arrived;
+      await Bun.sleep(60);
+      // Somebody draws the old screen meanwhile: the claim ends the hold that ran out.
+      const pressed = press(BOB, id, `s:${id}:gone`);
+      while (row(id).dirty) await Bun.sleep(1);
+      expect(row(id).quiet_until).toBe(0);
+      held.answer();
+      const result = await changing;
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("as it was");
+      await pressed;
+      await Promise.allSettled(h.waits);
+      expect(screen()).toBe("n = 0");
+      expect(row(id)).toMatchObject({ def: before, dirty: 0, quiet_until: 0 });
+    });
+
     it("keeps the old definition when Telegram refuses the screen after such a press", async () => {
       const id = idOf(await create(COUNTER));
       const before = row(id).def;
@@ -560,6 +582,50 @@ describe("reading and driving a scene", () => {
       inline_keyboard: [],
     });
     expect((await press(BOB, id, `s:${id}:add`)).text).toBe("This scene is over.");
+  });
+
+  const gateway = () => new Response("<html>Bad Gateway</html>", { status: 502 });
+  const outages: Record<string, () => Response> = {
+    "a gateway's page": gateway,
+    "an internal error": () =>
+      Response.json({ ok: false, error_code: 500, description: "Internal Server Error" }),
+  };
+  for (const [name, outage] of Object.entries(outages)) {
+    it(`takes the buttons off later when Telegram answers with ${name}`, async () => {
+      const id = idOf(await create(COUNTER));
+      h.db.raw.exec("UPDATE scenes SET edited_at = 0");
+      const handle = h.telegram.handle.bind(h.telegram);
+      let calls = 0;
+      h.telegram.handle = (request) =>
+        request.url.endsWith("/editMessageText") && ++calls <= 2
+          ? Promise.resolve(outage())
+          : handle(request);
+      const finished = await h.tool(alice, "update_scene", { scene: id, finish: true });
+      expect(finished).toMatchObject({ text: "Finished.", isError: false });
+      await Promise.allSettled(h.waits);
+      expect(calls).toBe(3);
+      const [edit] = h.telegram.called("editMessageText").slice(-1);
+      expect(edit.params.reply_markup).toEqual({ inline_keyboard: [] });
+      expect(h.db.raw.query("SELECT dirty FROM scenes").get()).toEqual({ dirty: 0 });
+    });
+  }
+
+  it("posts no buttons with the message of a rule that ends the scene", async () => {
+    const buttons = [[{ text: "+1", press: "add" }]];
+    const id = idOf(
+      await create({
+        ...COUNTER,
+        view: undefined,
+        views: { main: { text: "n = {n}", buttons }, extra: { text: "The end: {n}", buttons } },
+        rules: [COUNTER.rules[0], { on: "act:end", do: ["post('extra')", "finish()"] }],
+      }),
+    );
+    await h.tool(alice, "update_scene", { scene: id, act: { name: "end" } });
+    const sent = h.telegram.called("sendMessage").at(-1)!.params;
+    expect(sent.text).toBe("The end: 0");
+    expect(sent.reply_markup).toBeUndefined();
+    const stored = h.db.raw.query("SELECT buttons FROM messages WHERE text = 'The end: 0'").get();
+    expect(stored).toEqual({ buttons: null });
   });
 
   it("finishes even if Telegram cannot be reached, and takes the buttons off later", async () => {

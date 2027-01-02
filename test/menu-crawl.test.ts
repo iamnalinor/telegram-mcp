@@ -7,6 +7,8 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 
 import { sceneTiming } from "../src/bot/scenes";
+import { taskKey } from "../src/schedules";
+import type { ScheduledTask } from "../src/store";
 import { Harness } from "./harness";
 
 const ALICE = { id: 111, first_name: "Alice", username: "alice" };
@@ -198,9 +200,9 @@ async function everything(
   const task = { title: name(0, 80), brief: long.slice(0, 2500), cron: "0 9 * * *" };
   await must(h.tool(token, "schedule_task", { ...task, memory_hash }));
   await must(h.tool(token, "schedule_task", { ...task, title: name(1, 80), memory_hash }));
-  const [first] = h.db.raw.query("SELECT id FROM scheduled_tasks ORDER BY title").all() as {
-    id: string;
-  }[];
+  const [first] = h.db.raw
+    .query("SELECT * FROM scheduled_tasks ORDER BY title")
+    .all() as ScheduledTask[];
   await must(
     h.tool(token, "update_scheduled_task", {
       id: first.id,
@@ -210,7 +212,7 @@ async function everything(
       memory_hash,
     }),
   );
-  await press(h, lang, `m:st:resume:${first.id}`);
+  await press(h, lang, `m:st:resume:${first.id}:${await taskKey(first)}`);
   return h;
 }
 

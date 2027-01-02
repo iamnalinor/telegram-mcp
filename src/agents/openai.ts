@@ -27,7 +27,15 @@ import type { AgentSession, RelayOrigin, Store } from "../store";
 import { payloadOf } from "./claude";
 import { modelFamily, resolveModel } from "./models";
 import { assistantPrompt, OPENAI_PREAMBLE, taskPrompt } from "./prompt";
-import type { AgentContext, Failure, Provider, StartRequest, StartResult } from "./types";
+import {
+  CALLED_OFF,
+  calledOff,
+  type AgentContext,
+  type Failure,
+  type Provider,
+  type StartRequest,
+  type StartResult,
+} from "./types";
 
 const API = "https://api.openai.com/v1/agents/sessions";
 const MODEL_CATALOG = "https://api.openai.com/v1/models";
@@ -294,6 +302,7 @@ async function open(
     origin?: RelayOrigin;
     /** The message that started it, filed as its input before OpenAI can act on it. */
     fire?: { chat: number; message: number };
+    calledOff?: () => Promise<boolean>;
   },
 ): Promise<StartResult> {
   const origin = await ctx.store.getMeta("public_origin");
@@ -346,6 +355,10 @@ async function open(
     return { ok: false, reason: "missing", detail: "the OpenAI key changed during session setup" };
   }
   if (p.fire) await ctx.store.bindFire(p.fire.chat, p.fire.message, id);
+  if (await p.calledOff?.()) {
+    await ctx.store.dropReservedAgentSession(id);
+    return CALLED_OFF;
+  }
   const answer = await call(config.key, "", {
     idempotencyKey: idempotency,
     body: {
@@ -580,8 +593,9 @@ export const openai: Provider = {
       fire:
         request.kind === "message" ? { chat: request.chat, message: request.message } : undefined,
       input: (id) => `${payloadOf(request, holder)}\nsession: ${id}`,
+      calledOff: () => calledOff(request),
     });
-    if (!result.ok) failed(holder, result);
+    if (!result.ok && result !== CALLED_OFF) failed(holder, result);
     return result;
   },
 

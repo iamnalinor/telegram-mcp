@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 
 import worker from "../src/index";
-import { ASSISTANT_SCHEDULE_CRON, nextScheduledTime } from "../src/schedules";
+import { ASSISTANT_SCHEDULE_CRON, nextScheduledTime, taskKey } from "../src/schedules";
 import { Store, type ScheduledTask } from "../src/store";
 import { Harness, TgError } from "./harness";
 import { seeds, Simulation } from "./simulation";
@@ -124,12 +124,21 @@ async function play(seed: number): Promise<void> {
         h.env,
       ),
     );
+  /** "Turn on" as the task's screen shows it now, or as an older message did. */
+  const keys = new Map<string, string>();
+  const resume = async (id: string, old: boolean) => {
+    const task = tasks().find((one) => one.id === id);
+    const key = (old && keys.get(id)) || (task && (await taskKey(task)));
+    if (!key) return;
+    keys.set(id, key);
+    await press("resume", id, `m:st:resume:${id}:${key}`);
+  };
   const act = (task: string, number: number): Promise<void> => {
     const chance = sim.random();
     const recent = offers.filter((offer) => offer.task === task).slice(-2);
     const offer = recent.length ? sim.pick(recent) : null;
     if (chance < 0.2) return press("pause", task);
-    if (chance < 0.45) return press("resume", task);
+    if (chance < 0.45) return resume(task, chance < 0.25);
     if (chance < 0.55) return press("run", task);
     if (chance < 0.75) return suggest(task, number);
     if (chance < 0.77) return press("confirm", task);
@@ -195,8 +204,7 @@ async function play(seed: number): Promise<void> {
       expect(texts.get(start.title)!.agreed).toBeLessThanOrEqual(start.at);
       if (start.run.startsWith("manual:")) continue;
       // Once a pause or a deletion was answered, only turning it on again brings a run.
-      // (A start under way takes a few statements more.)
-      for (const off of presses.filter((p) => p.task === start.task && p.to < start.at - 150)) {
+      for (const off of presses.filter((p) => p.task === start.task && p.to < start.at)) {
         if (off.action !== "pause" && off.action !== "confirm") continue;
         const again = presses.some(
           (p) =>

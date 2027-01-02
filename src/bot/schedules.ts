@@ -1,5 +1,11 @@
 import { nowSeconds } from "../crypto";
-import { nextScheduledTime, proposalKey, runScheduledTask, scheduleDetails } from "../schedules";
+import {
+  nextScheduledTime,
+  proposalKey,
+  runScheduledTask,
+  scheduleDetails,
+  taskKey,
+} from "../schedules";
 import type { ScheduledTask, ScheduleText } from "../store";
 import type { User } from "../telegram/types";
 import type { BotContext } from "./context";
@@ -38,7 +44,7 @@ const en = {
   applied: "Changed.",
   refused: "Kept as it was.",
   stale: "This suggestion is out of date.",
-  moved: "The task has just changed. Check it and turn it on again.",
+  moved: "The task may have changed. Check it, then turn it on.",
 };
 
 const ru: typeof en = {
@@ -73,7 +79,7 @@ const ru: typeof en = {
   applied: "Изменено.",
   refused: "Оставлено как было.",
   stale: "Это предложение устарело.",
-  moved: "Задача только что изменилась. Проверьте её и включите ещё раз.",
+  moved: "Задача могла измениться. Проверьте её и включите.",
 };
 
 const copy = (language?: string | null) => (language?.startsWith("ru") ? ru : en);
@@ -81,6 +87,9 @@ const copy = (language?: string | null) => (language?.startsWith("ru") ? ru : en
 export function scheduleMenuButton(language?: string | null) {
   return button(copy(language).button, "st");
 }
+
+const resumeButton = async (task: Pick<ScheduledTask, "id"> & ScheduleText, t: typeof en) =>
+  button(t.resume, `st:resume:${task.id}:${await taskKey(task)}`, "success");
 
 export async function notifyScheduledTask(
   ctx: Pick<BotContext, "api">,
@@ -96,12 +105,7 @@ export async function notifyScheduledTask(
     parse_mode: "HTML",
     reply_markup: {
       inline_keyboard: asks
-        ? [
-            [
-              button(t.resume, `st:resume:${task.id}`, "success"),
-              button(t.remove, `st:del:${task.id}`, "danger"),
-            ],
-          ]
+        ? [[await resumeButton(task, t), button(t.remove, `st:del:${task.id}`, "danger")]]
         : [[button(t.title, `st:view:${task.id}`)]],
     },
   });
@@ -236,9 +240,14 @@ export async function scheduleScreen(
   }
   let note: string | undefined;
   if (action === "resume" && task.next_at === null) {
-    const next = nextScheduledTime(task.cron, task.timezone, nowSeconds());
-    const resumed = await ctx.store.resumeScheduledTask(task, next);
-    // Changed since it was read: the owner sees what it is now before turning it on.
+    // Changed since the button was shown, or since it was read here: the owner sees what it is now
+    // before turning it on. (Buttons of older messages name no text.)
+    const resumed =
+      key === (await taskKey(task)) &&
+      (await ctx.store.resumeScheduledTask(
+        task,
+        nextScheduledTime(task.cron, task.timezone, nowSeconds()),
+      ));
     task = await ctx.store.scheduledTask(id);
     if (!task) return { ...(await scheduleList(ctx, user)), note: t.missing };
     if (!resumed && task.next_at === null) note = t.moved;
@@ -296,11 +305,7 @@ export async function scheduleScreen(
       inline_keyboard: [
         ...(task.proposed === null ? [] : [[button(t.pending, `st:change:${id}`)]]),
         [button(t.run, `st:run:${id}`, "success")],
-        [
-          task.next_at === null
-            ? button(t.resume, `st:resume:${id}`, "success")
-            : button(t.pause, `st:pause:${id}`),
-        ],
+        [task.next_at === null ? await resumeButton(task, t) : button(t.pause, `st:pause:${id}`)],
         [button(t.remove, `st:del:${id}`, "danger")],
         [button(texts(language).buttonBack, "st")],
       ],

@@ -26,8 +26,12 @@ const definition = (title: string) => ({
     { on: "press:add", do: ["n += 1", "toast('counted')"] },
     { on: "press:end", do: ["finish()", "toast('ended')"] },
     { on: "act:more", do: ["post('extra')"] },
+    { on: "act:last", do: ["post('extra')", "finish()"] },
   ],
 });
+
+/** Of up to three messages, for one and the same scene: twice what some seeds come to is too many. */
+const MOST_EDITS = 30;
 
 /** A session's changes by the name each sets: when it was asked for and answered, and whether made. */
 type Changes = Map<string, { from: number; to: number; taken: boolean }>;
@@ -78,12 +82,24 @@ async function play(seed: number, failing: boolean): Promise<void> {
   const send = h.telegram.handlers.get("sendMessage")!;
   h.telegram.handlers.set("sendMessage", (params) => {
     const sent = send(params) as { message_id: number };
-    shown.set(sent.message_id, { text: String(params.text), buttons: true });
+    shown.set(sent.message_id, {
+      text: String(params.text),
+      buttons: params.reply_markup !== undefined,
+    });
     note(`#${sent.message_id} is sent: "${String(params.text)}"`);
     return sent;
   });
   h.telegram.handlers.set("deleteMessage", (params) => shown.delete(params.message_id as number));
+  // Edits in a row that each found the scene as the one before did: drawing must come to an end.
+  let same = { scene: "", edits: 0 };
+  let longest = 0;
+  const contents = h.db.raw.query("SELECT def, state, status, messages FROM scenes WHERE id = ?");
   h.telegram.handle = async (request) => {
+    if (request.url.endsWith("/editMessageText")) {
+      const now = JSON.stringify(contents.get(scene));
+      same = { scene: now, edits: now === same.scene ? same.edits + 1 : 1 };
+      longest = Math.max(longest, same.edits);
+    }
     // Now and then longer than the gap the bot keeps between two drawings.
     const slow = () => (sim.random() < 0.1 ? sim.between(500, 3000) : sim.between(10, 200));
     await sim.sleep(slow());
@@ -91,6 +107,7 @@ async function play(seed: number, failing: boolean): Promise<void> {
     if (lost && sim.random() < 0.5) throw new TypeError("connection lost on the way there");
     const response = await answer(request);
     await sim.sleep(slow());
+    if (lost && sim.random() < 0.5) return new Response("<html>Bad Gateway", { status: 502 });
     if (lost) throw new TypeError("connection lost on the way back");
     return response;
   };
@@ -134,7 +151,14 @@ async function play(seed: number, failing: boolean): Promise<void> {
     } else if (chance < 0.92) {
       actions.push(update(marks, `m${index}`, { state: { mark: `m${index}` } }));
     } else if (chance < 0.96) actions.push(press("end", index));
-    else {
+    else if (chance < 0.97) {
+      const act = { name: "last" };
+      actions.push(
+        h.tool(alice, "update_scene", { scene, act }).then(({ isError }) => {
+          if (!isError) ended = true;
+        }),
+      );
+    } else {
       note("finish");
       actions.push(
         h.tool(alice, "update_scene", { scene, finish: true }).then(({ isError }) => {
@@ -184,6 +208,7 @@ async function play(seed: number, failing: boolean): Promise<void> {
     expect(standing(marks)).toContain(state.mark);
     for (const now of shown.values()) expect(now).toEqual(screen);
     expect(row.dirty).toBe(0);
+    expect(longest).toBeLessThanOrEqual(MOST_EDITS);
     expect(h.telegram.refused).toEqual([]);
   } catch (error) {
     throw new Error(`Seed ${seed}:\n${log.join("\n")}\n${String(error)}`, { cause: error });

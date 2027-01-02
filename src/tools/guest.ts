@@ -8,6 +8,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 import { GUEST_PRESSES, guestRevision } from "../bot/guest";
+import { letMessageGo } from "../bot/scenes";
 import { Fence, formatPresses, formatTime, person } from "../format";
 import { markdownToHtml, TELEGRAM_CAPTION_LIMIT, TELEGRAM_TEXT_LIMIT } from "../markdown";
 import type { GuestMedia, GuestReply, StoredButton } from "../store";
@@ -314,9 +315,8 @@ export function registerGuestTools(server: McpServer, ctx: ToolContext): void {
               : `Text stops at ${TELEGRAM_TEXT_LIMIT} characters unless format is rich.`,
           );
         }
-        // An ended scene may still owe its last drawing: the answer replaces the
-        // whole message, so that is not drawn over it later (unless the answer fails).
-        const owed = ended !== null && (await ctx.store.dropOwedRedraw(ended)) ? ended : null;
+        // The answer replaces the whole message: an ended scene draws there no more (unless the answer fails).
+        const takeBack = await letMessageGo(ctx, ended);
         const buttons = guestStoredButtons(args.buttons);
         const markup = { reply_markup: guestKeyboard(args.buttons, buttons) };
         await withPlainFallback((plain) => {
@@ -355,7 +355,7 @@ export function registerGuestTools(server: McpServer, ctx: ToolContext): void {
             ...markup,
           });
         }).catch(async (error: unknown) => {
-          if (owed !== null) await ctx.store.markSceneDrawn(owed, { dirty: 1 });
+          await takeBack();
           throw error;
         });
         await ctx.store.setGuestAnswer(call.id, args.text, {

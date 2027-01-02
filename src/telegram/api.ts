@@ -14,6 +14,8 @@ export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 export const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 export const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
 
+const NOT_JSON = "Telegram answered with something not JSON.";
+
 export class TelegramError extends Error {
   constructor(
     readonly method: string,
@@ -22,6 +24,11 @@ export class TelegramError extends Error {
     readonly retryAfter?: number,
   ) {
     super(`Telegram ${method} failed (${code}): ${description}`);
+  }
+
+  /** No verdict of the Bot API's (a gateway's error, an outage): the call may have been carried out. */
+  get unconfirmed(): boolean {
+    return this.code < 400 || this.code >= 500 || this.description === NOT_JSON;
   }
 
   /** The user blocked the bot, or never pressed Start, or the bot was removed. */
@@ -126,11 +133,7 @@ export class TelegramApi {
     try {
       body = await response.json<ApiResponse<T>>();
     } catch {
-      throw new TelegramError(
-        method,
-        response.status,
-        "Telegram answered with something not JSON.",
-      );
+      throw new TelegramError(method, response.status, NOT_JSON);
     }
     if (!body.ok || body.result === undefined) {
       throw new TelegramError(
