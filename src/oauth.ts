@@ -702,6 +702,8 @@ export interface McpAuth {
   client: string | null;
   /** The session the token is bound to (`mintSessionToken`), if any. */
   session: string | null;
+  /** The id of the sign-in the token came from; null for one from before they were recorded. */
+  signIn: string | null;
 }
 
 /** Bearer gate for the MCP endpoint: the verified user, or a ready 401. */
@@ -731,6 +733,7 @@ export function authorizeMcpRequest(
             userId: blob.u,
             ...profile,
             session: blob.as ?? null,
+            signIn: blob.s ?? null,
           } satisfies McpAuth as unknown as Record<string, unknown>,
         };
       },

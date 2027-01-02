@@ -15,7 +15,7 @@ function returnsRows(sql: string): boolean {
 
 class Statement {
   constructor(
-    private readonly db: Database,
+    private readonly d1: SqliteD1,
     readonly sql: string,
     readonly values: Value[] = [],
   ) {}
@@ -26,14 +26,14 @@ class Statement {
         throw new Error(`D1_TYPE_ERROR: undefined bound at position ${index + 1} in: ${this.sql}`);
       }
     }
-    return new Statement(this.db, this.sql, values as Value[]);
+    return new Statement(this.d1, this.sql, values as Value[]);
   }
 
   execute(): { results: unknown[]; meta: { changes: number } } {
-    const query = this.db.query(this.sql);
+    const query = this.d1.raw.query(this.sql);
     if (returnsRows(this.sql)) {
       const results = query.all(...this.values);
-      const changes = (this.db.query("SELECT changes() AS n").get() as { n: number }).n;
+      const changes = (this.d1.raw.query("SELECT changes() AS n").get() as { n: number }).n;
       return { results, meta: { changes: /^\s*select/i.test(this.sql) ? 0 : changes } };
     }
     const { changes } = query.run(...this.values);
@@ -42,33 +42,41 @@ class Statement {
 
   // Async, like D1: a bad statement rejects rather than throwing synchronously.
   async first<T>(): Promise<T | null> {
-    await Promise.resolve();
+    await this.d1.delay();
     return (this.execute().results[0] as T | undefined) ?? null;
   }
 
   async all<T>(): Promise<{ results: T[]; meta: { changes: number } }> {
-    await Promise.resolve();
+    await this.d1.delay();
     const { results, meta } = this.execute();
     return { results: results as T[], meta };
   }
 
   async run(): Promise<{ results: unknown[]; meta: { changes: number } }> {
-    await Promise.resolve();
+    await this.d1.delay();
     return this.execute();
   }
 }
 
 export class SqliteD1 {
-  readonly raw = new Database(":memory:");
+  constructor(readonly raw = new Database(":memory:")) {}
+
+  /** How long a statement takes to reach the database; a simulation makes it longer. */
+  delay: () => Promise<void> = () => Promise.resolve();
+
+  /** A copy of everything in it, to go on from separately. */
+  fork(): SqliteD1 {
+    return new SqliteD1(Database.deserialize(this.raw.serialize()));
+  }
 
   prepare(sql: string): Statement {
-    return new Statement(this.raw, sql);
+    return new Statement(this, sql);
   }
 
   async batch(
     statements: Statement[],
   ): Promise<{ results: unknown[]; meta: { changes: number } }[]> {
-    await Promise.resolve();
+    await this.delay();
     const run = this.raw.transaction(() => statements.map((statement) => statement.execute()));
     return run();
   }

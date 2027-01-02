@@ -207,6 +207,7 @@ const en = {
     leave ? "🚪 Added by someone else: leave silently" : "🔔 Added by someone else: tell me",
   strangerNotify: "I will tell you when someone else adds me to a group.",
   strangerLeave: "I will leave groups that someone else adds me to, without a word.",
+  signedOutAll: "Every assistant is signed out. Your scenes keep running.",
   disconnected:
     "Done — every assistant signed in with your account is disconnected. Connect again from your assistant's settings when you want.\n\nYour scenes keep running: they need no assistant. To stop them all: /start → 🎬 Scenes → ■ Stop all scenes.",
   pressed: (label: string) => `✓ ${label}`,
@@ -811,6 +812,7 @@ const ru: Texts = {
     leave ? "🚪 Добавил кто-то другой: выходить молча" : "🔔 Добавил кто-то другой: сообщить мне",
   strangerNotify: "Я буду сообщать вам, когда кто-то другой добавит меня в группу.",
   strangerLeave: "Я буду молча выходить из групп, куда меня добавил кто-то другой.",
+  signedOutAll: "Все ассистенты отключены. Сцены продолжают идти.",
   disconnected:
     "Готово — все ассистенты отключены. Подключиться снова можно в настройках ассистента.\n\nСцены продолжают идти: ассистент им не нужен. Остановить все: /start → 🎬 Сцены → ■ Остановить все сцены.",
   pressed: (label) => `✓ ${label}`,

@@ -43,6 +43,8 @@ export interface ToolContext {
    * `session` whatever the model passes.
    */
   session: string | null;
+  /** The caller's sign-in, which the links it is handed end with. Null when unknown. */
+  signIn: string | null;
   /** Public origin of the Worker, for upload and download links. */
   origin: string;
   bot: { id: number; username: string; aliases?: string[]; canReadAll: boolean };

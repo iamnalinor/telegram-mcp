@@ -315,6 +315,7 @@ async function signInsScreen(ctx: BotContext, user: User): Promise<Screen> {
               .slice(0, 60)
               .join(""),
             `sx:${row.id}`,
+            "danger",
           ),
         ]),
         ...(signIns.length ? [[button(t.buttonSignOutAll, "out", "danger")]] : []),
@@ -1092,7 +1093,7 @@ async function render(
   }
   if (name === "outyes") {
     await signOutAll(ctx);
-    return { ...(await signInsScreen(ctx, user)), note: t.disconnected };
+    return { ...(await signInsScreen(ctx, user)), note: t.signedOutAll };
   }
   // Ids are 16 characters, or 43 for sign-ins from before rotation (a token hash).
   const signOut = /^sx:([\w-]{1,43})$/.exec(name);

@@ -357,16 +357,18 @@ describe("A8: the deferred redraw's claim", () => {
     const store = new Store(h.db.asD1());
     const now = Date.now();
     const claims = await Promise.all([
-      store.claimRedraw(at.id, now),
-      store.claimRedraw(at.id, now),
+      store.claimRedraw(at.id, now, now),
+      store.claimRedraw(at.id, now, now),
     ]);
     expect(claims.filter(Boolean)).toHaveLength(1);
     expect(
       (h.db.raw.query("SELECT edited_at FROM scenes").get() as { edited_at: number }).edited_at,
     ).toBe(now);
-    // Not while Telegram asks for quiet.
+    // Not while another edit may be on its way, nor while Telegram asks for quiet.
+    h.db.raw.exec("UPDATE scenes SET dirty = 1");
+    expect(await store.claimRedraw(at.id, now, now - 1)).toBeNull();
     h.db.raw.exec(`UPDATE scenes SET dirty = 1, quiet_until = ${now + 60_000}`);
-    expect(await store.claimRedraw(at.id, now)).toBeNull();
+    expect(await store.claimRedraw(at.id, now, now)).toBeNull();
   });
 });
 

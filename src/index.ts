@@ -112,13 +112,14 @@ async function handleMcp(
     return tooManyRequests("Too many requests for this user. Wait a minute and try again.");
   }
 
-  const { username, name, client, session } = authInfo.extra as unknown as McpAuth;
+  const { username, name, client, session, signIn } = authInfo.extra as unknown as McpAuth;
   // The token checked out as the owner's (src/oauth.ts), so there is one.
   const toolCtx = await toolContext(core, publicOrigin(request), core.owner!, {
     username,
     name,
     client,
     session,
+    signIn,
   });
   // A scene's held-back redraw finishes after the answer is sent.
   toolCtx.defer = defer;

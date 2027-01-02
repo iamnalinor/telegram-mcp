@@ -519,7 +519,7 @@ async function attempt(
     }
     if (row.status !== "active") {
       // A finished scene's last drawing may still be owed (Telegram asked for quiet then).
-      if (row.dirty) await drawOwed(ctx, row.id);
+      if (row.dirty) await drawLast(ctx, row.id);
       return { text: t.sceneOver };
     }
     // A redelivered update: this press was applied already.
@@ -643,10 +643,8 @@ async function attempt(
         return { text: t.sceneFailed };
       }
       const now = Date.now();
-      // The last drawing of a finished scene does not wait its second; Telegram's quiet it does.
-      const drawNow =
-        (patch.status !== undefined || now - row.edited_at >= EDIT_GAP_MS) &&
-        now >= row.quiet_until;
+      // The last drawing waits its second too: an edit still on its way would put the buttons back.
+      const drawNow = now - row.edited_at >= EDIT_GAP_MS && now >= row.quiet_until;
       patch.state = next.state;
       if (press) patch.last_query = press.query.id;
       if (drawNow) patch.edited_at = now;
@@ -965,9 +963,13 @@ async function recordError(
   });
 }
 
+/** How long an edit may be on its way: another sent sooner could reach Telegram before it. */
+const settleMs = () => Math.min(EDIT_GAP_MS, sceneTiming.redrawDelayMs);
+
 /** Draw what is owed, if nobody else is drawing it and Telegram allows it now. */
 async function drawOwed(ctx: SceneContext, sceneId: number): Promise<boolean> {
-  const row = await ctx.store.claimRedraw(sceneId, Date.now());
+  const now = Date.now();
+  const row = await ctx.store.claimRedraw(sceneId, now, now - settleMs());
   if (!row) return false;
   return (await redraw(ctx, row)) !== "later";
 }
@@ -987,7 +989,7 @@ function later(ctx: SceneContext, sceneId: number): void {
       if (!row?.dirty) return;
       const quiet = row.quiet_until - Date.now();
       if (quiet > QUIET_WAIT_MS) return;
-      wait = Math.max(0, quiet) + 50;
+      wait = Math.max(0, quiet, row.edited_at + settleMs() - Date.now()) + 50;
     }
   })().catch((error: unknown) =>
     console.error(
@@ -995,6 +997,11 @@ function later(ctx: SceneContext, sceneId: number): void {
     ),
   );
   if (ctx.defer) ctx.defer(work);
+}
+
+/** An ended scene's owed drawing: now, or a little later when an edit may still be on its way. */
+async function drawLast(ctx: SceneContext, sceneId: number): Promise<void> {
+  if (!(await drawOwed(ctx, sceneId))) later(ctx, sceneId);
 }
 
 /** How many ended scenes one revoke or stop-all redraws; the daily run takes the rest. */
@@ -1010,7 +1017,7 @@ const ENDED_DRAWS = 10;
 async function drawEnded(ctx: SceneContext, chatId?: number): Promise<void> {
   const work = (async () => {
     for (const scene of await ctx.store.undrawnScenesOf(ENDED_DRAWS, chatId)) {
-      await drawOwed(ctx, scene);
+      await drawLast(ctx, scene);
     }
   })().catch((error: unknown) =>
     console.error(JSON.stringify({ event: "scene_end_draw_failed", error: String(error) })),
@@ -1247,6 +1254,8 @@ export async function redefineScene(
     // Owed until it is settled: an isolate that dies in between leaves the old screen to be drawn again.
     const held: ScenePatch = { quiet_until: hold, edited_at: now, dirty: 1 };
     if (!(await ctx.store.commitScene(row.id, row.version, held))) continue;
+    // An edit sent just before the hold may still be on its way, and would land over the new screen.
+    if (now - row.edited_at < EDIT_GAP_MS) await sleep(settleMs());
     let outcome: Redrawn | "unconfirmed" = "drawn";
     let refused = "The scene kept changing under the update; the scene is as it was. Try again.";
     let at: SceneRow = { ...row, ...held, version: row.version + 1 };
@@ -1340,8 +1349,19 @@ export async function mergeState(
       ...(drawNow ? { edited_at: now } : { dirty: 1 }),
     };
     if (!(await ctx.store.commitScene(row.id, row.version, patch))) continue;
-    if (drawNow) await redraw(ctx, { ...changed, ...patch, version: row.version + 1 }, drawn);
-    else later(ctx, row.id);
+    if (!drawNow) {
+      later(ctx, row.id);
+      return null;
+    }
+    try {
+      await redraw(ctx, { ...changed, ...patch, version: row.version + 1 }, drawn);
+    } catch (error) {
+      // The state is written: only its drawing failed, and that is owed.
+      console.error(
+        JSON.stringify({ event: "scene_redraw_failed", scene: row.id, error: String(error) }),
+      );
+      later(ctx, row.id);
+    }
     return null;
   }
   return "The scene kept changing under the update; try again.";
@@ -1352,12 +1372,9 @@ export async function endScene(ctx: SceneContext, sceneId: number): Promise<bool
   const row = await ctx.store.getScene(sceneId);
   if (!row || row.status !== "active") return false;
   await ctx.store.finishScene(sceneId);
-  if (Date.now() < row.quiet_until) {
-    await ctx.store.markSceneDrawn(sceneId, { dirty: 1 });
-    later(ctx, sceneId);
-    return true;
-  }
-  await redraw(ctx, { ...row, status: "finished" });
+  await ctx.store.markSceneDrawn(sceneId, { dirty: 1 });
+  // Drawn from the row as it is now: a press may have been counted since it was read.
+  await drawLast(ctx, sceneId);
   return true;
 }
 

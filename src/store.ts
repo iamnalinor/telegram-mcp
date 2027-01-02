@@ -3623,15 +3623,18 @@ export class Store {
   /**
    * Take the owed redraw, in one statement: exactly one of those waiting gets
    * the row, with the edit's time already set, so a commit after it waits its
-   * second. Null when nothing is owed, or Telegram asked for quiet.
+   * second; one that read the row before must read it again. Null when nothing
+   * is owed, Telegram asked for quiet, or an edit was sent after `editedBefore`.
    */
-  async claimRedraw(id: number, now: number): Promise<SceneRow | null> {
+  async claimRedraw(id: number, now: number, editedBefore: number): Promise<SceneRow | null> {
     return this.db
       .prepare(
-        `UPDATE scenes SET dirty = 0, edited_at = ?2 WHERE id = ?1 AND dirty = 1 AND quiet_until <= ?2
+        `UPDATE scenes SET dirty = 0, edited_at = ?2, version = version + 1
+         WHERE id = ?1 AND dirty = 1 AND quiet_until <= ?2
+           AND edited_at <= ?3
          RETURNING *`,
       )
-      .bind(id, now)
+      .bind(id, now, editedBefore)
       .first<SceneRow>();
   }
 

@@ -72,7 +72,7 @@ describe("a scene's tails", () => {
     await daily();
     expect(status()).toBe("active"); // touched today
 
-    h.db.raw.exec(`UPDATE scenes SET updated = updated - 15 * 86400`);
+    h.db.raw.exec(`UPDATE scenes SET updated = updated - 15 * 86400, edited_at = 0`);
     await daily();
     expect(status()).toBe("finished");
     expect(h.telegram.called("editMessageText").at(-1)!.params.reply_markup).toEqual({

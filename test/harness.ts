@@ -18,6 +18,7 @@ import {
 import worker from "../src/index";
 import type { Env } from "../src/env";
 import { SqliteD1 } from "./sqlite-d1";
+import { refusal } from "./telegram-rules";
 
 const BOT_TOKEN = "123456:TEST-token_abcdefghijklmnopqrstuvwxyz";
 const BOT_ID = 123456;
@@ -35,6 +36,8 @@ type Handler = (params: Record<string, unknown>) => unknown;
 
 class FakeTelegram {
   calls: ApiCall[] = [];
+  /** Calls refused for their shape, as the real Telegram would. The code may swallow the error. */
+  refused: { method: string; why: string; params: Record<string, unknown> }[] = [];
   handlers = new Map<string, Handler>();
   members = new Map<string, string>(); // `${chat}:${user}` → status
   chats = new Map<number, Record<string, unknown>>();
@@ -118,6 +121,12 @@ class FakeTelegram {
     this.handlers.set("sendDice", (params) =>
       send(params, { dice: { emoji: params.emoji ?? "🎲", value: this.diceValue } }),
     );
+    this.handlers.set("sendLocation", (params) =>
+      send(params, { location: { latitude: params.latitude, longitude: params.longitude } }),
+    );
+    this.handlers.set("sendMediaGroup", (params) =>
+      (params.media as unknown[]).map(() => send(params)),
+    );
     this.handlers.set("stopPoll", () => ({ id: "x", question: "", options: [] }));
     this.handlers.set("setChatMemberTag", () => true);
     this.handlers.set("copyMessage", () => ({ message_id: this.nextId++ }));
@@ -186,6 +195,11 @@ class FakeTelegram {
     if (!handler)
       return Response.json({ ok: false, error_code: 404, description: `Not Found: ${method}` });
     try {
+      const why = refusal(method, params);
+      if (why) {
+        this.refused.push({ method, why, params });
+        throw new TgError(400, why);
+      }
       return Response.json({ ok: true, result: handler(params) });
     } catch (error) {
       if (error instanceof TgError)
@@ -247,7 +261,6 @@ export async function consentLink(
 }
 
 export class Harness {
-  db = new SqliteD1();
   telegram = new FakeTelegram();
   env: Env;
   waits: Promise<unknown>[] = [];
@@ -278,7 +291,10 @@ export class Harness {
   private messageIds = new Map<number, number>();
   private realFetch = globalThis.fetch;
 
-  constructor(vars: Partial<Env> = {}) {
+  constructor(
+    vars: Partial<Env> = {},
+    readonly db = new SqliteD1(),
+  ) {
     this.env = { BOT_TOKEN, DB: this.db.asD1(), RETENTION_DAYS: "14", ...vars };
     resetBotIdentity();
     resetWebhookCache();
@@ -332,6 +348,19 @@ export class Harness {
     }) as typeof fetch;
   }
 
+  /** The same bot and database as they are now, to take another way from here. Restore it first. */
+  fork(): Harness {
+    const copy = new Harness(this.env, this.db.fork());
+    copy.env.DB = copy.db.asD1();
+    for (const [id, chat] of this.telegram.chats) copy.telegram.chats.set(id, chat);
+    for (const [id, owner] of this.telegram.businessOwners)
+      copy.telegram.businessOwners.set(id, owner);
+    for (const [id, file] of this.telegram.files) copy.telegram.files.set(id, file);
+    copy.openaiAudioAnswer = this.openaiAudioAnswer;
+    copy.updateId = this.updateId;
+    return copy;
+  }
+
   restore(): void {
     globalThis.fetch = this.realFetch;
   }
@@ -381,7 +410,7 @@ export class Harness {
     update: Record<string, unknown>,
     options: { ip?: string; secret?: string } = {},
   ): Promise<Response> {
-    return this.fetch("/telegram", {
+    const response = await this.fetch("/telegram", {
       method: "POST",
       ip: options.ip ?? TELEGRAM_IP,
       headers: {
@@ -390,6 +419,13 @@ export class Harness {
       },
       body: JSON.stringify({ update_id: this.updateId++, ...update }),
     });
+    // A call made by answering the webhook: Telegram never says that it refused one.
+    if (response.headers.get("content-type")?.includes("json")) {
+      const { method, ...params } = await response.clone().json<Record<string, unknown>>();
+      const why = typeof method === "string" ? refusal(method, params) : null;
+      if (why) this.telegram.refused.push({ method: String(method), why, params });
+    }
+    return response;
   }
 
   nextMessageId(chatId: number): number {

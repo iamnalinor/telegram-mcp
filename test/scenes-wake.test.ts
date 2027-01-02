@@ -217,7 +217,7 @@ describe("nobody to wake", () => {
     const at = await create();
     const before = row(at.id).version;
     expect((await press(ALICE, at)).text).toBe("No assistant is connected, so nobody was woken.");
-    expect(row(at.id).version).toBe(before + 1);
+    expect(row(at.id).version).toBeGreaterThan(before);
     expect(JSON.parse(row(at.id).state)).toEqual({ n: 1 });
     expect(h.fires).toHaveLength(0);
   });
@@ -248,6 +248,7 @@ describe("the menu", () => {
       "active",
     );
 
+    h.db.raw.exec("UPDATE scenes SET edited_at = 0");
     const stopped = await menu(`m:ss:${at.id}`);
     expect(String(stopped!.text)).toContain("None running.");
     expect((h.db.raw.query("SELECT status FROM scenes").get() as { status: string }).status).toBe(

@@ -300,7 +300,9 @@ describe("reading and driving a scene", () => {
     it("draws what is still owed on a stale press or in the daily run", async () => {
       for (const by of ["press", "daily"]) {
         const id = idOf(await create(COUNTER));
-        h.db.raw.exec(`UPDATE scenes SET dirty = 1, state = '{"n":7,"who":null}' WHERE id = ${id}`);
+        h.db.raw.exec(
+          `UPDATE scenes SET dirty = 1, edited_at = 0, state = '{"n":7,"who":null}' WHERE id = ${id}`,
+        );
         if (by === "press") await press(BOB, id, `s:${id}:gone`);
         else {
           await worker.scheduled(
