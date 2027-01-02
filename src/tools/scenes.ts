@@ -14,8 +14,10 @@ import {
   applyEvent,
   endScene,
   loaded,
+  MessageBusy,
   MessageTaken,
   mergeState,
+  redefineScene,
   startGuestScene,
   startScene,
 } from "../bot/scenes";
@@ -90,6 +92,22 @@ async function ownScene(ctx: ToolContext, id: number): Promise<SceneRow> {
   const row = await ctx.store.getScene(id);
   if (!row) throw new ToolError(NO_SUCH);
   return row;
+}
+
+/** A scene's definition as written; one from before it was kept has its saved scene's, if any. */
+async function sourceOf(ctx: ToolContext, row: SceneRow): Promise<string> {
+  let source = row.source;
+  if (source === null && row.template_id !== null) {
+    const template = await ctx.store.getTemplateById(row.template_id);
+    const version = row.template_version ?? template?.version;
+    source =
+      template && version !== undefined && version !== template.version
+        ? await ctx.store.templateVersion(template.id, version)
+        : (template?.definition ?? null);
+  }
+  return source === null
+    ? "(not kept: the scene is older than that. Write it anew from its state and screen.)"
+    : JSON.stringify(JSON.parse(source), null, 2);
 }
 
 /** The chat a scene runs in, as memory knows it: the private chat, a group, or a guest call's chat. */
@@ -202,7 +220,7 @@ async function accessReport(
   const claim = await ctx.store.getClaudeChat(chat.chat_id);
   const refused = `other members get "This button is only for ${name}"`;
   if (!claim) return onlyUser(`The user's assistant does not answer here, so ${refused}`);
-  if (!claim.others) return onlyUser(`"Others too" is off here, so ${refused}`);
+  if (!claim.others) return onlyUser(`"Answer other members" is off here, so ${refused}`);
   const conditional = members.some((rule) => rule.who === "expr")
     ? " where the rule's `who` lets them"
     : "";
@@ -420,6 +438,7 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
               session,
               agent,
               compiled: scene,
+              source,
               state,
               template: saved.template,
             });
@@ -430,6 +449,7 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
                   "change that one with update_scene, or finish it first.",
               );
             }
+            if (error instanceof MessageBusy) throw new ToolError(error.message);
             throw error;
           }
           if (saved.template) await ctx.store.useTemplate(saved.template.id);
@@ -445,6 +465,7 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
           session,
           agent,
           compiled: scene,
+          source,
           state,
           template: saved.template,
           replyTo: args.reply_to,
@@ -473,6 +494,10 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
       inputSchema: z.object({
         scene: sceneArg,
         events_after: z.number().int().min(0).optional().describe("Only events after this number."),
+        definition: z
+          .boolean()
+          .optional()
+          .describe("Show its definition too, to change it with update_scene."),
       }),
       annotations: { readOnlyHint: true },
     },
@@ -493,14 +518,17 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
           ? `Started from saved scene ${JSON.stringify(template.name)}, version ` +
             `${row.template_version ?? template.version}.\n`
           : "";
+        const source = args.definition ? await sourceOf(ctx, row) : "";
         const body =
           `${saved}Title: ${row.title}\nYour note when you set it up: ${row.brief ?? "(none)"}\n` +
-          `State: ${stateText}\nEvents:\n${lines || "(none)"}`;
+          `State: ${stateText}\nEvents:\n${lines || "(none)"}` +
+          (source && `\nDefinition (the state above is the current one):\n${source}`);
         const fence = new Fence(ctx.user, [
           saved,
           row.title,
           row.brief ?? "",
           stateText,
+          source,
           ...contents,
         ]);
         return text(
@@ -517,8 +545,13 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Change a scene",
       description:
-        "As the scene's owner: merge fields into its state, fire one of its act:<name> rules (with arg), or " +
-        "finish it. Exactly one of state, act, finish. The message is redrawn. On a scene set up by a session, " +
+        "As the scene's owner: merge fields into its state, replace its definition (title, text, buttons, " +
+        "rules) while it runs, fire one of its act:<name> rules (with arg), or finish it. Exactly one of " +
+        "state, definition, act, finish; state may go with definition. The message is redrawn in place. To " +
+        "change a running scene, read its definition (get_scene with definition) and pass it whole, changed. " +
+        "State fields the scene has already keep their values, new ones start as defined, missing ones go. " +
+        "The scene is then yours: its wakes go to your `session`. Saved scenes stay as they were (save_scene " +
+        "changes those). On a scene set up by a session, " +
         "an act whose rule calls wake() runs only from that session (pass it as `session`) and wakes it. On a " +
         "scene with no session (one the user started from the menu, say), any act runs and its wake() only " +
         "logs.",
@@ -528,6 +561,10 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
           .record(z.string(), z.unknown())
           .optional()
           .describe("Fields to replace in the state."),
+        definition: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe("The whole new definition, as for create_scene."),
         act: z
           .object({ name: z.string().regex(/^[a-z0-9_]{1,16}$/), arg: z.unknown().optional() })
           .optional()
@@ -542,15 +579,55 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
       try {
         const row = await ownScene(ctx, args.scene);
         await requireMemory(ctx, await sceneChat(ctx, row.chat_id), args.memory_hash);
-        const given = [args.state, args.act, args.finish].filter((v) => v !== undefined).length;
-        if (given !== 1) throw new ToolError("Pass exactly one of state, act or finish.");
+        const given = [args.definition ?? args.state, args.act, args.finish].filter(
+          (v) => v !== undefined,
+        ).length;
+        if (given !== 1) {
+          throw new ToolError("Pass exactly one of state, definition, act or finish.");
+        }
         if (args.finish) {
           return text((await endScene(ctx, row.id)) ? "Finished." : "The scene was over already.");
+        }
+        if (args.definition) {
+          const definition = compiled(args.definition);
+          const session = callerSession(ctx, args.session);
+          // Before the change: a failure here must not hide that it was made.
+          const report = await accessReport(
+            ctx,
+            { kind: row.chat_id === ctx.owner.id ? "dm" : "group", chat_id: row.chat_id },
+            definition.compiled,
+            session,
+          );
+          const fields = (args.state ?? {}) as Record<string, Value>;
+          const dropped = Object.keys(loaded(row).state).filter(
+            (key) => !Object.hasOwn(definition.state, key),
+          );
+          const outcome = await redefineScene(ctx, row.id, {
+            ...definition,
+            source: args.definition,
+            fields,
+            session,
+          });
+          if ("refused" in outcome) throw new ToolError(outcome.refused);
+          return text(
+            `Scene ${row.id} runs the new definition and ` +
+              "is redrawn." +
+              (row.session_id && row.session_id !== session
+                ? session
+                  ? " It wakes this session now, not the one it belonged to."
+                  : " It no longer belongs to the session it had: pass session to have it wake you."
+                : "") +
+              (dropped.length ? ` Gone from its state: ${dropped.join(", ")}.` : "") +
+              (row.poll
+                ? " Its open poll goes on: votes count only if the new rules take them."
+                : "") +
+              `\n${report}`,
+          );
         }
         if (args.state) {
           const outcome = await mergeState(ctx, row.id, args.state as Record<string, Value>);
           if (outcome !== null) throw new ToolError(outcome);
-          return text("State updated and redrawn.");
+          return text("State updated.");
         }
         const act = args.act!;
         if (act.arg !== undefined && JSON.stringify(act.arg).length > ACT_ARG_BYTES) {

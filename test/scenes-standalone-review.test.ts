@@ -159,7 +159,7 @@ describe("act on a scene with no session", () => {
   it("runs on a scene the user started from the menu", async () => {
     await create();
     const started = await menu(startOf(await menu(`m:st:${templateId("guess")}:0`))!);
-    expect(started.note).toBe("Started: it is in this chat now.");
+    expect(started.note).toBe("Started — see the message below.");
     const id = (
       h.db.raw.query("SELECT id FROM scenes WHERE chat_id = ?").get(ALICE.id) as { id: number }
     ).id;
@@ -226,7 +226,7 @@ describe("nobody to wake, or nobody reachable now", () => {
       "Nobody can answer right now. Try again later.",
     );
     expect((await press({ ...ALICE, language_code: "ru" }, at, "hint")).text).toBe(
-      "Сейчас некому ответить. Попробуй позже.",
+      "Сейчас некому ответить. Попробуйте позже.",
     );
     expect(state(at.id)).toEqual({ n: 0, asked: 0 });
     expect(h.fires).toHaveLength(0);
@@ -319,11 +319,12 @@ describe("stopping every scene", () => {
   });
 
   it("the sign-out-everywhere question names it, in both languages", async () => {
+    await create();
     const en = await menu("m:out");
-    expect(en.text).toContain("Your scenes keep running after this");
+    expect(en.text).toContain("(1)");
     expect(data(en)).toContain("m:scx");
     const ru = await menu("m:out", { id: ALICE.id, language_code: "ru" });
-    expect(ru.text).toContain("Сцены после этого продолжат идти");
+    expect(ru.text).toContain("Идущие сцены (1) продолжатся");
     expect(ru.buttons.find((b) => b.callback_data === "m:scx")!.text).toBe(
       "■ Остановить все сцены",
     );
@@ -340,13 +341,13 @@ describe("the hub with many scenes", () => {
     for (let i = 0; i < 5; i++) await create({}, ALICE.id);
 
     const first = await menu("m:scn");
-    expect(first.text).toContain("Running: 25</b> · page 1 of 3");
+    expect(first.text).toContain("Running: 25 · page 1 of 3");
     expect(first.buttons.filter((b) => b.callback_data?.startsWith("m:sv:"))).toHaveLength(10);
     expect(data(first)).toContain("m:scn:1");
     expect(data(first)).not.toContain("m:scn:-1");
     expect(first.text.length).toBeLessThan(4096);
-    expect(first.text).toContain("W…");
-    expect(first.text).not.toContain(long);
+    const scene = first.buttons.find((b) => b.callback_data?.startsWith("m:sv:"))!;
+    expect(scene.text.length).toBeLessThan(64);
 
     const last = await menu("m:scn:2");
     expect(last.text).toContain("page 3 of 3");
@@ -444,7 +445,7 @@ describe("saved scenes in the menu", () => {
     expect(refused.text).toContain("version 2");
     expect(privateScenes()).toBe(0);
     const started = await menu(startOf(refused)!);
-    expect(started.note).toBe("Started: it is in this chat now.");
+    expect(started.note).toBe("Started — see the message below.");
     expect(privateScenes()).toBe(1);
     // A ▶ from before cards named their version is out of date too.
     expect((await menu(`m:sgo:${id}`)).note).toContain("changed since you opened it");
@@ -457,15 +458,15 @@ describe("saved scenes in the menu", () => {
     const go = startOf(await menu(`m:st:${id}:0`))!;
     const [one, two] = await Promise.all([menu(go), menu(go)]);
     expect([one.note, two.note].sort()).toEqual([
-      "It has been started since this card was shown (a second tap?). Press ▶ again for another one.",
-      "Started: it is in this chat now.",
+      "A scene has started since this screen was shown. Press again to start another.",
+      "Started — see the message below.",
     ]);
     expect(privateScenes()).toBe(1);
     // In turn, too: the second press shows the card again, whose ▶ starts another.
     const again = await menu(go);
-    expect(again.note).toContain("a second tap?");
+    expect(again.note).toContain("has started since this screen was shown");
     expect(again.text).toContain("started 2 times");
-    expect((await menu(startOf(again)!)).note).toBe("Started: it is in this chat now.");
+    expect((await menu(startOf(again)!)).note).toBe("Started — see the message below.");
     expect(privateScenes()).toBe(2);
   });
 

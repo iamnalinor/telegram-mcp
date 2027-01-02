@@ -16,7 +16,7 @@
 
 import { GUEST_BASE } from "./store";
 
-const SCHEMA_VERSION = 32;
+const SCHEMA_VERSION = 33;
 
 const MESSAGES_COLUMNS = `
     account_id INTEGER NOT NULL DEFAULT 0,
@@ -282,7 +282,8 @@ const SCHEMA: string[] = [
     timezone TEXT NOT NULL,
     next_at INTEGER,
     last_at INTEGER,
-    last_result TEXT
+    last_result TEXT,
+    proposed TEXT
   ) WITHOUT ROWID`,
   `CREATE INDEX IF NOT EXISTS scheduled_tasks_due ON scheduled_tasks (next_at)
     WHERE next_at IS NOT NULL`,
@@ -547,6 +548,7 @@ const SCHEMA: string[] = [
     title TEXT NOT NULL,
     brief TEXT,
     def TEXT NOT NULL,
+    source TEXT,
     state TEXT NOT NULL,
     version INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'active',
@@ -884,6 +886,13 @@ const UPGRADES: {
       "ALTER TABLE agent_sessions ADD COLUMN retired_at INTEGER",
       "ALTER TABLE agent_sessions ADD COLUMN heard_others INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE agent_sessions ADD COLUMN model TEXT",
+    ],
+  },
+  {
+    target: 33,
+    alter: [
+      "ALTER TABLE scenes ADD COLUMN source TEXT",
+      "ALTER TABLE scheduled_tasks ADD COLUMN proposed TEXT",
     ],
   },
 ];

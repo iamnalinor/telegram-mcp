@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { loadOpenAI } from "../agents/openai";
 import { randomId, sign, verify } from "../crypto";
-import { attachment, INLINE_TEXT_CHARS } from "../files";
+import { attachment, INLINE_TEXT_CHARS, linkStands } from "../files";
 import { Fence } from "../format";
 import { allow, clientIp, tooManyRequests } from "../limits";
 import { postMultipartStream } from "../multipart";
@@ -47,6 +47,8 @@ function audioFormat(name: string | null, mime: string | null) {
 interface TranscriptionUpload {
   user: number;
   version: number;
+  /** The sign-in it was handed to. */
+  signIn?: string;
   nonce: string;
   extension: string;
 }
@@ -69,6 +71,7 @@ async function uploadCommand(ctx: ToolContext, filename: string, version: number
     {
       user: ctx.owner.id,
       version,
+      signIn: ctx.signIn ?? undefined,
       nonce: randomId(),
       extension: format.extension,
     },
@@ -207,7 +210,9 @@ export async function handleTranscriptionUpload(
   if (!link) return plain("This transcription link is invalid or expired.", 403);
 
   const ctx = await contextFor();
-  if (!ctx || ctx.owner.id !== link.user) return plain("This transcription link was revoked.", 403);
+  if (!ctx || !(await linkStands(ctx, link.user, link.version, link.signIn))) {
+    return plain("This transcription link was revoked.", 403);
+  }
   const config = await transcriptionConfig(ctx);
   if (!config) return plain("OpenAI API transcription is unavailable.", 403);
   if (config.version !== link.version) return plain("This transcription link was revoked.", 403);

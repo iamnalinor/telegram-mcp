@@ -103,8 +103,10 @@ describe("setting the relay up", () => {
     expect((await poll(token)).status).toBe(200);
     expect(String((await press("m:rl"))!.text)).toContain("Online");
 
-    // A new command turns the old token off.
-    await relayToken();
+    // A new command turns the old token off, once confirmed.
+    await press("m:rlnew");
+    expect((await poll(token)).status).toBe(200);
+    await press("m:rlnewy");
     expect((await poll(token)).status).toBe(401);
   });
 });

@@ -12,52 +12,55 @@ For setup and examples, see the [Telegram MCP user guide](../README.md).
 
 ## MCP tools
 
-| Tool                  | What it does                                                               |
-| --------------------- | -------------------------------------------------------------------------- |
-| `send_message`        | Text to your private chat (default) or a group; Markdown, buttons, replies |
-|                       | — or a rich message (tables, headings, details), or for one member only    |
-| `ask_user`            | A question with answer buttons, then waits for the press or a typed reply  |
-| `wait_for_reply`      | Keep waiting for an answer to a message the bot sent                       |
-| `create_upload_url`   | One-time upload link: the file is sent when curl finishes                  |
-| `send_file`           | A small file passed inline (text or base64)                                |
-| `send_album`          | 2–10 photos/videos/documents as one album                                  |
-| `send_location`       | A map pin or venue                                                         |
-| `send_poll`           | A native poll or quiz                                                      |
-| `send_draft`          | A live preview of an answer being written (private chat)                   |
-| `send_widget`         | An interactive HTML widget inside a message (private chat)                 |
-| `set_widget_state`    | Change what a widget shows                                                 |
-| `send_chat_action`    | "typing…" before a slow send                                               |
-| `edit_message`        | Change the bot's message text or buttons, e.g. one progress message        |
-| `delete_message`      | Delete the bot's message (or yours, in the private chat)                   |
-| `pin_message`         | Pin or unpin                                                               |
-| `react`               | An emoji reaction instead of a reply                                       |
-| `forward_message`     | Copy a message (with its file) into another chat you can access            |
-| `send_as_user`        | In a personal chat, as you: text, or a file (inline or upload link)        |
-| `edit_as_user`        | Edit a message sent as you                                                 |
-| `delete_as_user`      | Delete a message sent as you                                               |
-| `mark_read`           | Mark a personal chat's latest message read (needs that permission)         |
-| `list_chats`          | Your chat, groups, personal chats (with permissions), topics, t.me links   |
-| `search_messages`     | Keywords, sender, time, files, topic, or only messages that tag the bot    |
-| `get_recent_messages` | Latest messages in a chat, or the window around one message                |
-| `get_message`         | One message in full, with its reply chain, button presses and reactions    |
-| `get_file`            | Download link for an attachment, and the content when small                |
-| `memory`              | Read and edit the [notes your assistants keep](../README.md#memory)        |
-|                       | — each write needs `if_version`; see [Owner and memory](#owner-and-memory) |
-| `list_sessions`       | Assistant sessions the bot knows of, and whether the relay is up           |
-| `message_session`     | Ask another session something, or hand it a request (needs the relay)      |
-| `wait_for_session`    | Keep waiting for that session's answer                                     |
-| `answer_session`      | Answer a session that asked you                                            |
-| `get_guest_call`      | Read a call from a chat the bot is not in                                  |
-| `answer_guest`        | Answer it, by editing the bot's one message there: text, buttons, media    |
-| `scene_guide`         | The scene language in brief, and ready scenes to adapt (see Scenes)        |
-| `create_scene`        | A message the bot runs by itself: state, screens, rules; or a dry run      |
-| `get_scene`           | A scene's state, its creator's note and its latest events                  |
-| `update_scene`        | Change a scene's state, fire one of its `act:` rules, or finish it         |
-| `wait_for_scene`      | Wait for the next event a scene logs or wakes the assistant with           |
-| `list_saved_scenes`   | Your saved scenes: every scene created is saved, to reuse or adapt         |
-| `get_saved_scene`     | A saved scene's definition, or one of its earlier versions                 |
-| `save_scene`          | Save a definition under a name, change a saved one (versioned), rename it  |
-| `delete_saved_scene`  | Delete a saved scene and its earlier versions                              |
+| Tool                    | What it does                                                                             |
+| ----------------------- | ---------------------------------------------------------------------------------------- |
+| `send_message`          | Text to your private chat (default) or a group; Markdown, buttons, replies               |
+|                         | — or a rich message (tables, headings, details), or for one member only                  |
+| `ask_user`              | A question with answer buttons, then waits for the press or a typed reply                |
+| `wait_for_reply`        | Keep waiting for an answer to a message the bot sent                                     |
+| `create_upload_url`     | One-time upload link: the file is sent when curl finishes                                |
+| `send_file`             | A small file passed inline (text or base64)                                              |
+| `send_album`            | 2–10 photos/videos/documents as one album                                                |
+| `send_location`         | A map pin or venue                                                                       |
+| `send_poll`             | A native poll or quiz                                                                    |
+| `send_draft`            | A live preview of an answer being written (private chat)                                 |
+| `send_widget`           | An interactive HTML widget inside a message (private chat)                               |
+| `set_widget_state`      | Change what a widget shows                                                               |
+| `send_chat_action`      | "typing…" before a slow send                                                             |
+| `edit_message`          | Change the bot's message text or buttons, e.g. one progress message                      |
+| `delete_message`        | Delete the bot's message (or yours, in the private chat)                                 |
+| `pin_message`           | Pin or unpin                                                                             |
+| `react`                 | An emoji reaction instead of a reply                                                     |
+| `forward_message`       | Copy a message (with its file) into another chat you can access                          |
+| `send_as_user`          | In a personal chat, as you: text, or a file (inline or upload link)                      |
+| `edit_as_user`          | Edit a message sent as you                                                               |
+| `delete_as_user`        | Delete a message sent as you                                                             |
+| `mark_read`             | Mark a personal chat's latest message read (needs that permission)                       |
+| `list_chats`            | Your chat, groups, personal chats (with permissions), topics, t.me links                 |
+| `search_messages`       | Keywords, sender, time, files, topic, or only messages that tag the bot                  |
+| `get_recent_messages`   | Latest messages in a chat, or the window around one message                              |
+| `get_message`           | One message in full, with its reply chain, button presses and reactions                  |
+| `get_file`              | Download link for an attachment, and the content when small                              |
+| `memory`                | Read and edit the [notes your assistants keep](../README.md#memory)                      |
+|                         | — each write needs `if_version`; see [Owner and memory](#owner-and-memory)               |
+| `list_sessions`         | Assistant sessions the bot knows of, and whether the relay is up                         |
+| `message_session`       | Ask another session something, or hand it a request (needs the relay)                    |
+| `wait_for_session`      | Keep waiting for that session's answer                                                   |
+| `answer_session`        | Answer a session that asked you                                                          |
+| `schedule_task`         | Create a recurring task the bot runs; most wait until you turn them on                   |
+| `list_scheduled_tasks`  | The recurring tasks, or one in full                                                      |
+| `update_scheduled_task` | Change a task's time, title or brief; most changes wait until you agree                  |
+| `get_guest_call`        | Read a call from a chat the bot is not in                                                |
+| `answer_guest`          | Answer it, by editing the bot's one message there: text, buttons, media                  |
+| `scene_guide`           | The scene language in brief, and ready scenes to adapt (see Scenes)                      |
+| `create_scene`          | A message the bot runs by itself: state, screens, rules; or a dry run                    |
+| `get_scene`             | A scene's state, its creator's note, its latest events and, on request, its definition   |
+| `update_scene`          | Change a running scene's state or definition, fire one of its `act:` rules, or finish it |
+| `wait_for_scene`        | Wait for the next event a scene logs or wakes the assistant with                         |
+| `list_saved_scenes`     | Your saved scenes: every scene created is saved, to reuse or adapt                       |
+| `get_saved_scene`       | A saved scene's definition, or one of its earlier versions                               |
+| `save_scene`            | Save a definition under a name, change a saved one (versioned), rename it                |
+| `delete_saved_scene`    | Delete a saved scene and its earlier versions                                            |
 
 Every send returns a `t.me` link the assistant can hand you. Buttons are recorded when pressed;
 reactions on the bot's messages are recorded too (in groups, that needs the bot to be an admin).
@@ -140,8 +143,8 @@ rules answer only you. Every press gets an answer: the rule's own, or why not ("
 seconds per person).
 
 **Waking the assistant.** A rule with `wake()` runs only if the wake may happen: it is your press,
-or the chat is a group where your assistant answers with «Others too» on; and a member's wake fits
-in the chat's hourly limit for others, which their tags and replies share. Where «Others too» is on,
+or the chat is a group where your assistant answers with “Answer other members” on; and a member's wake fits
+in the chat's hourly limit for others, which their tags and replies share. Where “Answer other members” is on,
 a session acting for others spends it too when its `update_scene` act wakes it. Your own presses are
 never limited. Otherwise the press is refused and nothing changes. When there is simply nobody to
 wake — no assistant set up and chosen, and no session behind the scene that anything set up
@@ -188,10 +191,10 @@ second tap, you get the card again. A scene started there is yours and
 has no session behind it: everything in it works with no assistant connected, and a `wake()` starts
 your assistant if one is set up, or else wakes nobody and says so. The 20-a-chat limit applies.
 
-**Ready-made games.** 🎬 Scenes also offers ❌⭕ Tic-tac-toe and ⚪⚫ Checkers, shipped with the bot
-(`src/scenes/games.ts`) in English and Russian and shown even with an empty library. ▶ starts one in
-your private chat as yours, like a saved scene, without adding it to your library; a second tap on
-the same card starts nothing, even one at the same moment, and neither does a start past 20 running
+**Ready-made games.** 🎬 Scenes also has ❌⭕ Tic-tac-toe and ⚪⚫ Checkers buttons, shipped with the
+bot (`src/scenes/games.ts`) in English and Russian and shown even with an empty library. One tap
+starts a game in your private chat as yours, like a saved scene, without adding it to your library; a second tap on
+the same button starts nothing, even one at the same moment, and neither does a start past 20 running
 scenes in the chat (one conditional insert checks both). Tic-tac-toe seats two (or one person on both seats, or you against
 🤖, which wins when it can, blocks when it must and otherwise takes the centre or a corner), lights
 up whose turn it is, the last move and the winning line, keeps a score and offers a rematch with
@@ -218,7 +221,7 @@ Worker's page, or the daily cron.
 
 What starts a session:
 
-- **Your private chat with the bot** (on once an assistant is set up; 💬 Here turns it off): every
+- **Your private chat with the bot** (on once an assistant is set up; 💬 Answer in this chat in 🤖 Assistant turns it off): every
   message, forwards too — commands aside, and an answer a waiting `ask_user` picks up. Where the
   session can take messages (Claude's with the relay) the day's messages, from 00:00 UTC, go
   to one session; otherwise each message starts its own. A message right after a start — a forward, then what to do with it — joins that
@@ -242,19 +245,19 @@ What starts a session:
   die, since Telegram lets the bot send nothing else there, and no reply, reaction or vote reaches
   it. Such a chat is connected like a group: the first call there by someone who may use the bot
   and has an assistant set up binds the chat to them. From then on their assistant answers there,
-  and other people's calls count only if they turn "Others too" on for that chat (🤖 Assistant →
-  🕊 Guest chats: others, their hourly limit, the log of starts, disconnect) — under the same rules
+  and other people's calls count only if they turn "👥 Answer other members" on for that chat (💬 Chats →
+  the chat: others, their hourly limit, the log of starts, 🔌 Unlink this chat) — under the same rules
   and limits as in a group. Calls go to that chat's session of the day or start one; a reply to the
   bot's message there goes to the chat's latest session. Everything else in that chat is a third
   party's, and what your assistant writes there is seen by everyone in it.
-- **Other members** of that group too, only if you turn on "Others too" — including messages posted
+- **Other members** of that group too, only if you turn on "Answer other members" — including messages posted
   as a channel or as the group, which always count as someone else's. The session helps them with
   what anyone could do on their own (answers, explanations, web search, talk about the chat). What is
   yours — connectors, data, memory, other chats, repositories, your account — and running code it
   uses for them only where your memory for the chat explicitly allows it; it declines the rest and
   tells you only on signs of abuse. It runs with your connectors, and with OpenAI a container with network, so that is a guard of
   instructions, not of access. Others are limited per chat: their new starts, their messages into sessions that run, and
-  their scene wakes all count, 20 an hour by default; the group's screen takes any limit from 1 to 500. Where «Others too» is on, a session that works for them spends it too: its scene wakes through `update_scene` act, and an OpenAI chat session's `start_task`. Sessions working for you spend nothing. Past it the bot reacts 😴 and tells you quietly, once an hour. Your own starts and messages
+  their scene wakes all count, 20 an hour by default; the group's screen takes any limit from 1 to 500. Where “Answer other members” is on, a session that works for them spends it too: its scene wakes through `update_scene` act, and an OpenAI chat session's `start_task`. Sessions working for you spend nothing. Past it the bot reacts 😴 and tells you quietly, once an hour. Your own starts and messages
   are never limited, and nothing is counted in your private chat with the bot (the provider's own limits still apply, and its 429 is reported as before).
   A reply of theirs to your assistant's message starts a new session too, told which session wrote
   it — under the same rules.
@@ -309,7 +312,7 @@ else's tag, or one their replies were passed into, counts as theirs. The receivi
 you; for anyone else it gives a short status answer, and more only where the chat's memory Trust
 allows that person. The label rests on the session id the sender gives: every assistant of yours
 signs in the same way, so a session talked round can name another's id. It narrows what a message
-can claim; it is not proof — keep "Others too" where you trust people.
+can claim; it is not proof — keep "Answer other members" where you trust people.
 
 Without a relay, or while it is down, everything works as before: a reply starts a new session that
 carries on, and the session tools say why another session cannot be reached. If the relay's Claude
@@ -396,7 +399,7 @@ next UTC day.
 
 **Added groups cost you**: anyone can add your bot to a busy group, and your account pays for the
 Worker requests its updates cause, even when nothing is stored. Use the switch at the bottom of
-**/start → Groups** to have the bot leave groups someone else adds.
+**/start → 💬 Chats** to have the bot leave groups someone else adds.
 
 If you outgrow it, the $5 Workers Paid plan includes 10M requests and 50M D1 row writes a month.
 Increasing `RETENTION_DAYS` uses more storage and can increase reads for the daily cleanup and
@@ -417,7 +420,7 @@ until `OWNER_USER_ID` is set. Once it is, the other accounts' data is deleted.
 
 **Groups added by someone else.** The bot stays silent and stores nothing. The owner gets a private
 message with who added it, a link to that message and **Connect** / **Leave** buttons. The switch at
-the bottom of **/start → Groups** makes the bot leave such groups silently instead. **Leave and
+the bottom of **/start → 💬 Chats** makes the bot leave such groups silently instead. **Leave and
 disconnect** on a connected group makes the bot leave it: stored messages stay readable until
 `RETENTION_DAYS` pass, and nothing can be sent there.
 

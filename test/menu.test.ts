@@ -50,10 +50,7 @@ describe("menu", () => {
     h.markConnected(ALICE);
     const reply = (await h.say(dm(ALICE), ALICE, "/start"))._reply as Reply;
     const data = buttons(reply.reply_markup).map((b) => b.callback_data);
-    expect(data).toContain("m:groups");
-    expect(data).toContain("m:add");
-    expect(data).toContain("m:personal");
-    expect(data).toContain("m:help");
+    expect(data).toEqual(["m:as", "m:groups", "m:st", "m:mem", "m:scn", "m:si", "m:help"]);
     expect(reply.reply_markup).not.toHaveProperty("keyboard");
   });
 
@@ -61,20 +58,51 @@ describe("menu", () => {
     await h.addBot(TEAM, ALICE);
     const list = await press(ALICE, "m:groups");
     expect(list!.message_id).toBe(77);
-    expect(String(list!.text)).toContain("Team chat");
-    expect(buttons(list!.reply_markup).map((b) => b.callback_data)).toContain(`m:g:${TEAM.id}`);
+    expect(buttons(list!.reply_markup)).toContainEqual({
+      text: "Team chat",
+      callback_data: `m:g:${TEAM.id}`,
+    });
 
     const group = await press(ALICE, `m:g:${TEAM.id}`, "q2");
     expect(String(group!.text)).toContain("Team chat");
     const data = buttons(group!.reply_markup).map((b) => b.callback_data);
     expect(data).toEqual([`m:gc:${TEAM.id}`, `m:mv:${TEAM.id}`, `m:rv:${TEAM.id}`, "m:groups"]);
 
-    const after = await press(ALICE, `m:rv:${TEAM.id}`, "q3");
-    expect(String(after!.text)).not.toContain("Team chat");
+    // Leaving asks first.
+    const ask = await press(ALICE, `m:rv:${TEAM.id}`, "q3");
+    expect(String(ask!.text)).toContain("Team chat");
+    expect(buttons(ask!.reply_markup).map((b) => b.callback_data)).toEqual([
+      `m:rvy:${TEAM.id}`,
+      `m:g:${TEAM.id}`,
+    ]);
+    expect(h.telegram.called("leaveChat")).toHaveLength(0);
+
+    const after = await press(ALICE, `m:rvy:${TEAM.id}`, "q4");
+    expect(JSON.stringify(after)).not.toContain("Team chat");
     // The bot left and the grant is marked; the history stays until retention.
     expect(h.telegram.called("leaveChat")).toHaveLength(1);
     const grant = h.db.raw.query("SELECT left_at FROM grants").get() as { left_at: number | null };
     expect(grant.left_at).not.toBeNull();
+  });
+
+  it("pages more than ten chats", async () => {
+    for (let i = 0; i < 12; i++) {
+      await h.addBot({ ...TEAM, id: TEAM.id - i, title: `Chat ${i}` }, ALICE);
+    }
+    const chats = (screen: Awaited<ReturnType<typeof press>>) =>
+      buttons(screen!.reply_markup).filter((b) => b.callback_data?.startsWith("m:g:"));
+    const turns = (screen: Awaited<ReturnType<typeof press>>) =>
+      buttons(screen!.reply_markup)
+        .map((b) => b.callback_data)
+        .filter((data) => data?.startsWith("m:groups"));
+    const first = await press(ALICE, "m:groups");
+    expect(String(first!.text)).toContain("page 1 of 2");
+    expect(chats(first)).toHaveLength(10);
+    expect(turns(first)).toEqual(["m:groups:1"]);
+    // A page past the end shows the last one.
+    const last = await press(ALICE, "m:groups:9", "q2");
+    expect(chats(last)).toHaveLength(2);
+    expect(turns(last)).toEqual(["m:groups:0"]);
   });
 
   it("the groups screen switches what happens when someone else adds the bot", async () => {
@@ -105,18 +133,34 @@ describe("menu", () => {
     ).toBe("notify");
   });
 
-  it("the add screen links to adding the bot to a group", async () => {
+  it("the chats screen links to adding the bot, from an old message's m:add too", async () => {
     h.markConnected(ALICE);
     const screen = await press(ALICE, "m:add");
+    expect(screen).toEqual(await press(ALICE, "m:groups", "q2"));
     const link = buttons(screen!.reply_markup).find((b) => b.url);
     expect(link!.url).toBe("https://t.me/test_mcp_bot?startgroup=connect");
     expect(String(screen!.text)).toContain("/connect@test_mcp_bot");
   });
 
+  it("personal chats have a screen of their own: how to connect them, or what is allowed", async () => {
+    h.markConnected(ALICE);
+    const off = await press(ALICE, "m:groups");
+    expect(buttons(off!.reply_markup).map((b) => b.text)).toContain(
+      "🔗 Personal chats: not connected",
+    );
+    expect(String((await press(ALICE, "m:personal", "q2"))!.text)).toContain("Add me in Telegram");
+    await h.businessConnect(ALICE, { can_reply: true });
+    const on = await press(ALICE, "m:groups", "q3");
+    expect(buttons(on!.reply_markup).map((b) => b.text)).toContain("🔗 Personal chats: connected");
+    const screen = String((await press(ALICE, "m:personal", "q4"))!.text);
+    expect(screen).toContain("✅ reply on your behalf");
+    expect(screen).toContain("🚫 mark messages as read");
+  });
+
   it("shows nothing to someone else and lets them revoke nothing", async () => {
     await h.addBot(TEAM, ALICE);
     expect(await press(BOB, `m:g:${TEAM.id}`)).toBeUndefined();
-    await press(BOB, `m:rv:${TEAM.id}`, "q2");
+    await press(BOB, `m:rvy:${TEAM.id}`, "q2");
     const grants = h.db.raw.query("SELECT COUNT(*) AS n FROM grants").get() as { n: number };
     expect(grants.n).toBe(1);
   });

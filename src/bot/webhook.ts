@@ -17,7 +17,7 @@
  * signed an assistant in. Everything else is read and dropped.
  */
 
-import { rightsOf } from "../access";
+import { rightsOf, shownRights } from "../access";
 import { nowSeconds, timingSafeEqual } from "../crypto";
 import { isOwner, ownerConnected } from "../context";
 import { holdsSecret } from "../secrets";
@@ -52,7 +52,6 @@ import { handleMemoryUndo, handleMenu, takeLimitAnswer } from "./menu";
 import { handleGuestPress, onGuestMessage } from "./guest";
 import { handleScenePress, sceneReaction, scenePoll, sceneReply, sceneVote } from "./scenes";
 import { handleSecret } from "./routine";
-import { takeScheduleAnswer } from "./schedules";
 import { maybeStart } from "./triggers";
 import { parseCommand, realReply, toStored, topicName, topicOf } from "./extract";
 import { texts } from "./texts";
@@ -173,10 +172,6 @@ async function onMessage(
   if (message.chat_shared) return handleChatShared(message);
 
   const command = parseCommand(message, ctx.bot);
-  if (!command) {
-    const schedule = await takeScheduleAnswer(ctx, message);
-    if (schedule) return schedule;
-  }
 
   // A number typed for the menu (a limit) is the bot's to take, never a task for Claude.
   if (message.chat.type === "private" && message.from && message.reply_to_message) {
@@ -243,8 +238,14 @@ async function notifyStranger(
           // A channel is no group to connect.
           ...(chat.type === "channel"
             ? []
-            : [{ text: t.buttonAddConnect, callback_data: `add:c:${chat.id}` }]),
-          { text: t.buttonAddLeave, callback_data: `add:l:${chat.id}` },
+            : [
+                {
+                  text: t.buttonAddConnect,
+                  callback_data: `add:c:${chat.id}`,
+                  style: "success" as const,
+                },
+              ]),
+          { text: t.buttonAddLeave, callback_data: `add:l:${chat.id}`, style: "danger" as const },
         ],
       ],
     },
@@ -491,9 +492,7 @@ async function onBusinessConnection(
   return say(
     t.business({
       changed,
-      reply: rights.can_reply === true,
-      read: rights.can_read_messages === true,
-      delete: rights.can_delete_sent_messages === true,
+      ...shownRights(rights),
       retention: ctx.config.retentionDays,
       signedIn: ownerConnected(ctx),
     }),

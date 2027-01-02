@@ -189,9 +189,14 @@ export interface ScheduledTask {
   next_at: number | null;
   last_at: number | null;
   last_result: string | null;
+  /** A change an assistant suggests and the owner has not agreed to: a ScheduleText as JSON. */
+  proposed: string | null;
 }
 
-export type ScheduleDetails = Pick<ScheduledTask, "title" | "brief" | "cron" | "timezone"> & {
+/** What a task does and when: the part an assistant writes. */
+export type ScheduleText = Pick<ScheduledTask, "title" | "brief" | "cron" | "timezone">;
+
+export type ScheduleDetails = ScheduleText & {
   next_at: number;
 };
 
@@ -492,6 +497,8 @@ export interface SceneRow {
   brief: string | null;
   /** JSON of the compiled definition. */
   def: string;
+  /** JSON of the definition as written, to change it from; null on scenes from before it was kept. */
+  source: string | null;
   /** JSON of the state. */
   state: string;
   version: number;
@@ -562,7 +569,17 @@ export interface SceneEventRow {
   woke: number;
 }
 
+/** A scene on a guest call's message has that one live message, which has no id. */
+export const GUEST_MESSAGES = JSON.stringify([{ id: 0, view: "main" }] satisfies SceneMessage[]);
+
 export interface ScenePatch {
+  title?: string;
+  brief?: string | null;
+  def?: string;
+  source?: string | null;
+  session_id?: string | null;
+  others_session_id?: string | null;
+  agent?: string | null;
   state?: string;
   view?: string;
   status?: "active" | "finished";
@@ -745,6 +762,7 @@ type NewScene = {
   title: string;
   brief: string | null;
   def: string;
+  source: string;
   state: string;
   template_id?: number | null;
   template_version?: number | null;
@@ -2079,8 +2097,9 @@ export class Store {
     return this.db.prepare("SELECT * FROM scheduled_tasks WHERE id = ?").bind(id).first();
   }
 
+  /** `next_at` null: saved paused. */
   async addScheduledTask(
-    task: ScheduleDetails & { id: string },
+    task: Omit<ScheduleDetails, "next_at"> & { id: string; next_at: number | null },
   ): Promise<"created" | "exists" | "deleted" | "full"> {
     const nonce = `schedule-deleted:${task.id}`;
     const now = nowSeconds();
@@ -2107,35 +2126,55 @@ export class Store {
     return status?.status ?? "full";
   }
 
-  async editScheduledTask(
-    task: ScheduleDetails & { id: string },
-    messageId: number,
-  ): Promise<boolean> {
-    const now = nowSeconds();
-    const nonce = `schedule-edit:${messageId}`;
-    const [updated] = await this.db.batch([
-      this.db
-        .prepare(
-          `UPDATE scheduled_tasks SET title = ?2, brief = ?3, cron = ?4, timezone = ?5,
-           next_at = CASE WHEN next_at IS NULL THEN NULL ELSE ?6 END WHERE id = ?1
-           AND NOT EXISTS (SELECT 1 FROM upload_nonces WHERE nonce = ?7 AND expires_at > ?8)`,
-        )
-        .bind(task.id, task.title, task.brief, task.cron, task.timezone, task.next_at, nonce, now),
-      this.db
-        .prepare(
-          `INSERT INTO upload_nonces (nonce, expires_at) VALUES (?, ?)
-          ON CONFLICT (nonce) DO NOTHING`,
-        )
-        .bind(nonce, now + DAY),
-    ]);
-    return (updated.meta.changes ?? 0) > 0;
-  }
-
   async setScheduledTaskNext(id: string, next: number | null): Promise<void> {
     await this.db
       .prepare("UPDATE scheduled_tasks SET next_at = ? WHERE id = ?")
       .bind(next, id)
       .run();
+  }
+
+  /** Turn a paused task on, if it still reads as the owner was shown it. */
+  async resumeScheduledTask(task: ScheduledTask, next: number): Promise<boolean> {
+    const result = await this.db
+      .prepare(
+        `UPDATE scheduled_tasks SET next_at = ?
+         WHERE id = ? AND next_at IS NULL AND title = ? AND brief = ? AND cron = ? AND timezone = ?`,
+      )
+      .bind(next, task.id, task.title, task.brief, task.cron, task.timezone)
+      .run();
+    return (result.meta.changes ?? 0) > 0;
+  }
+
+  /**
+   * Rewrite a task if it still reads as `from`, and drop the change suggested for it. A paused one
+   * stays paused; the next run moves only with the recurrence, so a run now due is not skipped.
+   */
+  changeScheduledTask(from: ScheduledTask, to: ScheduleDetails): Promise<ScheduledTask | null> {
+    return this.db
+      .prepare(
+        `UPDATE scheduled_tasks SET title = ?1, brief = ?2, cron = ?3, timezone = ?4, proposed = NULL,
+           next_at = CASE WHEN next_at IS NULL OR (cron = ?3 AND timezone = ?4) THEN next_at ELSE ?5 END
+         WHERE id = ?6 AND title = ?7 AND brief = ?8 AND cron = ?9 AND timezone = ?10
+           AND proposed IS ?11 RETURNING *`,
+      )
+      .bind(
+        ...[to.title, to.brief, to.cron, to.timezone, to.next_at],
+        ...[from.id, from.title, from.brief, from.cron, from.timezone, from.proposed],
+      )
+      .first<ScheduledTask>();
+  }
+
+  /** Keep a suggested change, or drop it (null), if the task still reads as `from`. */
+  async proposeScheduledTask(from: ScheduledTask, proposed: string | null): Promise<boolean> {
+    const result = await this.db
+      .prepare(
+        `UPDATE scheduled_tasks SET proposed = ?1
+         WHERE id = ?2 AND title = ?3 AND brief = ?4 AND cron = ?5 AND timezone = ?6
+           AND proposed IS ?7`,
+      )
+      .bind(proposed, from.id, from.title, from.brief, from.cron, from.timezone, from.proposed)
+      .run();
+    return (result.meta.changes ?? 0) > 0;
   }
 
   async deleteScheduledTask(id: string): Promise<void> {
@@ -2287,14 +2326,14 @@ export class Store {
     return !!row && row.cleanup_claim_at === null && row.retired_at === null;
   }
 
-  async trackClaudeSession(id: string): Promise<void> {
+  async trackClaudeSession(id: string, kind: "chat" | "scheduled" = "chat"): Promise<void> {
     await this.db
       .prepare(
         `INSERT INTO agent_sessions (id, provider, kind, created_at, last_activity_at)
-         VALUES (?1, 'claude', 'chat', ?2, ?2)
+         VALUES (?1, 'claude', ?3, ?2, ?2)
          ON CONFLICT (id) DO UPDATE SET last_activity_at = excluded.last_activity_at`,
       )
-      .bind(id, nowSeconds())
+      .bind(id, nowSeconds(), kind)
       .run();
   }
 
@@ -3101,21 +3140,24 @@ export class Store {
   }
 
   /**
-   * What answer_guest put on the call's message: its text, buttons and media.
-   * It replaces whatever a scene that ran there left.
+   * What answer_guest put on the call's message: its text, buttons and media. It replaces what the
+   * ended scene `over` left there. False when another scene took the message while Telegram was
+   * taking the answer: what it shows is that scene's.
    */
   async setGuestAnswer(
     id: number,
     answer: string,
-    shown: { buttons?: string | null; media?: string | null } = {},
-  ): Promise<void> {
-    await this.db
+    shown: { buttons?: string | null; media?: string | null },
+    over: number | null,
+  ): Promise<boolean> {
+    const result = await this.db
       .prepare(
-        `UPDATE guest_calls SET answer = ?, buttons = ?,
-           media = COALESCE(?, media), scene_id = NULL WHERE id = ?`,
+        `UPDATE guest_calls SET answer = ?, buttons = ?, media = COALESCE(?, media), scene_id = NULL
+         WHERE id = ? AND (scene_id IS NULL OR scene_id = ?)`,
       )
-      .bind(redactSecrets(answer), shown.buttons ?? null, shown.media ?? null, id)
+      .bind(redactSecrets(answer), shown.buttons ?? null, shown.media ?? null, id, over)
       .run();
+    return (result.meta.changes ?? 0) > 0;
   }
 
   /** The call whose message this is: a press on an inline message names nothing else. */
@@ -3428,8 +3470,8 @@ export class Store {
     const created = await this.db
       .prepare(
         `INSERT INTO scenes (chat_id, thread_id, owner_name, session_id, agent, title, brief,
-           def, state, template_id, template_version, inline_id, messages, created, updated)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+           def, source, state, template_id, template_version, inline_id, messages, created, updated)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          ${claim ? GUARD : ""} RETURNING id`,
       )
       .bind(
@@ -3441,6 +3483,7 @@ export class Store {
         row.title,
         row.brief,
         row.def,
+        row.source,
         row.state,
         row.template_id ?? null,
         row.template_version ?? null,
@@ -3478,7 +3521,21 @@ export class Store {
     return (result.meta.changes ?? 0) > 0;
   }
 
-  /** How the scene was drawn: no version change, nothing an event depends on. */
+  /** Let others draw a scene held until `hold` for a new definition; its screen is owed again. */
+  async releaseScene(id: number, hold: number): Promise<void> {
+    await this.db
+      .prepare(
+        `UPDATE scenes SET dirty = 1, quiet_until = CASE quiet_until WHEN ? THEN 0 ELSE quiet_until END
+         WHERE id = ?`,
+      )
+      .bind(hold, id)
+      .run();
+  }
+
+  /**
+   * How the scene was drawn: no version change, nothing an event depends on. Nothing of it concerns
+   * a scene that let its message go meanwhile.
+   */
   async markSceneDrawn(
     id: number,
     drawn: { dirty?: number; edited_at?: number; quiet_until?: number },
@@ -3487,7 +3544,8 @@ export class Store {
     if (!entries.length) return;
     await this.db
       .prepare(
-        `UPDATE scenes SET ${entries.map(([column]) => `${column} = ?`).join(", ")} WHERE id = ?`,
+        `UPDATE scenes SET ${entries.map(([column]) => `${column} = ?`).join(", ")}
+         WHERE id = ? AND messages != '[]'`,
       )
       .bind(...entries.map(([, value]) => value), id)
       .run();
@@ -3575,28 +3633,51 @@ export class Store {
   /**
    * Take the owed redraw, in one statement: exactly one of those waiting gets
    * the row, with the edit's time already set, so a commit after it waits its
-   * second. Null when nothing is owed, or Telegram asked for quiet.
+   * second; one that read the row before must read it again. Null when nothing
+   * is owed, Telegram asked for quiet, or an edit was sent after `editedBefore`.
+   * A hold for a new definition that ran out is over with it.
    */
-  async claimRedraw(id: number, now: number): Promise<SceneRow | null> {
+  async claimRedraw(id: number, now: number, editedBefore: number): Promise<SceneRow | null> {
     return this.db
       .prepare(
-        `UPDATE scenes SET dirty = 0, edited_at = ?2 WHERE id = ?1 AND dirty = 1 AND quiet_until <= ?2
+        `UPDATE scenes SET dirty = 0, edited_at = ?2, quiet_until = 0, version = version + 1
+         WHERE id = ?1 AND dirty = 1 AND quiet_until <= ?2
+           AND edited_at <= ?3
          RETURNING *`,
       )
-      .bind(id, now)
+      .bind(id, now, editedBefore)
       .first<SceneRow>();
   }
 
   /**
-   * Forget the drawing an ended scene still owes: something else replaced its
-   * message whole. False when nothing was owed (or the scene still runs).
+   * An ended scene lets its guest call's message go, for something else replaces it whole: with no
+   * message left, no drawing, owed now or later, reaches it. One replacement at a time, until
+   * `until` at most (an isolate may die): null while another is under way, or the scene still runs.
    */
-  async dropOwedRedraw(id: number): Promise<boolean> {
-    const result = await this.db
-      .prepare("UPDATE scenes SET dirty = 0 WHERE id = ? AND status != 'active' AND dirty = 1")
-      .bind(id)
+  letMessageGo(id: number, now: number, until: number): Promise<SceneRow | null> {
+    return this.db
+      .prepare(
+        `UPDATE scenes SET messages = '[]', dirty = 0, quiet_until = ?3, version = version + 1
+         WHERE id = ?1 AND status != 'active' AND (messages != '[]' OR quiet_until <= ?2)
+         RETURNING *`,
+      )
+      .bind(id, now, until)
+      .first<SceneRow>();
+  }
+
+  /**
+   * The replacement begun with `until` failed: the message is the scene's again, and owed its last
+   * drawing — unless something else has taken it since.
+   */
+  async takeMessageBack(id: number, until: number): Promise<void> {
+    await this.db
+      .prepare(
+        `UPDATE scenes SET messages = ?, dirty = 1, quiet_until = 0, version = version + 1
+         WHERE id = ? AND messages = '[]' AND quiet_until = ? AND EXISTS (SELECT 1 FROM guest_calls g
+           WHERE g.inline_message_id = scenes.inline_id AND g.scene_id = scenes.id)`,
+      )
+      .bind(GUEST_MESSAGES, id, until)
       .run();
-    return (result.meta.changes ?? 0) > 0;
   }
 
   /** A scene in use, though its state did not change: the daily cleanup must not end it. */
@@ -3638,10 +3719,10 @@ export class Store {
     return results.map((row) => row.id);
   }
 
-  /** Finished scenes whose last drawing is still owed (Telegram asked for quiet then). */
+  /** Scenes whose last drawing is still owed (Telegram asked for quiet then), finished ones first. */
   async undrawnScenes(limit: number): Promise<number[]> {
     const { results } = await this.db
-      .prepare("SELECT id FROM scenes WHERE status = 'finished' AND dirty = 1 LIMIT ?")
+      .prepare("SELECT id FROM scenes WHERE dirty = 1 ORDER BY status = 'active' LIMIT ?")
       .bind(limit)
       .all<{ id: number }>();
     return results.map((row) => row.id);
@@ -3673,12 +3754,27 @@ export class Store {
     ]);
   }
 
-  async finishScene(id: number): Promise<void> {
+  async finishScene(id: number, owed = false): Promise<void> {
     await this.db
       .prepare(
-        "UPDATE scenes SET status = 'finished', version = version + 1, updated = ? WHERE id = ? AND status = 'active'",
+        `UPDATE scenes SET status = 'finished', version = version + 1, updated = ?, dirty = max(dirty, ?)
+         WHERE id = ? AND status = 'active'`,
       )
-      .bind(nowSeconds(), id)
+      .bind(nowSeconds(), owed ? 1 : 0, id)
+      .run();
+  }
+
+  /**
+   * The scene's messages may show an older screen: they are to be drawn again.
+   * It counts as an edit, so that one on its way learns that another followed.
+   */
+  async oweRedraw(id: number, now: number): Promise<void> {
+    await this.db
+      .prepare(
+        `UPDATE scenes SET dirty = 1, edited_at = max(?, edited_at + 1), version = version + 1
+         WHERE id = ? AND messages != '[]'`,
+      )
+      .bind(now, id)
       .run();
   }
 
@@ -3713,12 +3809,20 @@ export class Store {
 
   /**
    * The session a scene's wakes go to, once a start made one: the owner's
-   * own, or (`others`) the one third parties' wakes go to.
+   * own, or (`others`) the one third parties' wakes go to. `scene` is as the
+   * start saw it: redefined or given another session since, it is left alone.
    */
-  async setSceneSession(id: number, sessionId: string, others: boolean): Promise<void> {
+  async setSceneSession(
+    scene: Pick<SceneRow, "id" | "def" | "session_id" | "others_session_id">,
+    sessionId: string,
+    others: boolean,
+  ): Promise<void> {
     await this.db
-      .prepare(`UPDATE scenes SET ${others ? "others_session_id" : "session_id"} = ? WHERE id = ?`)
-      .bind(sessionId, id)
+      .prepare(
+        `UPDATE scenes SET ${others ? "others_session_id" : "session_id"} = ?
+         WHERE id = ? AND def = ? AND session_id IS ? AND others_session_id IS ?`,
+      )
+      .bind(sessionId, scene.id, scene.def, scene.session_id, scene.others_session_id)
       .run();
   }
 

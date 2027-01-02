@@ -180,6 +180,15 @@ describe("oauth misuse", () => {
     expect(auth.status).toBe(400);
   });
 
+  it("speaks the browser's first language, when that is Russian", async () => {
+    const title = async (language: string) => {
+      const page = await h.fetch("/authorize", { headers: { "accept-language": language } });
+      return /<html lang="(\w+)">.*<title>(.*)<\/title>/s.exec(await page.text())!.slice(1);
+    };
+    expect(await title("ru-RU,ru;q=0.9,en;q=0.8")).toEqual(["ru", "Не удалось подключиться"]);
+    expect(await title("en-US,en;q=0.9,ru;q=0.8")).toEqual(["en", "Can't connect"]);
+  });
+
   it("asks before Telegram, naming who gets access", async () => {
     const auth = await h.fetch(
       `/authorize?${new URLSearchParams({ response_type: "code", client_id: "c", redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect", code_challenge: "abc" }).toString()}`,
@@ -188,7 +197,9 @@ describe("oauth misuse", () => {
     expect(auth.headers.get("x-frame-options")).toBe("DENY");
     const html = await auth.clone().text();
     expect(html).toContain("Connect ChatGPT to @test_mcp_bot?");
-    expect(html).toContain("error=access_denied");
+    // No way out but closing the tab: the page says when to go on, and how to undo it later.
+    expect(html).toContain("Continue only if you started connecting it yourself");
+    expect(html).toContain("Sign it out at any time");
     const { telegram, returnTo, cookie } = await consentLink(auth);
     expect(telegram.host).toBe("oauth.telegram.org");
     expect(cookie).toStartWith("__Host-tg-");
@@ -286,7 +297,7 @@ describe("login page", () => {
       'id="done"',
       'id="failed"',
       "telegram-widget.js",
-      "@test_mcp_bot",
+      '"bot":"test_mcp_bot"',
     ]) {
       expect(html).toContain(id);
     }

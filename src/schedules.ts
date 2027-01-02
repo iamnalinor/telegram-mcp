@@ -3,8 +3,8 @@ import { CronExpressionParser } from "cron-parser";
 import { activeProvider } from "./agents/route";
 import type { StartResult } from "./agents/types";
 import type { Base } from "./context";
-import { nowSeconds } from "./crypto";
-import type { ScheduledTask, ScheduleDetails } from "./store";
+import { bytesToHex, nowSeconds, sha256 } from "./crypto";
+import type { ScheduledTask, ScheduleDetails, ScheduleText } from "./store";
 
 export const ASSISTANT_SCHEDULE_CRON = "* * * * *";
 const MAX_LATENESS_SECONDS = 120;
@@ -35,7 +35,7 @@ function recurrence(cron: string, timezone: string, afterMs: number) {
   }
 }
 
-export function scheduleDetails(input: Omit<ScheduleDetails, "next_at">): ScheduleDetails {
+export function scheduleDetails(input: ScheduleText): ScheduleDetails {
   const title = input.title.trim();
   const brief = input.brief.trim();
   const cron = input.cron.trim().replace(/\s+/g, " ");
@@ -58,11 +58,25 @@ export function scheduleDetails(input: Omit<ScheduleDetails, "next_at">): Schedu
   };
 }
 
+/** Names a task's text in its "Turn on" button, so a press turns on only what its message showed. */
+export function taskKey(task: ScheduleText): Promise<string> {
+  return proposalKey(JSON.stringify([task.title, task.brief, task.cron, task.timezone]));
+}
+
+const sameTimes = (a: ScheduleText, b: ScheduleText) =>
+  a.cron === b.cron && a.timezone === b.timezone;
+
+/** Names one suggested change in its buttons, so a press agrees only to what its message showed. */
+export async function proposalKey(proposed: string): Promise<string> {
+  return bytesToHex(await sha256(proposed)).slice(0, 24);
+}
+
 export async function runScheduledTask(
   core: Pick<Base, "store" | "config">,
   holder: number,
   task: ScheduledTask,
   run: string,
+  stands?: () => Promise<boolean>,
 ): Promise<StartResult> {
   const provider = await activeProvider(core);
   if (!provider) return { ok: false, reason: "none", detail: "no provider chosen" };
@@ -73,7 +87,37 @@ export async function runScheduledTask(
     run,
     title: task.title,
     brief: task.brief,
+    stands,
   });
+}
+
+/**
+ * Start a run the sweep claimed, as the task reads now. Null when it is not to run: paused, deleted
+ * or moved to other times since, which the owner was told. That is asked again right before the
+ * request goes out, for a provider may take seconds to prepare it; a new text begins anew.
+ */
+async function startClaimed(
+  core: Base,
+  holder: number,
+  claimed: ScheduledTask,
+  due: number,
+): Promise<StartResult | null> {
+  const read = async () => {
+    const task = await core.store.scheduledTask(claimed.id);
+    return task && task.next_at !== null && sameTimes(task, claimed) ? task : null;
+  };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const task = await read();
+    if (!task) return null;
+    let stood = true;
+    const started = await runScheduledTask(core, holder, task, String(due), async () => {
+      const now = await read();
+      stood = now !== null && now.title === task.title && now.brief === task.brief;
+      return stood;
+    });
+    if (stood) return started;
+  }
+  return null;
 }
 
 export async function dispatchScheduledTasks(core: Base): Promise<void> {
@@ -106,12 +150,9 @@ export async function dispatchScheduledTasks(core: Base): Promise<void> {
       continue;
     }
     try {
-      const started = await runScheduledTask(core, holder, claimed, String(due));
-      await core.store.finishScheduledTask(
-        task.id,
-        due,
-        started.ok ? started.sessionId : `failed (${started.reason})`,
-      );
+      const started = await startClaimed(core, holder, task, due);
+      const result = started?.ok ? started.sessionId : started && `failed (${started.reason})`;
+      await core.store.finishScheduledTask(task.id, due, result ?? "missed");
     } catch (error) {
       await core.store.finishScheduledTask(task.id, due, "failed");
       console.error(

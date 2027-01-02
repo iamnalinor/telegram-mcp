@@ -44,13 +44,13 @@ describe("private chat", () => {
     expect(h.db.raw.query("SELECT COUNT(*) AS n FROM messages").get()).toEqual({ n: 0 });
   });
 
-  it("/start answers the owner with their id in the webhook reply, and storing starts", async () => {
+  it("/start answers the owner with the menu in the webhook reply, and storing starts", async () => {
     const before = await h.say(dm(ALICE), ALICE, "hello before start");
     const { access_token } = await h.connect(ALICE);
     const start = await h.say(dm(ALICE), ALICE, "/start");
     const reply = start._reply as { method: string; text: string };
     expect(reply.method).toBe("sendMessage");
-    expect(reply.text).toContain("<code>111</code>");
+    expect(reply.text).toContain("Nobody answers your messages yet");
     expect(reply.text).not.toContain(ORIGIN);
     await h.say(dm(ALICE), ALICE, "the report is in the drive");
 
@@ -232,7 +232,7 @@ describe("groups", () => {
 
     // It is gone from the owner's lists of groups.
     const groups = (await h.say(dm(ALICE), ALICE, "/groups"))._reply as { text: string };
-    expect(groups.text).toContain("No groups connected");
+    expect(groups.text).toContain("No groups yet");
   });
 
   it("get_file still reads an attachment from a group the bot has left", async () => {

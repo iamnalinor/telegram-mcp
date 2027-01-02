@@ -82,7 +82,16 @@ export type StartRequest =
     }
   | { kind: "guest"; call: number; by: "user" | "other"; continues: string | null }
   | { kind: "scene"; scene: number; seq: number; by: "user" | "other" | "session" }
-  | { kind: "scheduled"; task: string; run: string; title: string; brief: string; by: "user" }
+  | {
+      kind: "scheduled";
+      task: string;
+      run: string;
+      title: string;
+      brief: string;
+      by: "user";
+      /** Whether it is still to run: asked last of all, right before the start goes out. */
+      stands?: () => Promise<boolean>;
+    }
   /** A start from the bot's menu, to check the setup: it says in the private chat what it is. */
   | { kind: "test"; chat: number; message: number; language?: string | null };
 
@@ -104,6 +113,18 @@ export interface Failure {
   reason: StartFailure;
   retryAfter?: number;
   detail: string;
+}
+
+/** A scheduled start whose task was paused or changed while it was prepared. */
+export const CALLED_OFF = {
+  ok: false,
+  reason: "other",
+  detail: "the task was called off",
+} as const;
+
+/** Nothing else may be awaited between this and the request, or a pause could slip in. */
+export async function calledOff(request: StartRequest): Promise<boolean> {
+  return request.kind === "scheduled" && request.stands ? !(await request.stands()) : false;
 }
 
 export type StartResult =

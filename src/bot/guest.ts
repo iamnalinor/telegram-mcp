@@ -7,7 +7,7 @@
  * Such a chat is connected the way a group is: the owner's first call there,
  * once they have an assistant set up, turns Claude on in it, and from then on
  * their rules apply — their assistant answers, their own calls count as
- * theirs, and other people's count only where they turned "Others too" on for
+ * theirs, and other people's count only where they turned "Answer other members" on for
  * that chat, a few times an hour (see `claude_chats`). They see and change it
  * in the menu; once they turn it off, only their own call turns it on again.
  *
@@ -65,7 +65,7 @@ async function guestSay(
 /**
  * The chat's key and switch, turning Claude on there when it is the owner who
  * calls. Null when the call is to be dropped: the owner never turned it on
- * there (or has no assistant), or it is someone else's call and "Others too"
+ * there (or has no assistant), or it is someone else's call and "Answer other members"
  * is off.
  */
 async function holderOf(

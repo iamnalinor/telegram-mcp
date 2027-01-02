@@ -299,7 +299,7 @@ describe("tic-tac-toe", () => {
   it("speaks Russian", () => {
     const table = new Table(ticTacToe("ru"));
     table.play(ANN, "cell", 4);
-    expect(table.screen().plain).toContain("⭕ нажми на клетку, чтобы играть");
+    expect(table.screen().plain).toContain("⭕ нажмите на клетку, чтобы играть");
     table.play(BOB, "cell", 0);
     expect(table.press(BOB, "cell", 1)).toEqual({ ok: false, text: "Сейчас ходит Ann" });
   });
@@ -940,6 +940,6 @@ describe("chess", () => {
   it("speaks Russian", () => {
     const table = new Table(chess("ru"));
     expect(table.screen().text).toContain("Шахматы</b> · ход 1");
-    expect(table.screen().text).toContain("нажми на фигуру");
+    expect(table.screen().text).toContain("нажмите на фигуру");
   });
 });

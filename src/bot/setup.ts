@@ -33,9 +33,9 @@ export const WEBHOOK_PATH = "/telegram";
 
 // Only /start is advertised: the rest lives in its menu. Groups get no list at
 // all — /connect still works there, it just does not crowd the suggestions.
-const PRIVATE_COMMANDS = [{ command: "start", description: "Menu and your Telegram ID" }];
+const PRIVATE_COMMANDS = [{ command: "start", description: "Menu" }];
 
-const PRIVATE_COMMANDS_RU = [{ command: "start", description: "Меню и твой Telegram ID" }];
+const PRIVATE_COMMANDS_RU = [{ command: "start", description: "Меню" }];
 
 /** The last fingerprint this isolate registered, so a warm isolate skips even the D1 read. */
 let registered: string | undefined;

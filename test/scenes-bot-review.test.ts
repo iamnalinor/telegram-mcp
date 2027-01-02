@@ -279,7 +279,7 @@ describe("A4: failures after the commit", () => {
   it("a failure before the commit answers in the presser's language", async () => {
     const at = await create();
     hook("commitScene", () => () => Promise.reject(new Error("D1 down")));
-    expect((await press(CAROL, at, "add")).text).toBe("Не получилось, попробуй ещё раз.");
+    expect((await press(CAROL, at, "add")).text).toBe("Не получилось, попробуйте ещё раз.");
     expect(n(at.id)).toBe(0);
   });
 });
@@ -357,16 +357,18 @@ describe("A8: the deferred redraw's claim", () => {
     const store = new Store(h.db.asD1());
     const now = Date.now();
     const claims = await Promise.all([
-      store.claimRedraw(at.id, now),
-      store.claimRedraw(at.id, now),
+      store.claimRedraw(at.id, now, now),
+      store.claimRedraw(at.id, now, now),
     ]);
     expect(claims.filter(Boolean)).toHaveLength(1);
     expect(
       (h.db.raw.query("SELECT edited_at FROM scenes").get() as { edited_at: number }).edited_at,
     ).toBe(now);
-    // Not while Telegram asks for quiet.
+    // Not while another edit may be on its way, nor while Telegram asks for quiet.
+    h.db.raw.exec("UPDATE scenes SET dirty = 1");
+    expect(await store.claimRedraw(at.id, now, now - 1)).toBeNull();
     h.db.raw.exec(`UPDATE scenes SET dirty = 1, quiet_until = ${now + 60_000}`);
-    expect(await store.claimRedraw(at.id, now)).toBeNull();
+    expect(await store.claimRedraw(at.id, now, now)).toBeNull();
   });
 });
 
@@ -558,7 +560,7 @@ describe("races, made to happen", () => {
     overtake(3);
     expect((await press(BOB, at, "add")).text).toBe("That did not work. Try again.");
     overtake(3);
-    expect((await press(CAROL, at, "add")).text).toBe("Не получилось, попробуй ещё раз.");
+    expect((await press(CAROL, at, "add")).text).toBe("Не получилось, попробуйте ещё раз.");
     expect(n(at.id)).toBe(0);
   });
 });

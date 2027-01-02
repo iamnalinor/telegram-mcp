@@ -109,7 +109,7 @@ export async function botContext(
 /**
  * For the owner's assistants: MCP calls, and the links they were handed.
  * `profile`: how the owner is named in Telegram, which assistant is calling,
- * and the session its token is bound to, when the caller already has them.
+ * and the session its token is bound to and its sign-in, when the caller already has them.
  */
 export async function toolContext(
   core: Base,
@@ -120,6 +120,7 @@ export async function toolContext(
     name: string | null;
     client?: string | null;
     session?: string | null;
+    signIn?: string | null;
   } = {
     username: null,
     name: null,
@@ -134,6 +135,7 @@ export async function toolContext(
     user: { id: owner.id, username: profile.username, name: profile.name },
     client: profile.client ?? null,
     session: profile.session ?? null,
+    signIn: profile.signIn ?? null,
     bot: {
       id: me.id,
       username,

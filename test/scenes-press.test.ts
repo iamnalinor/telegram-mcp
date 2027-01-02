@@ -40,6 +40,7 @@ async function scene(definition: unknown): Promise<{ id: number; message: number
       session: null,
       agent: null,
       compiled,
+      source: definition,
       state,
     },
   );
@@ -174,7 +175,7 @@ describe("answers to a press", () => {
       "failed",
       async (lang) => press({ ...BOB, language_code: lang }, await scene(COUNTER), "bad"),
       "That did not work. Try again.",
-      "Не получилось, попробуй ещё раз.",
+      "Не получилось, попробуйте ещё раз.",
     ],
   ];
   for (const [name, act, en, ru] of cases) {
@@ -294,16 +295,16 @@ describe("concurrency and edits", () => {
     expect(String(made.at(-1)!.params.text)).toBe("n = 5");
   });
 
-  it("429 on an edit keeps the state and redraws on the next press", async () => {
+  it("a long 429 on an edit keeps the state and redraws on the next press", async () => {
     const at = await scene(COUNTER);
     h.db.raw.exec(`UPDATE scenes SET edited_at = 0 WHERE id = ${at.id}`);
     h.telegram.handlers.set("editMessageText", () => {
-      throw new TgError(429, "Too Many Requests: retry after 7", { retry_after: 7 });
+      throw new TgError(429, "Too Many Requests: retry after 60", { retry_after: 60 });
     });
     await press(BOB, at, "add");
     expect(state(at.id).n).toBe(1);
     expect(row(at.id).dirty).toBe(1);
-    expect(row(at.id).quiet_until).toBeGreaterThan(Date.now() + 5000);
+    expect(row(at.id).quiet_until).toBeGreaterThan(Date.now() + 50_000);
 
     h.telegram.handlers.set("editMessageText", () => true);
     h.db.raw.exec(`UPDATE scenes SET quiet_until = 0, edited_at = 0 WHERE id = ${at.id}`);

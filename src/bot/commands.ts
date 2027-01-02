@@ -3,7 +3,7 @@
  *
  *   /start, /help       the menu (src/bot/menu.ts)
  *   /connect            in a group: link the sender; in DM: how to do that
- *   /groups             connected groups, each with a Leave and disconnect button
+ *   /groups             the menu's 💬 Chats
  *   /disconnect         sign out every assistant connected with this account
  *
  * Answers go back as webhook replies where one call is enough.
@@ -16,16 +16,15 @@ import {
   displayName,
   type CallbackQuery,
   type ChatFullInfo,
-  type InlineKeyboardMarkup,
   type Message,
   type User,
 } from "../telegram/types";
 import { BOT_ACCOUNT } from "../store";
 import { notOwnerText, type BotContext, type WebhookReply } from "./context";
 import { topicOf, type Command } from "./extract";
-import { addToGroupUrl, mainScreen } from "./menu";
+import { addToGroupUrl, groupsScreen, mainScreen } from "./menu";
 import { revokeAccess, signOutAll } from "./scenes";
-import { formatDate, texts } from "./texts";
+import { texts } from "./texts";
 
 /** Answer in the same chat, in the same forum topic, as a reply in groups. */
 function replyTo(message: Message, text: string, extra: object = {}): WebhookReply {
@@ -69,7 +68,7 @@ export async function handleCommand(
         first_name: user.first_name,
         language: user.language_code,
       });
-      const screen = mainScreen(ctx, user);
+      const screen = await mainScreen(ctx, user);
       return replyTo(message, screen.text, { reply_markup: screen.reply_markup });
     }
 
@@ -82,8 +81,12 @@ export async function handleCommand(
         },
       });
 
-    case "groups":
-      return replyTo(message, ...(await groupsMessage(ctx, user)));
+    case "groups": {
+      const screen = ownerConnected(ctx)
+        ? await groupsScreen(ctx, user)
+        : await mainScreen(ctx, user);
+      return replyTo(message, screen.text, { reply_markup: screen.reply_markup });
+    }
 
     case "disconnect": {
       await signOutAll(ctx);
@@ -228,37 +231,7 @@ async function connectChat(ctx: BotContext, user: User, chatId: number): Promise
   });
 }
 
-async function groupsMessage(
-  ctx: BotContext,
-  user: User,
-): Promise<[string, { reply_markup?: InlineKeyboardMarkup }]> {
-  const t = texts(user.language_code);
-  const grants = await ctx.store.listGrants();
-  if (!grants.length) return [t.noGroups, {}];
-
-  const lines = grants.map((grant) =>
-    t.groupLine({
-      title: grant.title ?? String(grant.chat_id),
-      full: grant.visible_from === 0,
-      since: formatDate(grant.visible_from),
-    }),
-  );
-  return [
-    [t.groupsHeader, ...lines].join("\n"),
-    {
-      reply_markup: {
-        inline_keyboard: grants.map((grant) => [
-          {
-            text: t.revokeButton((grant.title ?? String(grant.chat_id)).slice(0, 40)),
-            callback_data: `rv:${grant.chat_id}`,
-          },
-        ]),
-      },
-    },
-  ];
-}
-
-/** Revoke buttons from /groups. */
+/** Revoke buttons of the list /groups sent before it became the menu's 💬 Chats. */
 export async function handleRevoke(
   ctx: BotContext,
   query: CallbackQuery,
@@ -271,14 +244,14 @@ export async function handleRevoke(
 
   // Refresh the list in place; the answer to the press rides on the webhook reply.
   if (query.message) {
-    const [text, extra] = await groupsMessage(ctx, query.from);
+    const screen = await groupsScreen(ctx, query.from);
     await ctx.api
       .call("editMessageText", {
         chat_id: query.message.chat.id,
         message_id: query.message.message_id,
-        text,
+        text: screen.text,
         parse_mode: "HTML",
-        reply_markup: extra.reply_markup ?? { inline_keyboard: [] },
+        reply_markup: screen.reply_markup,
       })
       .catch(() => undefined);
   }

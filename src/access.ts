@@ -59,6 +59,15 @@ export function rightsOf(row: BusinessRow): BusinessBotRights {
   }
 }
 
+/** The rights the owner is shown: what the assistant may do in their personal chats, besides reading. */
+export function shownRights(rights: BusinessBotRights) {
+  return {
+    reply: rights.can_reply === true,
+    read: rights.can_read_messages === true,
+    delete: rights.can_delete_sent_messages === true,
+  };
+}
+
 /** Where a Bot API call goes: the chat, and for a personal chat the connection it acts through. */
 export function telegramChat(chat: ChatView): {
   chat_id: number;

@@ -122,8 +122,7 @@ export type BlobKind =
   | "refresh"
   | "upload" // one-time file upload link
   | "file" // file download link
-  | "transcribe" // one-time audio transcription upload
-  | "schedule-editor"; // the bot's private schedule editor
+  | "transcribe"; // one-time audio transcription upload
 
 interface Envelope {
   k: BlobKind;

@@ -291,7 +291,7 @@ describe("guest mode", () => {
     expect(h.fires).toHaveLength(1);
 
     await press("m:gq");
-    expect(String(screen().text)).toContain("Friends");
+    expect(JSON.stringify(screen().reply_markup)).toContain("👻 Friends");
     await press("m:qo:1");
     expect(String(screen().text)).toContain("a guard of instructions, not of access");
     await press("m:qoy:1");
@@ -757,6 +757,8 @@ describe("what the second review found", () => {
     });
     expect(text).toContain("\nPersonal chats\n");
     expect(text).toContain("Anything you send there goes out as the user");
+    // Claude Code cuts long server instructions: what it must know stays near the top.
+    expect(text.slice(0, 2000)).toContain("schedule_task");
   });
 });
 

@@ -34,7 +34,14 @@ import type { RelayJob, Store } from "../store";
 import { payloadOf } from "./claude";
 import { modelFamily, resolveModel } from "./models";
 import { assistantPrompt, CODEX_PREAMBLE } from "./prompt";
-import { providerOf, type AgentContext, type Provider, type StartRequest } from "./types";
+import {
+  CALLED_OFF,
+  calledOff,
+  providerOf,
+  type AgentContext,
+  type Provider,
+  type StartRequest,
+} from "./types";
 
 export const SANDBOX_POLICIES = ["all", "others", "none"] as const;
 export type SandboxPolicy = (typeof SANDBOX_POLICIES)[number];
@@ -149,6 +156,10 @@ export const codex: Provider = {
     });
     if (!reserved) return { ok: false, reason: "other", detail: "session already exists" };
     const prompt = assistantPrompt(await username(ctx), CODEX_PREAMBLE);
+    if (await calledOff(request)) {
+      await ctx.store.dropReservedAgentSession(id);
+      return CALLED_OFF;
+    }
     await ctx.store.enqueueJob({
       id: `ask_${randomId(9)}`,
       target_session: id,

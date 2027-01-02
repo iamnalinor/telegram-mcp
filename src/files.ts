@@ -64,6 +64,8 @@ interface UploadBlob {
   ag?: string;
   /** Made for a personal chat, by send_as_user: such a link sends as the user, nothing else does. */
   p?: boolean;
+  /** The sign-in it was handed to. */
+  si?: string;
 }
 
 interface FileBlob {
@@ -74,6 +76,8 @@ interface FileBlob {
   /** One-based index and hash of the selected file. Older links name only the message. */
   a?: number;
   h?: string;
+  /** The sign-in it was handed to. */
+  si?: string;
 }
 
 type SelectedAttachment = StoredMessage & StoredAttachment;
@@ -103,6 +107,7 @@ export async function uploadLink(
       ss: options.session,
       ag: options.agent,
       p: chat.kind === "personal" || undefined,
+      si: ctx.signIn ?? undefined,
     },
     UPLOAD_TTL,
   );
@@ -124,6 +129,7 @@ export async function downloadLink(
       m: message.message_id,
       a: index,
       h: await sha256Base64Url(message.file_id),
+      si: ctx.signIn ?? undefined,
     },
     DOWNLOAD_TTL,
   );
@@ -139,13 +145,20 @@ function plain(body: string, status: number): Response {
 }
 
 /**
- * A link stops working the moment its user may no longer connect: not the
- * owner, or signed out with /disconnect (token version bumped).
+ * A link stops working the moment whoever it was handed to may no longer
+ * connect: not the owner, signed out everywhere (token version bumped), or
+ * that one sign-in ended.
  */
-async function stillValid(ctx: ToolContext, userId: number, version: number | undefined) {
+export async function linkStands(
+  ctx: ToolContext,
+  userId: number,
+  version: number | undefined,
+  signIn: string | undefined,
+): Promise<boolean> {
   if (!isOwner(ctx, userId)) return false;
-  const owner = await ctx.store.getOwner();
-  return (owner?.token_version ?? 0) === (version ?? 0);
+  const state = await ctx.store.tokenState(signIn ?? null);
+  if (signIn && state?.session_revoked !== 0) return false;
+  return (state?.token_version ?? 0) === (version ?? 0);
 }
 
 /** The owner's context; null while the deployment is unbound. */
@@ -167,7 +180,7 @@ export async function handleUpload(
   if (!link) return plain("This upload link is invalid or expired. Ask for a new one.", 403);
 
   const ctx = await contextFor();
-  if (!ctx || !(await stillValid(ctx, link.u, link.v))) {
+  if (!ctx || !(await linkStands(ctx, link.u, link.v, link.si))) {
     return plain("This upload link was revoked. Ask for a new one.", 403);
   }
   let chat: ChatView;
@@ -283,7 +296,7 @@ export async function handleDownload(
   if (!link) return plain("This download link is invalid or expired. Ask for a new one.", 403);
 
   const ctx = await contextFor();
-  if (!ctx || !(await stillValid(ctx, link.u, link.v))) {
+  if (!ctx || !(await linkStands(ctx, link.u, link.v, link.si))) {
     return plain("This download link was revoked. Ask for a new one.", 403);
   }
   let message: SelectedAttachment;

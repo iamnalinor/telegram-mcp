@@ -200,7 +200,7 @@ describe("memory in the menu and lifecycle", () => {
   it("lists, shows and deletes a chat's memory without a notice", async () => {
     await memory({ command: "create", chat: "me", text: "## Style\nshort" });
     const list = await menu("m:mem");
-    expect(String(list.text)).toContain("Chat with me");
+    expect(JSON.stringify(list.reply_markup)).toContain("Chat with me");
     const doc = await menu(`m:mv:${ALICE.id}`);
     expect(String(doc.text)).toContain("short");
     await menu(`m:md:${ALICE.id}`);
@@ -209,7 +209,7 @@ describe("memory in the menu and lifecycle", () => {
     expect(notices()).toHaveLength(1);
   });
 
-  it("shows private and general memory ahead of newer group memory", async () => {
+  it("shows general and private memory ahead of newer group memory", async () => {
     await h.addBot(TEAM, ALICE);
     await memory({ command: "create", chat: "me", text: "private" });
     await memory({ command: "create", chat: "general", text: "shared" });
@@ -221,11 +221,10 @@ describe("memory in the menu and lifecycle", () => {
     const list = await menu("m:mem");
     const rows = (list.reply_markup as { inline_keyboard: Button[][] }).inline_keyboard;
     expect(rows.slice(0, 3).map(([item]) => item.text)).toEqual([
-      "Chat with me",
       "General rules",
+      "Chat with me",
       TEAM.title,
     ]);
-    expect(String(list.text)).toMatch(/Chat with me[\s\S]*General rules[\s\S]*Team chat/);
   });
 
   it("sends memory as a file when escaping would make it too long to show", async () => {
@@ -458,7 +457,6 @@ describe("general rules", () => {
       return h.telegram.called("editMessageText").at(-1)!.params;
     };
     const list = await press1("m:mem");
-    expect(String(list.text)).toContain("General rules");
     const rows = (list.reply_markup as { inline_keyboard: Button[][] }).inline_keyboard;
     expect(rows.flat().map((b) => b.callback_data)).toContain("m:mv:0");
     expect(String((await press1("m:mv:0")).text)).toContain("Rule one");

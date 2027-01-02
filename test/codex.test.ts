@@ -183,12 +183,38 @@ describe("a start", () => {
     });
   });
 
+  it("a new install command asks first while a relay is in place", async () => {
+    const hash = () => h.db.raw.query("SELECT * FROM relays").all();
+    const before = hash();
+    for (const [ask, back] of [
+      ["cxnew", "cxsetup"],
+      ["rlnew", "rl"],
+    ]) {
+      const { screen } = await press(`m:${ask}`);
+      expect(String(screen!.text)).toContain("cut off at once");
+      expect(JSON.stringify(screen!.reply_markup)).toContain(`"m:${ask}y"`);
+      expect(JSON.stringify(screen!.reply_markup)).toContain(`"m:${back}"`);
+      expect(hash()).toEqual(before);
+    }
+    await press("m:cxnewy");
+    expect(sentTexts().at(-1)).toContain("RELAY_AGENT=codex bash");
+    expect(hash()).not.toEqual(before);
+  });
+
+  it("the sandbox and connection screens lead back to Codex", async () => {
+    for (const name of ["cxs", "cxsetup"]) {
+      const { screen } = await press(`m:${name}`);
+      expect(JSON.stringify(screen!.reply_markup)).toContain('"m:cx"');
+    }
+    expect(String((await press("m:cxs")).screen!.text)).toContain("<b>Sandbox</b>");
+  });
+
   it("takes the model picked in the menu", async () => {
     let { screen } = await press("m:cxm");
     expect(JSON.stringify(screen!.reply_markup)).toContain("✓ Codex's default");
     await press("m:cxn:1");
     ({ screen } = await press("m:cx"));
-    expect(String(screen!.text)).toContain("Model: <code>sol</code>");
+    expect(JSON.stringify(screen!.reply_markup)).toContain("Model: sol");
     await h.say(dm(ALICE), ALICE, "plan my week");
     expect((await poll(undefined, "gpt-6.2-sol,gpt-6.10-sol,gpt-7-sol-preview"))[0].model).toBe(
       "gpt-6.10-sol",
@@ -582,9 +608,11 @@ describe("switching providers", () => {
     h.db.raw.exec("UPDATE relays SET runners = 'claude'");
     const { response, screen } = await press("m:ap:codex");
     expect((await response.json<{ text?: string }>()).text).toBe("Set Codex up first.");
-    expect(String(screen!.text)).toContain("✓ Codex");
-    const codex = await press("m:cx");
-    expect(String(codex.screen!.text)).toContain("it serves Claude");
+    // Codex's own screen, where the way to set it up is.
+    expect(String(screen!.text)).toContain("it serves Claude");
+    expect(JSON.stringify((await press("m:as")).screen!.reply_markup)).toContain(
+      "⚙️ Codex · answers",
+    );
   });
 
   it("removing Codex leaves the OpenAI sign-in alone and fails what was queued", async () => {

@@ -1013,13 +1013,13 @@ describe("switching providers", () => {
   it("switches in the menu, keeping the other's settings", async () => {
     let screen = await press("m:as");
     // Nothing is chosen until the user sets one up: no assistant is the default.
-    expect(String(screen!.text)).toContain("Nothing answers yet");
+    expect(String(screen!.text)).toContain("Nobody answers your messages yet");
     expect(String(screen!.text)).not.toContain("✓");
     const rows = (screen!.reply_markup as { inline_keyboard: Button[][] }).inline_keyboard;
     expect(rows.slice(0, 3).map((row) => row.map((b) => b.callback_data))).toEqual([
-      ["m:ap:claude", "m:cl"],
-      ["m:ap:codex", "m:cx"],
-      ["m:ap:openai", "m:oa"],
+      ["m:cl"],
+      ["m:cx"],
+      ["m:oa"],
     ]);
     const response = await h.update({
       callback_query: {
@@ -1055,10 +1055,10 @@ describe("switching providers", () => {
     expect(picks.map((b) => b.text)).toContain("✓ terra");
     await press("m:oan:chat:2");
     screen = await press("m:oa");
-    expect(String(screen!.text)).toContain("Chat: <code>astra</code>");
+    expect(JSON.stringify(screen!.reply_markup)).toContain("Chat: astra");
     await h.say(dm(ALICE), ALICE, `sk-svcacct-${"c".repeat(40)}`);
     screen = await press("m:oa");
-    expect(String(screen!.text)).toContain("Chat: <code>astra</code>");
+    expect(JSON.stringify(screen!.reply_markup)).toContain("Chat: astra");
 
     // Removing one that does not answer leaves the choice alone.
     await press("m:oadel");
