@@ -241,8 +241,8 @@ async function memoryListScreen(ctx: BotContext, user: User): Promise<Screen> {
   const t = texts(user.language_code);
   const docs = await ctx.store.listMemory();
   const priority = (chatId: number) => {
-    if (chatId === user.id) return 0;
-    if (chatId === GENERAL_CHAT) return 1;
+    if (chatId === GENERAL_CHAT) return 0;
+    if (chatId === user.id) return 1;
     return 2;
   };
   docs.sort((a, b) => priority(a.chat_id) - priority(b.chat_id));

@@ -209,7 +209,7 @@ describe("memory in the menu and lifecycle", () => {
     expect(notices()).toHaveLength(1);
   });
 
-  it("shows private and general memory ahead of newer group memory", async () => {
+  it("shows general and private memory ahead of newer group memory", async () => {
     await h.addBot(TEAM, ALICE);
     await memory({ command: "create", chat: "me", text: "private" });
     await memory({ command: "create", chat: "general", text: "shared" });
@@ -221,8 +221,8 @@ describe("memory in the menu and lifecycle", () => {
     const list = await menu("m:mem");
     const rows = (list.reply_markup as { inline_keyboard: Button[][] }).inline_keyboard;
     expect(rows.slice(0, 3).map(([item]) => item.text)).toEqual([
-      "Chat with me",
       "General rules",
+      "Chat with me",
       TEAM.title,
     ]);
   });
