@@ -561,6 +561,24 @@ describe("reading and driving a scene", () => {
     });
     expect((await press(BOB, id, `s:${id}:add`)).text).toBe("This scene is over.");
   });
+
+  it("finishes even if Telegram cannot be reached, and takes the buttons off later", async () => {
+    const id = idOf(await create(COUNTER));
+    h.db.raw.exec("UPDATE scenes SET edited_at = 0");
+    let calls = 0;
+    h.telegram.handlers.set("editMessageText", () => {
+      if (++calls === 1) throw new Error("network");
+      return true;
+    });
+    const finished = await h.tool(alice, "update_scene", { scene: id, finish: true });
+    expect(finished).toMatchObject({ text: "Finished.", isError: false });
+    await Promise.allSettled(h.waits);
+    expect(calls).toBe(2);
+    expect(h.db.raw.query("SELECT status, dirty FROM scenes").get()).toEqual({
+      status: "finished",
+      dirty: 0,
+    });
+  });
 });
 
 describe("the guide", () => {

@@ -287,10 +287,16 @@ export async function startScene(
     await ctx.store.deleteScene(id);
     throw error;
   }
-  await ctx.store.commitScene(id, scene.version, {
-    messages: JSON.stringify([{ id: message.message_id, view: "main" }]),
+  const main = { id: message.message_id, view: "main" };
+  const kept = await ctx.store.commitScene(id, scene.version, {
+    messages: JSON.stringify([main]),
     edited_at: Date.now(),
   });
+  // Ended while its message was being sent: the message loses its buttons all the same.
+  if (!kept && (await ctx.store.addLiveMessage(id, main, 1))) {
+    await ctx.store.oweRedraw(id, Date.now());
+    later(ctx, id);
+  }
   return { id, message };
 }
 
@@ -656,6 +662,7 @@ async function attempt(
         else later(ctx, row.id);
       } catch (error) {
         await afterCommit(ctx, current, event.user, error);
+        later(ctx, row.id);
       }
     } else if (row.updated < nowSeconds() - TOUCH_AFTER) {
       await ctx.store.touchScene(row.id);
@@ -852,6 +859,8 @@ class Outbox {
               .catch(() => undefined);
             return refuse(`a scene has at most ${LIVE_MESSAGES} live messages`);
           }
+          // Drawn or ended since, without this message.
+          await reconcile(this.ctx, this.row);
           return;
         }
         // Sent as written: a member's name in it must not become markup.
@@ -971,7 +980,8 @@ async function drawOwed(ctx: SceneContext, sceneId: number): Promise<boolean> {
   const now = Date.now();
   const row = await ctx.store.claimRedraw(sceneId, now, now - settleMs());
   if (!row) return false;
-  return (await redraw(ctx, row)) !== "later";
+  // Whatever the messages are known to show: an edit may have landed out of its turn.
+  return (await redraw(ctx, row, undefined, true)) !== "later";
 }
 
 /**
@@ -1001,7 +1011,14 @@ function later(ctx: SceneContext, sceneId: number): void {
 
 /** An ended scene's owed drawing: now, or a little later when an edit may still be on its way. */
 async function drawLast(ctx: SceneContext, sceneId: number): Promise<void> {
-  if (!(await drawOwed(ctx, sceneId))) later(ctx, sceneId);
+  // The scene has ended whatever becomes of its drawing.
+  const drawn = await drawOwed(ctx, sceneId).catch((error: unknown) => {
+    console.error(
+      JSON.stringify({ event: "scene_redraw_failed", scene: sceneId, error: String(error) }),
+    );
+    return false;
+  });
+  if (!drawn) later(ctx, sceneId);
 }
 
 /** How many ended scenes one revoke or stop-all redraws; the daily run takes the rest. */
@@ -1072,12 +1089,41 @@ export async function drawUndrawn(ctx: SceneContext, sceneId: number): Promise<v
 type Redrawn = "drawn" | "later" | "gone" | "refused";
 
 /**
+ * Edits can take longer than the gap between them, and then land in any order. So whoever sent some
+ * looks, once Telegram has answered, whether others followed: if the scene has moved on, or a new
+ * definition is being drawn, its messages may show `row`'s old screen and are drawn again.
+ */
+async function reconcile(ctx: SceneContext, row: SceneRow): Promise<void> {
+  const current = await ctx.store.getScene(row.id);
+  if (!current || current.edited_at === row.edited_at) return;
+  const same = (["def", "state", "view", "status"] as const).every(
+    (key) => current[key] === row[key],
+  );
+  const held = current.dirty === 1 && current.quiet_until > Date.now();
+  if (same && !held) return;
+  await ctx.store.oweRedraw(row.id, Date.now());
+  later(ctx, row.id);
+}
+
+/** Draw the scene (see `draw`), and again if that may have undone a later drawing. */
+async function redraw(
+  ctx: SceneContext,
+  row: SceneRow,
+  drawn?: Map<string, Rendered>,
+  always = false,
+): Promise<Redrawn> {
+  const outcome = await draw(ctx, row, drawn, always);
+  if (outcome !== "gone") await reconcile(ctx, row);
+  return outcome;
+}
+
+/**
  * Bring every live message of the scene up to its state, editing only those
  * whose text or buttons changed since they were last drawn. A finished scene
  * loses its buttons. `drawn`: the screens, when the caller rendered them already.
  * `always`: edit even what looks the same, as plain text does in another format.
  */
-async function redraw(
+async function draw(
   ctx: SceneContext,
   row: SceneRow,
   drawn?: Map<string, Rendered>,
@@ -1262,7 +1308,7 @@ export async function redefineScene(
     let next = first;
     for (let pass = 0; pass < ATTEMPTS; pass++) {
       try {
-        outcome = await redraw(ctx, { ...at, ...next.patch }, next.drawn, true);
+        outcome = await draw(ctx, { ...at, ...next.patch }, next.drawn, true);
       } catch (error) {
         console.error(
           JSON.stringify({ event: "scene_redraw_failed", scene: row.id, error: String(error) }),
@@ -1281,7 +1327,12 @@ export async function redefineScene(
       // The hold ran out, and something else may have drawn since.
       if (current.quiet_until !== hold) break;
       if (current.version === at.version && current.messages === at.messages) {
-        const settled: ScenePatch = { ...next.patch, quiet_until: 0, dirty: 0 };
+        const settled: ScenePatch = {
+          ...next.patch,
+          edited_at: Date.now(),
+          quiet_until: 0,
+          dirty: 0,
+        };
         if (await ctx.store.commitScene(row.id, at.version, settled)) return { done: true };
       }
       // Used meanwhile: Telegram has to take the screen of what it holds now, too.
@@ -1371,8 +1422,7 @@ export async function mergeState(
 export async function endScene(ctx: SceneContext, sceneId: number): Promise<boolean> {
   const row = await ctx.store.getScene(sceneId);
   if (!row || row.status !== "active") return false;
-  await ctx.store.finishScene(sceneId);
-  await ctx.store.markSceneDrawn(sceneId, { dirty: 1 });
+  await ctx.store.finishScene(sceneId, true);
   // Drawn from the row as it is now: a press may have been counted since it was read.
   await drawLast(ctx, sceneId);
   return true;

@@ -69,6 +69,26 @@ const dataOf = (method: string, row: number, column: number) =>
 
 const count = (sql: string) => (h.db.raw.query(sql).get() as { n: number }).n;
 
+/** What the inline message shows: edits land one by one, the first of them only after `land()`. */
+function slowFirstEdit() {
+  const handle = h.telegram.handle.bind(h.telegram);
+  const gate = Promise.withResolvers<undefined>();
+  const landed: Record<string, unknown>[] = [];
+  let first = true;
+  h.telegram.handlers.set("editMessageText", (params) => {
+    landed.push(params);
+    return true;
+  });
+  h.telegram.handle = async (request) => {
+    if (request.url.endsWith("/editMessageText") && first) {
+      first = false;
+      await gate.promise;
+    }
+    return handle(request);
+  };
+  return { landed, land: () => gate.resolve(undefined) };
+}
+
 describe("answer_guest: buttons", () => {
   it("puts buttons on the bot's message and records who pressed them", async () => {
     await call(ALICE, `${BOT} lunch?`);
@@ -593,5 +613,32 @@ describe("scenes on a guest call's message: edges", () => {
       .filter((c) => c.params.inline_message_id === "inline-1")
       .at(-1)!.params;
     expect(off.reply_markup).toEqual({ inline_keyboard: [] });
+  });
+});
+
+describe("a scene on a guest call's message", () => {
+  it("loses its buttons in the end even if an earlier edit lands after the last", async () => {
+    await call(ALICE, `${BOT} a counter`);
+    const definition = {
+      title: "Counter",
+      state: { n: 0 },
+      view: { text: "n = {n}", buttons: [[{ text: "+1", press: "add" }]] },
+      rules: [{ on: "press:add", do: ["n += 1"] }],
+    };
+    const started = await h.tool(alice, "create_scene", { guest_call: 1, definition });
+    const scene = Number(/Scene (\d+)/.exec(started.text)![1]);
+    h.db.raw.exec("UPDATE scenes SET edited_at = 0");
+    const { landed, land } = slowFirstEdit();
+    const pressed = pressInline(BOB, `s:${scene}:add`);
+    while (count("SELECT state ->> 'n' AS n FROM scenes") < 1) await Bun.sleep(1);
+    await Bun.sleep(30);
+    const finished = h.tool(alice, "update_scene", { scene, finish: true });
+    while (!landed.length) await Bun.sleep(1);
+    land();
+    await Promise.all([pressed, finished]);
+    await Promise.allSettled(h.waits);
+    expect(landed.length).toBeGreaterThan(2);
+    expect(landed[1].reply_markup).not.toEqual({ inline_keyboard: [] });
+    expect(landed.at(-1)).toMatchObject({ text: "n = 1", reply_markup: { inline_keyboard: [] } });
   });
 });

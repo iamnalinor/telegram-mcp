@@ -2130,14 +2130,14 @@ export class Store {
       .run();
   }
 
-  /** Turn a paused task on, if `next` still follows from its recurrence. */
+  /** Turn a paused task on, if it still reads as the owner was shown it. */
   async resumeScheduledTask(task: ScheduledTask, next: number): Promise<boolean> {
     const result = await this.db
       .prepare(
         `UPDATE scheduled_tasks SET next_at = ?
-         WHERE id = ? AND next_at IS NULL AND cron = ? AND timezone = ?`,
+         WHERE id = ? AND next_at IS NULL AND title = ? AND brief = ? AND cron = ? AND timezone = ?`,
       )
-      .bind(next, task.id, task.cron, task.timezone)
+      .bind(next, task.id, task.title, task.brief, task.cron, task.timezone)
       .run();
     return (result.meta.changes ?? 0) > 0;
   }
@@ -3724,12 +3724,27 @@ export class Store {
     ]);
   }
 
-  async finishScene(id: number): Promise<void> {
+  async finishScene(id: number, owed = false): Promise<void> {
     await this.db
       .prepare(
-        "UPDATE scenes SET status = 'finished', version = version + 1, updated = ? WHERE id = ? AND status = 'active'",
+        `UPDATE scenes SET status = 'finished', version = version + 1, updated = ?, dirty = max(dirty, ?)
+         WHERE id = ? AND status = 'active'`,
       )
-      .bind(nowSeconds(), id)
+      .bind(nowSeconds(), owed ? 1 : 0, id)
+      .run();
+  }
+
+  /**
+   * The scene's messages may show an older screen: they are to be drawn again.
+   * It counts as an edit, so that one on its way learns that another followed.
+   */
+  async oweRedraw(id: number, now: number): Promise<void> {
+    await this.db
+      .prepare(
+        `UPDATE scenes SET dirty = 1, edited_at = max(?, edited_at + 1), version = version + 1
+         WHERE id = ?`,
+      )
+      .bind(now, id)
       .run();
   }
 

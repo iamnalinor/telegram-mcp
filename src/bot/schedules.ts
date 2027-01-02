@@ -230,7 +230,9 @@ export async function scheduleScreen(
   const language = user.language_code;
   if (action === "pause") {
     await ctx.store.setScheduledTaskNext(id, null);
-    task.next_at = null;
+    // Read again: a run that started just before the pause is shown.
+    task = await ctx.store.scheduledTask(id);
+    if (!task) return { ...(await scheduleList(ctx, user)), note: t.missing };
   }
   let note: string | undefined;
   if (action === "resume" && task.next_at === null) {

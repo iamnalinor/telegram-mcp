@@ -379,7 +379,11 @@ export class Harness {
       this.env,
       ctx,
     );
-    await Promise.allSettled(this.waits);
+    // What was put off may put off more.
+    for (let count = -1; count !== this.waits.length;) {
+      count = this.waits.length;
+      await Promise.allSettled(this.waits);
+    }
     return response;
   }
 

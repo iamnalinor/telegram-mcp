@@ -83,7 +83,15 @@ async function crawl(seeded: Harness, lang: Lang): Promise<{ main: Screen; steps
   const main = await press(seeded, lang, "m:main");
   const steps: Step[] = [];
   const seen = new Set<string>(["m:main"]);
-  const queue = [{ screen: main, state: seeded, path: "/start" }];
+  // The message /start answers with, as it was sent, and the same screen drawn over an old one.
+  const { _reply } = await seeded.say(DM, { ...ALICE, language_code: lang }, "/start");
+  const { text, reply_markup } = _reply as Record<string, unknown>;
+  const sent = reply_markup as { inline_keyboard: Button[][] };
+  const start = { text: String(text), buttons: sent.inline_keyboard.flat() };
+  const queue = [
+    { screen: start, state: seeded, path: "/start" },
+    { screen: main, state: seeded, path: "the main screen" },
+  ];
   for (let at = queue.shift(); at; at = queue.shift()) {
     for (const button of at.screen.buttons) {
       const data = button.callback_data;

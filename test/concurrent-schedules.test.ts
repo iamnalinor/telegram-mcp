@@ -65,12 +65,13 @@ async function play(seed: number): Promise<void> {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
     const start = request.url.includes("api.anthropic.com");
+    const at = sim.now;
     await sim.sleep(sim.between(20, 300));
     if (start) {
       const { text } = await request.clone().json<{ text: string }>();
       const [, task, run] = /scheduled_task: (\S+) {2}run: (\S+)/.exec(text)!;
       const title = /(first|second) \d+(?=\n)/.exec(text)![0];
-      starts.push({ task, run, title, at: sim.now });
+      starts.push({ task, run, title, at });
       note(`start ${title}, run ${run}`);
       // Some take longer than the minute between two sweeps.
       const slow = failing && sim.random() < 0.1;
@@ -194,8 +195,8 @@ async function play(seed: number): Promise<void> {
       expect(texts.get(start.title)!.agreed).toBeLessThanOrEqual(start.at);
       if (start.run.startsWith("manual:")) continue;
       // Once a pause or a deletion was answered, only turning it on again brings a run.
-      const due = Number(start.run) * 1000;
-      for (const off of presses.filter((p) => p.task === start.task && p.to < due)) {
+      // (A start under way takes a few statements more.)
+      for (const off of presses.filter((p) => p.task === start.task && p.to < start.at - 150)) {
         if (off.action !== "pause" && off.action !== "confirm") continue;
         const again = presses.some(
           (p) =>

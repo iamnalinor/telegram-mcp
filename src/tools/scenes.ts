@@ -625,7 +625,7 @@ export function registerSceneTools(server: McpServer, ctx: ToolContext): void {
         if (args.state) {
           const outcome = await mergeState(ctx, row.id, args.state as Record<string, Value>);
           if (outcome !== null) throw new ToolError(outcome);
-          return text("State updated and redrawn.");
+          return text("State updated.");
         }
         const act = args.act!;
         if (act.arg !== undefined && JSON.stringify(act.arg).length > ACT_ARG_BYTES) {

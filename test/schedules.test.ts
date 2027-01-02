@@ -215,27 +215,59 @@ describe("assistant schedules", () => {
     ).toContain("no such scheduled task");
   });
 
-  it("does not turn on a task that changed while the press was handled", async () => {
+  it("does not start a run whose task was paused after the sweep took it", async () => {
+    await h.say(DM, OWNER, ROUTINE);
+    await press("m:ap:claude");
     await addTask();
-    await store.setScheduledTaskNext("task", null);
-    const read = (await store.scheduledTask("task"))!;
-    const spy = spyOn(Store.prototype, "scheduledTask").mockImplementationOnce(async () => {
-      await store.changeScheduledTask(read, { ...TASK, cron: "0 10 * * *", next_at: 1 });
-      return read;
+    const started = h.fires.length;
+    const due = () => store.setScheduledTaskNext("task", nowSeconds() - 1);
+    const claim = store.claimScheduledTask.bind(store);
+    const spy = spyOn(Store.prototype, "claimScheduledTask").mockImplementationOnce(async function (
+      this: Store,
+      ...args
+    ) {
+      const claimed = await claim(...args);
+      await press("m:st:pause:task");
+      return claimed;
     });
-    let screen: Record<string, unknown> | undefined;
-    try {
-      screen = await press("m:st:resume:task");
-    } finally {
-      spy.mockRestore();
-    }
-    expect(screen?.text).toContain("0 10 * * *");
-    expect(await store.scheduledTask("task")).toMatchObject({ cron: "0 10 * * *", next_at: null });
-    await press("m:st:resume:task");
-    expect((await store.scheduledTask("task"))?.next_at).toBe(
-      nextScheduledTime("0 10 * * *", TASK.timezone, nowSeconds()),
-    );
+    await due();
+    await sweep();
+    spy.mockRestore();
+    expect(h.fires).toHaveLength(started);
+    expect(await store.scheduledTask("task")).toMatchObject({
+      next_at: null,
+      last_result: "missed",
+    });
+    await due();
+    await sweep();
+    expect(h.fires).toHaveLength(started + 1);
   });
+
+  const changes = { cron: "0 10 * * *", brief: "Do something else entirely." };
+  for (const key of ["cron", "brief"] as const) {
+    it(`does not turn on a task whose ${key} changed while the press was handled`, async () => {
+      const change = { ...TASK, [key]: changes[key] };
+      await addTask();
+      await store.setScheduledTaskNext("task", null);
+      const read = (await store.scheduledTask("task"))!;
+      const spy = spyOn(Store.prototype, "scheduledTask").mockImplementationOnce(async () => {
+        await store.changeScheduledTask(read, { ...change, next_at: 1 });
+        return read;
+      });
+      let screen: Record<string, unknown> | undefined;
+      try {
+        screen = await press("m:st:resume:task");
+      } finally {
+        spy.mockRestore();
+      }
+      expect(screen?.text).toContain(changes[key]);
+      expect(await store.scheduledTask("task")).toMatchObject({ ...change, next_at: null });
+      await press("m:st:resume:task");
+      expect((await store.scheduledTask("task"))?.next_at).toBe(
+        nextScheduledTime(change.cron, TASK.timezone, nowSeconds()),
+      );
+    });
+  }
 
   it("refuses a session others wrote into, even once the record of its start is gone", async () => {
     const { access_token: claude } = await h.connect(OWNER);

@@ -111,7 +111,13 @@ export async function dispatchScheduledTasks(core: Base): Promise<void> {
       continue;
     }
     try {
-      const started = await runScheduledTask(core, holder, claimed, String(due));
+      // Paused or deleted since it was claimed: the owner was told that it does not run.
+      const current = await core.store.scheduledTask(task.id);
+      if (!current || current.next_at === null) {
+        await core.store.finishScheduledTask(task.id, due, "missed");
+        continue;
+      }
+      const started = await runScheduledTask(core, holder, current, String(due));
       await core.store.finishScheduledTask(
         task.id,
         due,

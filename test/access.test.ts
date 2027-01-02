@@ -8,6 +8,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 
+import { sign, verify } from "../src/crypto";
 import { Harness } from "./harness";
 
 const ALICE = { id: 111, first_name: "Alice", username: "alice", language_code: "en" };
@@ -321,6 +322,29 @@ describe("a link handed out before", () => {
     expect((await put(h, upload)).status).toBe(200);
     expect(await (await put(h, transcribe)).text()).toContain(SECRET);
     expect(await (await h.fetch(download)).text()).toBe(SECRET);
+    h.restore();
+  });
+
+  it("works on when another sign-in ends, or if it is from before links named theirs", async () => {
+    const h = world.fork();
+    const { upload, transcribe, download } = await links(h);
+    const mine = h.db.raw.query("SELECT id FROM refresh_sessions").all() as { id: string }[];
+    await h.connect(ALICE, { redirect: "http://127.0.0.1:53682/callback", name: "another" });
+    const all = h.db.raw.query("SELECT id FROM refresh_sessions").all() as { id: string }[];
+    const other = all.find(({ id }) => !mine.some((m) => m.id === id))!;
+    await press(h, `m:sx:${other.id}`);
+    expect((await put(h, upload)).status).toBe(200);
+    expect((await put(h, transcribe)).status).toBe(200);
+    expect(await (await h.fetch(download)).text()).toBe(SECRET);
+
+    const blob = download.split("/").find((part) => part.includes(".") && part.length > 64)!;
+    const key = await h.signingKey();
+    const { si, ...old } = (await verify<Record<string, unknown>>(key, "file", blob))!;
+    expect(si).toBeString();
+    const path = download.replace(blob, await sign(key, "file", old, 60));
+    await press(h, `m:sx:${si as string}`);
+    expect((await h.fetch(download)).status).toBe(403);
+    expect(await (await h.fetch(path)).text()).toBe(SECRET);
     h.restore();
   });
 

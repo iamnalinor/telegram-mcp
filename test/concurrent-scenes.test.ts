@@ -29,6 +29,16 @@ const definition = (title: string) => ({
   ],
 });
 
+/** A session's changes by the name each sets: when it was asked for and answered, and whether made. */
+type Changes = Map<string, { from: number; to: number; taken: boolean }>;
+/** The names that may stand in the end: made, and not followed by another that was made. */
+const standing = (changes: Changes) =>
+  [...changes]
+    .filter(
+      ([, { taken, to }]) => taken && ![...changes.values()].some((c) => c.taken && c.from > to),
+    )
+    .map(([name]) => name);
+
 let h: Harness;
 let sim: Simulation;
 afterEach(() => {
@@ -65,24 +75,36 @@ async function play(seed: number, failing: boolean): Promise<void> {
     note(`#${message} shows "${next.text}"${next.buttons ? "" : " without buttons"}`);
     return true;
   });
+  const send = h.telegram.handlers.get("sendMessage")!;
+  h.telegram.handlers.set("sendMessage", (params) => {
+    const sent = send(params) as { message_id: number };
+    shown.set(sent.message_id, { text: String(params.text), buttons: true });
+    note(`#${sent.message_id} is sent: "${String(params.text)}"`);
+    return sent;
+  });
+  h.telegram.handlers.set("deleteMessage", (params) => shown.delete(params.message_id as number));
   h.telegram.handle = async (request) => {
-    // Both messages are edited within the gap the bot keeps between two drawings.
-    await sim.sleep(sim.between(10, 200));
+    // Now and then longer than the gap the bot keeps between two drawings.
+    const slow = () => (sim.random() < 0.1 ? sim.between(500, 3000) : sim.between(10, 200));
+    await sim.sleep(slow());
     const lost = failures && request.url.endsWith("/editMessageText") && sim.random() < 0.15;
     if (lost && sim.random() < 0.5) throw new TypeError("connection lost on the way there");
     const response = await answer(request);
-    await sim.sleep(sim.between(10, 200));
+    await sim.sleep(slow());
     if (lost) throw new TypeError("connection lost on the way back");
     return response;
   };
 
   let counted = 0;
-  const titles = { taken: new Set(["v0"]), refused: new Set<string>() };
-  const marks = { taken: new Set(["none"]), refused: new Set<string>() };
-  const update = async (kind: typeof titles, name: string, change: Record<string, unknown>) => {
+  let ended = false;
+  const start = { from: 0, to: 0, taken: true };
+  const titles: Changes = new Map([["v0", start]]);
+  const marks: Changes = new Map([["none", start]]);
+  const update = async (kind: Changes, name: string, change: Record<string, unknown>) => {
+    const from = sim.now;
     const result = await h.tool(alice, "update_scene", { scene, ...change });
     note(`${name}: ${result.text.slice(0, 90)}`);
-    (result.isError ? kind.refused : kind.taken).add(name);
+    kind.set(name, { from, to: sim.now, taken: !result.isError });
   };
   const press = async (name: string, index: number) => {
     const response = await h.update({
@@ -96,20 +118,30 @@ async function play(seed: number, failing: boolean): Promise<void> {
     const { text } = await response.json<{ text?: string }>();
     note(`${name} q${index}: ${text}`);
     if (text === "counted") counted++;
+    if (text === "ended") ended = true;
   };
   const actions: Promise<void>[] = [];
   const count = sim.between(6, 22);
   for (let index = 1; index <= count; index++) {
     const chance = sim.random();
     if (chance < 0.6) actions.push(press("add", index));
-    else if (chance < 0.76) {
+    else if (chance < 0.64) {
+      // A third live message, sent while the rest goes on.
+      const act = { name: "more" };
+      actions.push(h.tool(alice, "update_scene", { scene, act }).then(() => undefined));
+    } else if (chance < 0.78) {
       actions.push(update(titles, `v${index}`, { definition: definition(`v${index}`) }));
     } else if (chance < 0.92) {
       actions.push(update(marks, `m${index}`, { state: { mark: `m${index}` } }));
     } else if (chance < 0.96) actions.push(press("end", index));
     else {
       note("finish");
-      actions.push(h.tool(alice, "update_scene", { scene, finish: true }).then(() => undefined));
+      actions.push(
+        h.tool(alice, "update_scene", { scene, finish: true }).then(({ isError }) => {
+          expect(isError).toBe(false);
+          ended = true;
+        }),
+      );
     }
     // Together, when an edit held back is due, or some time later.
     const [from, to] = sim.pick([
@@ -147,9 +179,10 @@ async function play(seed: number, failing: boolean): Promise<void> {
   };
   try {
     expect(state.n).toBe(counted);
-    expect(titles.taken).toContain(row.title);
-    expect(marks.taken).toContain(state.mark);
-    for (const id of messages) expect(shown.get(id)).toEqual(screen);
+    expect(row.status).toBe(ended ? "finished" : "active");
+    expect(standing(titles)).toContain(row.title);
+    expect(standing(marks)).toContain(state.mark);
+    for (const now of shown.values()) expect(now).toEqual(screen);
     expect(row.dirty).toBe(0);
     expect(h.telegram.refused).toEqual([]);
   } catch (error) {
