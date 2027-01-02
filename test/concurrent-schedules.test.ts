@@ -124,22 +124,22 @@ async function play(seed: number): Promise<void> {
         h.env,
       ),
     );
-  /** "Turn on" as the task's screen shows it now, or as an older message did. */
+  /** "Turn on" or "Run now" as the task's screen shows it now, or as an older message did. */
   const keys = new Map<string, string>();
-  const resume = async (id: string, old: boolean) => {
+  const keyed = async (action: string, id: string, old: boolean) => {
     const task = tasks().find((one) => one.id === id);
     const key = (old && keys.get(id)) || (task && (await taskKey(task)));
     if (!key) return;
     keys.set(id, key);
-    await press("resume", id, `m:st:resume:${id}:${key}`);
+    await press(action, id, `m:st:${action}:${id}:${key}`);
   };
   const act = (task: string, number: number): Promise<void> => {
     const chance = sim.random();
     const recent = offers.filter((offer) => offer.task === task).slice(-2);
     const offer = recent.length ? sim.pick(recent) : null;
     if (chance < 0.2) return press("pause", task);
-    if (chance < 0.45) return resume(task, chance < 0.25);
-    if (chance < 0.55) return press("run", task);
+    if (chance < 0.45) return keyed("resume", task, chance < 0.25);
+    if (chance < 0.55) return keyed("run", task, chance < 0.47);
     if (chance < 0.75) return suggest(task, number);
     if (chance < 0.77) return press("confirm", task);
     if (!offer) return Promise.resolve();

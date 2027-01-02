@@ -45,6 +45,7 @@ const en = {
   refused: "Kept as it was.",
   stale: "This suggestion is out of date.",
   moved: "The task may have changed. Check it, then turn it on.",
+  movedRun: "The task may have changed. Check it, then run it.",
 };
 
 const ru: typeof en = {
@@ -80,6 +81,7 @@ const ru: typeof en = {
   refused: "Оставлено как было.",
   stale: "Это предложение устарело.",
   moved: "Задача могла измениться. Проверьте её и включите.",
+  movedRun: "Задача могла измениться. Проверьте её и запустите.",
 };
 
 const copy = (language?: string | null) => (language?.startsWith("ru") ? ru : en);
@@ -276,7 +278,12 @@ export async function scheduleScreen(
     task = await ctx.store.scheduledTask(id);
     if (!task) return { ...(await scheduleList(ctx, user)), note: t.missing };
   }
-  if (action === "run" && (await ctx.store.useNonce(`schedule:${pressId}`, nowSeconds() + 86400))) {
+  // As with "Turn on": only the text that was shown runs in the owner's name.
+  if (action === "run" && key !== (await taskKey(task))) note = t.movedRun;
+  else if (
+    action === "run" &&
+    (await ctx.store.useNonce(`schedule:${pressId}`, nowSeconds() + 86400))
+  ) {
     const started = await runScheduledTask(ctx, user.id, task, `manual:${pressId}`);
     note = started.ok ? t.started : `${t.failed} (${started.reason})`;
   }
@@ -304,7 +311,7 @@ export async function scheduleScreen(
     reply_markup: {
       inline_keyboard: [
         ...(task.proposed === null ? [] : [[button(t.pending, `st:change:${id}`)]]),
-        [button(t.run, `st:run:${id}`, "success")],
+        [button(t.run, `st:run:${id}:${await taskKey(task)}`, "success")],
         [task.next_at === null ? await resumeButton(task, t) : button(t.pause, `st:pause:${id}`)],
         [button(t.remove, `st:del:${id}`, "danger")],
         [button(texts(language).buttonBack, "st")],

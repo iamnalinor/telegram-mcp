@@ -610,6 +610,52 @@ describe("reading and driving a scene", () => {
     });
   }
 
+  for (const by of ["finish", "press", "definition"]) {
+    it(`takes the buttons off the other messages when the main one is gone (${by})`, async () => {
+      const buttons = [[{ text: "+1", press: "add" }]];
+      const definition = (title: string) => ({
+        ...COUNTER,
+        view: undefined,
+        views: {
+          main: { text: `${title} {n}`, buttons },
+          extra: { text: `${title} extra {n}`, buttons },
+        },
+        rules: [COUNTER.rules[0], { on: "act:more", do: ["post('extra')"] }],
+      });
+      const id = idOf(await create(definition("old")));
+      await h.tool(alice, "update_scene", { scene: id, act: { name: "more" } });
+      h.db.raw.exec("UPDATE scenes SET edited_at = 0");
+      const { messages } = h.db.raw.query("SELECT messages FROM scenes").get() as {
+        messages: string;
+      };
+      const [main, extra] = (JSON.parse(messages) as { id: number }[]).map((m) => m.id);
+      let waits = 1;
+      h.telegram.handlers.set("editMessageText", (params) => {
+        if (params.message_id === main) {
+          throw new TgError(400, "Bad Request: message to edit not found");
+        }
+        // The other one is not taken at once: it stays owed.
+        if (waits-- > 0) throw new TgError(429, "Too Many Requests", { retry_after: 0.01 });
+        return true;
+      });
+      if (by === "press") await press(BOB, id, `s:${id}:add`);
+      else {
+        const change = by === "finish" ? { finish: true } : { definition: definition("new") };
+        await h.tool(alice, "update_scene", { scene: id, ...change });
+      }
+      await Promise.allSettled(h.waits);
+      expect(h.telegram.called("editMessageText").at(-1)!.params).toMatchObject({
+        message_id: extra,
+        text: by === "press" ? "old extra 1" : "old extra 0",
+        reply_markup: { inline_keyboard: [] },
+      });
+      expect(h.db.raw.query("SELECT status, dirty FROM scenes").get()).toEqual({
+        status: "finished",
+        dirty: 0,
+      });
+    });
+  }
+
   it("posts no buttons with the message of a rule that ends the scene", async () => {
     const buttons = [[{ text: "+1", press: "add" }]];
     const id = idOf(

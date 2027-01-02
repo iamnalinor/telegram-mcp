@@ -679,8 +679,7 @@ async function attempt(
       if (!(await ctx.store.commitScene(row.id, row.version, patch))) continue;
       current = { ...next, ...patch, version: row.version + 1 };
       try {
-        if (drawNow) await redraw(ctx, current, drawn);
-        else later(ctx, row.id);
+        if (!drawNow || (await redraw(ctx, current, drawn)) === "later") later(ctx, row.id);
       } catch (error) {
         await afterCommit(ctx, current, event.user, error);
         later(ctx, row.id);
@@ -1134,7 +1133,7 @@ async function redraw(
   always = false,
 ): Promise<Redrawn> {
   const outcome = await draw(ctx, row, drawn, always);
-  if (outcome !== "gone") await reconcile(ctx, row);
+  await reconcile(ctx, row);
   return outcome;
 }
 
@@ -1152,7 +1151,8 @@ async function draw(
 ): Promise<Redrawn> {
   const owner = await ownerOf(ctx, row);
   const { messages } = loaded(row);
-  const finished = row.status !== "active";
+  let finished = row.status !== "active";
+  let gone = false;
   const chat = chatRef(row);
   let current = drawn;
   if (!current) {
@@ -1196,9 +1196,10 @@ async function draw(
       }
       if (/message to edit not found|message can't be edited/i.test(error.description)) {
         if (index === 0) {
-          // The main message is gone: no press can reach the scene any more.
+          // The main message is gone: the scene is over, and its other messages lose their buttons.
           await ctx.store.finishScene(row.id);
-          return "gone";
+          finished = gone = true;
+          continue;
         }
         // Another live message is gone: it leaves the list, and its slot is free.
         await ctx.store.dropLiveMessage(row.id, message.id);
@@ -1215,6 +1216,7 @@ async function draw(
       await ctx.store.updateOutgoing(chat, message.id, { text: rendered.plain, buttons });
     }
   }
+  if (gone) return "gone";
   return refused ? "refused" : "drawn";
 }
 
@@ -1337,6 +1339,9 @@ export async function redefineScene(
         outcome = "unconfirmed";
       }
       if (outcome === "gone") {
+        // Its other messages took the new screen: they get the scene's own last one.
+        await ctx.store.releaseScene(row.id, hold);
+        later(ctx, row.id);
         return { refused: "The scene's message was deleted: the scene is over." };
       }
       if (outcome !== "drawn") break;
@@ -1426,7 +1431,8 @@ export async function mergeState(
       return null;
     }
     try {
-      await redraw(ctx, { ...changed, ...patch, version: row.version + 1 }, drawn);
+      const next = { ...changed, ...patch, version: row.version + 1 };
+      if ((await redraw(ctx, next, drawn)) === "later") later(ctx, row.id);
     } catch (error) {
       // The state is written: only its drawing failed, and that is owed.
       console.error(

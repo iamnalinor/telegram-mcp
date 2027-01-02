@@ -3138,20 +3138,28 @@ export class Store {
 
   /**
    * What answer_guest put on the call's message: its text, buttons and media.
-   * It replaces whatever a scene that ran there left.
+   * It replaces whatever a scene that ran there left, even if another answer that failed
+   * meanwhile gave the message back to that scene.
    */
   async setGuestAnswer(
     id: number,
     answer: string,
     shown: { buttons?: string | null; media?: string | null } = {},
   ): Promise<void> {
-    await this.db
-      .prepare(
-        `UPDATE guest_calls SET answer = ?, buttons = ?,
-           media = COALESCE(?, media), scene_id = NULL WHERE id = ?`,
-      )
-      .bind(redactSecrets(answer), shown.buttons ?? null, shown.media ?? null, id)
-      .run();
+    await this.db.batch([
+      this.db
+        .prepare(
+          `UPDATE scenes SET messages = '[]', dirty = 0, version = version + 1
+           WHERE id = (SELECT scene_id FROM guest_calls WHERE id = ?) AND status != 'active'`,
+        )
+        .bind(id),
+      this.db
+        .prepare(
+          `UPDATE guest_calls SET answer = ?, buttons = ?,
+             media = COALESCE(?, media), scene_id = NULL WHERE id = ?`,
+        )
+        .bind(redactSecrets(answer), shown.buttons ?? null, shown.media ?? null, id),
+    ]);
   }
 
   /** The call whose message this is: a press on an inline message names nothing else. */
@@ -3655,12 +3663,16 @@ export class Store {
       .first<SceneRow>();
   }
 
-  /** What was to replace the message failed: it is the scene's again, and owed its last drawing. */
+  /**
+   * What was to replace the message failed: it is the scene's again, and owed its last drawing —
+   * unless another answer or scene has taken it since.
+   */
   async takeMessageBack(id: number, messages: string): Promise<void> {
     await this.db
       .prepare(
         `UPDATE scenes SET messages = ?, dirty = 1, version = version + 1
-         WHERE id = ? AND messages = '[]'`,
+         WHERE id = ? AND messages = '[]' AND EXISTS (SELECT 1 FROM guest_calls g
+           WHERE g.inline_message_id = scenes.inline_id AND g.scene_id = scenes.id)`,
       )
       .bind(messages, id)
       .run();

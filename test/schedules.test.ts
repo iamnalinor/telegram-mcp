@@ -52,10 +52,11 @@ const callbacks = (params?: Record<string, unknown>) =>
     .flat()
     .map((button) => button.callback_data);
 
-/** The "Turn on" button on the task's screen as it is now. */
-async function resumeButton(id = "task") {
-  const found = callbacks(await press(`m:st:view:${id}`)).find((d) => d.startsWith("m:st:resume:"));
-  expect(found).toMatch(/^m:st:resume:[\w-]+:[0-9a-f]{24}$/);
+/** The "Turn on" (or "Run now") button on the task's screen as it is now. */
+async function resumeButton(id = "task", action = "resume") {
+  const start = `m:st:${action}:${id}:`;
+  const found = callbacks(await press(`m:st:view:${id}`)).find((d) => d.startsWith(start));
+  expect(found).toMatch(/:[0-9a-f]{24}$/);
   expect(found!.length).toBeLessThanOrEqual(64);
   return found!;
 }
@@ -157,7 +158,7 @@ describe("assistant schedules", () => {
     await addTask();
     const view = await press("m:st:view:task");
     expect(data(view)).toEqual([
-      ["m:st:run:task"],
+      [expect.stringMatching(/^m:st:run:task:[0-9a-f]{24}$/) as string],
       ["m:st:pause:task"],
       ["m:st:del:task"],
       ["m:st"],
@@ -347,6 +348,22 @@ describe("assistant schedules", () => {
     expect((await store.scheduledTask("task"))?.next_at).toBeGreaterThan(nowSeconds());
   });
 
+  it("runs now only the text its button was shown with", async () => {
+    const starts = await providers.claude();
+    await addTask();
+    const shown = await resumeButton("task", "run");
+    const before = starts();
+    const read = (await store.scheduledTask("task"))!;
+    await store.changeScheduledTask(read, { ...TASK, brief: "Something else.", next_at: 1 });
+    for (const old of [shown, "m:st:run:task"]) {
+      expect((await press(old))?.text).toContain("Something else.");
+      expect(starts()).toBe(before);
+    }
+    await press(await resumeButton("task", "run"));
+    expect(starts()).toBe(before + 1);
+    expect(h.fires.at(-1)!.body.text).toContain("Something else.");
+  });
+
   const changes = { cron: "0 10 * * *", brief: "Do something else entirely." };
   for (const key of ["cron", "brief"] as const) {
     it(`does not turn on a task whose ${key} changed while the press was handled`, async () => {
@@ -531,7 +548,7 @@ describe("assistant schedules", () => {
     expect(job.token).toMatch(/^\S+\.\S+$/);
     expect(await h.tool(job.token, "list_chats")).toMatchObject({ isError: false });
 
-    const runNow = `m:st:run:${task.id}`;
+    const runNow = await resumeButton(task.id, "run");
     const firstPress = menuUpdate(runNow);
     await h.update(firstPress);
     await h.update(firstPress);

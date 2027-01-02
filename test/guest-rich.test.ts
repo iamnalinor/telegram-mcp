@@ -689,6 +689,60 @@ describe("a scene on a guest call's message", () => {
     });
   }
 
+  /** Which of two answers starts, and which hears from Telegram, in turn. */
+  const orders = {
+    "starts first and fails last": ["refused", "taken", "taken", "refused"],
+    "starts and fails first": ["refused", "taken", "refused", "taken"],
+    "starts last and fails first": ["taken", "refused", "refused", "taken"],
+  };
+  for (const [name, [first, second, ...heard]] of Object.entries(orders)) {
+    it(`stays replaced by an answer when another one ${name}`, async () => {
+      await call(ALICE, `${BOT} a counter`);
+      await h.tool(alice, "create_scene", { guest_call: 1, definition: counter });
+      await h.tool(alice, "update_scene", { scene: 1, finish: true });
+      await Promise.allSettled(h.waits);
+      const handle = h.telegram.handle.bind(h.telegram);
+      const gate = () => ({
+        arrived: Promise.withResolvers<undefined>(),
+        answer: Promise.withResolvers<undefined>(),
+      });
+      const gates: Record<string, ReturnType<typeof gate>> = { taken: gate(), refused: gate() };
+      h.telegram.handlers.set("editMessageText", (params) => {
+        if (params.text === "refused") throw new TgError(403, "Forbidden");
+        return true;
+      });
+      h.telegram.handle = async (request) => {
+        const body = await request.clone().text();
+        const response = await handle(request);
+        const held = Object.keys(gates).find((text) => body.includes(`"${text}"`));
+        if (held) {
+          gates[held].arrived.resolve(undefined);
+          await gates[held].answer.promise;
+        }
+        return response;
+      };
+      const answers: Record<string, ReturnType<Harness["tool"]>> = {};
+      for (const text of [first, second]) {
+        answers[text] = h.tool(alice, "answer_guest", { call: 1, text });
+        await gates[text].arrived.promise;
+      }
+      for (const text of heard) {
+        gates[text].answer.resolve(undefined);
+        expect((await answers[text]).isError).toBe(text === "refused");
+      }
+      await worker.scheduled(
+        { cron: "17 3 * * *", scheduledTime: Date.now(), noRetry() {} },
+        h.env,
+      );
+      const shown = h.telegram.called("editMessageText").map((c) => c.params.text);
+      expect(shown.filter((text) => text !== "refused").at(-1)).toBe("taken");
+      expect(h.db.raw.query("SELECT messages, dirty FROM scenes").get()).toEqual({
+        messages: "[]",
+        dirty: 0,
+      });
+    });
+  }
+
   it("is drawn again when what was to replace it fails", async () => {
     await call(ALICE, `${BOT} a counter`);
     await h.tool(alice, "create_scene", { guest_call: 1, definition: counter });
