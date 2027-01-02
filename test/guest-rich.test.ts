@@ -750,6 +750,26 @@ describe("a scene on a guest call's message", () => {
     });
   }
 
+  it("leaves an answer its buttons when the scene's last screen is refused late", async () => {
+    await call(ALICE, `${BOT} a counter`);
+    await h.tool(alice, "create_scene", { guest_call: 1, definition: counter });
+    take((text) => (text === "n = 0" ? new TgError(400, "Bad Request: can't parse") : null));
+    h.db.raw.exec("UPDATE scenes SET edited_at = 0");
+    const held = holdEdits("n = 0");
+    const finishing = h.tool(alice, "update_scene", { scene: 1, finish: true });
+    await held.arrived;
+    const answer = { call: 1, text: "Pick one", buttons: [[{ text: "One" }]] };
+    expect((await h.tool(alice, "answer_guest", answer)).isError).toBe(false);
+    held.answer();
+    await finishing;
+    await Promise.allSettled(h.waits);
+    await daily();
+    expect(shown).toMatchObject({
+      text: "Pick one",
+      reply_markup: { inline_keyboard: [[{ text: "One" }]] },
+    });
+  });
+
   it("is free again when whoever was replacing it never came back", async () => {
     await call(ALICE, `${BOT} a counter`);
     await h.tool(alice, "create_scene", { guest_call: 1, definition: counter });

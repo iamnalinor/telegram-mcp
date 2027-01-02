@@ -1225,6 +1225,8 @@ async function draw(
       } catch (error) {
         if (!finished || !screenRefused(error)) throw error;
         await recordError(ctx, row, null, "edit", error.description);
+        // Something else replaced the message before the refusal came: its buttons are not the scene's.
+        if ((await ctx.store.getScene(row.id))?.messages === "[]") break;
         text = undefined;
       }
       // An ended scene whose last screen cannot be shown loses its buttons alone.
